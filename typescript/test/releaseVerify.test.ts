@@ -192,9 +192,10 @@ test("a production rehearsal builds only a commit of main, never publishes and m
 });
 
 test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
+  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"];
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
     const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
-    assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-utility"], name);
+    assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-utility", ...(publishes.includes(name) ? ["  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io"] : [])], name);
   }
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
     const step = jobs(name).get("verify-release")!.split("\n      - ").find((s) => /gh attestation verify/.test(s))!;

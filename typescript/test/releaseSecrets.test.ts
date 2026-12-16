@@ -209,6 +209,39 @@ test("suite-check: a production secret outside the environment, and pull_request
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:\n    branches: [main]", "on: [push, pull_request_target]"]) assert.match(one(`${on}\njobs:\n  a:\n    steps: []\n`).join(), /pull_request_target/);
 });
 
+test("publish tells the site last, for a release only, and nothing there can fail the release", shell, () => {
+  const steps = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
+    const text = workflow(name);
+    assert.equal(text.match(/kslabs-apps\.github\.io/g)!.length, 1, `${name}: the address is one line`);
+    assert.match(text, /\nenv:\n(  .*\n)*  KS_SITE_REPO: kslabs-apps\/kslabs-apps\.github\.io\n/, name);
+    const job = jobs(name).get("publish")!;
+    assert.match(job, /\n    environment: production\n/, name);
+    assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.release == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
+    const last = job.split(/\n(?=      - )/).at(-1)!;
+    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_APPS_DISPATCH_TOKEN \}\}\n        run: /, name);
+    assert.equal(code(text).match(/secrets\.KS_APPS_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
+    return script(text, "site");
+  });
+  assert.equal(steps[0], steps[1], "both sides do the same");
+  const tell = (token: string, status = 0) => {
+    const dir = temp();
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/log"\nexit ${status}\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    writeFileSync(join(dir, "log"), "");
+    const r = run(steps[0], { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: token, KS_SITE_REPO: "o/site", KS_REPO: "o/app", KS_TAG: "mac-v1.2.3" });
+    return { ...r, log: readFileSync(join(dir, "log"), "utf8").trim() };
+  };
+  const told = tell("t");
+  assert.deepEqual([told.status, told.log], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
+  assert.doesNotMatch(told.out, /::/);
+  const without = tell("");
+  assert.deepEqual([without.status, without.log], [0, ""]);
+  assert.match(without.out, /::notice::KS_APPS_DISPATCH_TOKEN is not set/);
+  const failed = tell("t", 1);
+  assert.equal(failed.status, 0);
+  assert.match(failed.out, /::notice::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
+});
+
 // issue: KU-077
 test("the apps are told one after the other, a minute apart, and one failure does not stop the rest", shell, () => {
   const tell = (token: string, refuse = "") => {

@@ -401,13 +401,14 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 | `APPLE_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `APPLE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `APPLE_TEAM_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `KS_APPS_DISPATCH_TOKEN` | ks-utility, kotlin, tauri, rust-native | when hands-free tagging is on, or the site should refresh at once after a release | `production` | In ks-utility: `notify` of `notify-apps.yml`, so the apps move to a new tag at once and not on their daily run. In an app, from KS-Suite's templates: `push-tags` of `merge-to-prod.yml` and `notify-site` of the release caller |
+| `KS_APPS_DISPATCH_TOKEN` | ks-utility, kotlin, tauri, rust-native | when hands-free tagging is on, or the site should refresh at once after a release | `production` | In ks-utility: `notify` of `notify-apps.yml`, so the apps move to a new tag at once and not on their daily run. In an app: `publish` of `kotlin-app-release.yml` and of `tauri-app-release-publish.yml`, to tell the site; `push-tags` of `merge-to-prod.yml` (KS-Suite's template) |
 | `DEV_KEYSTORE_BASE64` | kotlin | required | none (the repository) | `android` (a DEV build). In a production rehearsal also `android`, `draft`, `verify-release` and `verify-android`, for the key that encrypts the files between them |
 | `DEV_KEYSTORE_PASSWORD` | kotlin | required | none (the repository) | `android` (a DEV build) |
 | `DEV_KEY_ALIAS` | kotlin | required | none (the repository) | `android` (a DEV build) |
 | `DEV_KEY_PASSWORD` | kotlin | required | none (the repository) | `android` (a DEV build) |
 | `TMDB_API_KEY` | kotlin | when the app's build reads it | none (the repository) | `android`, `mac` and `windows` |
 
+- **The site is told by `publish`** (from `v0.32.0`), as its last step and only for a release: `repository_dispatch` `app-released` with the app's `repo` and the `tag`, to the repository in `KS_SITE_REPO` at the top of both workflows. A missing token or a failed call is a notice and never fails the release; the site's schedule finds the release later. An app needs no job of its own for it, and so no further approval.
 - **The caller passes `secrets: inherit`,** and names no production secret. GitHub lets only a job inside the called workflow declare the environment, not the job that calls; the environment is the one of the caller's repository, and its secret reaches the called job only when the caller passes secrets on. `inherit` works because the apps and ks-utility are in one organization.
 - **Only a production run enters the environment.** A job that a DEV build also runs has `environment: ${{ <production run> && 'production' || '' }}`; with the empty name it waits for no approval and sees no production secret.
 - **A missing secret stops a production run by name,** before it builds (Android: before the build; the update key: right after the first approval). It is never replaced by a DEV key or left out.
@@ -726,7 +727,7 @@ From `v0.32.0` (D60, D53). `typescript/tools/identity-check.mjs <base>..<head>` 
 ## When a repository moves
 The owner plans to move the repositories to an organisation. From `v0.32.0`: the release workflows, `ks-utility-bump.yml` and the tools name ks-utility's owner once each, in `KS_UTILITY_REPO` at the top of the workflow; the attestation check asks GitHub which repository the workflow runs from; `notify-apps.yml` tells the apps of the owner ks-utility itself is under; [ks-suite-check](suite-check.md) applies its rules to the old and the new owner. Left to edit on the day:
 
-- here: `KS_UTILITY_REPO` in `kotlin-app-release.yml`, `tauri-app-release-check.yml`, `tauri-app-release-publish.yml` and `ks-utility-bump.yml`; the fallback names in `release-verify.mjs` and `affected-apps.mjs`, and its `APP_OWNERS`;
+- here: `KS_UTILITY_REPO` in `kotlin-app-release.yml`, `tauri-app-release-check.yml`, `tauri-app-release-publish.yml` and `ks-utility-bump.yml`, and the site's `KS_SITE_REPO` in the two that publish; the fallback names in `release-verify.mjs` and `affected-apps.mjs`, and its `APP_OWNERS`;
 - in each app: every `uses: kslabs-apps/ks-utility/...@release`, the submodule's address or the git addresses in `package.json`, `Cargo.toml` and their lock files, and the app's own repository name in its updater;
 - installed apps keep asking the old address for updates, so a moved app's old address must keep leading to the new one: never make a new repository with the old name.
 

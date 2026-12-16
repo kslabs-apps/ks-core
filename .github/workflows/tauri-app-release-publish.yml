@@ -104,6 +104,8 @@ env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
   # another owner (specs/release-workflow.md, "When a repository moves").
   KS_UTILITY_REPO: kslabs-apps/ks-utility
+  # The site that is told about a release.
+  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
 
 permissions:
   contents: read
@@ -679,6 +681,21 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify baseline
+      # The site lists every app's newest release; its own schedule finds this one if nobody tells it.
+      - name: Tell the site
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+        run: |
+          # site script: begin
+          later="the site shows $KS_TAG after its next scheduled run."
+          [ -n "$GH_TOKEN" ] || { echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: $later"; exit 0; }
+          if gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
+            echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
+          else
+            echo "::notice::$KS_SITE_REPO could not be told: $later"
+          fi
+          # site script: end
 
   discard:
     name: Delete the draft
