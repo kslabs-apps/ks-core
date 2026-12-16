@@ -19,7 +19,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const TAG = /^v\d+\.\d+\.\d+$/;
 const SHA = /^[0-9a-f]{7,40}$/;
@@ -88,6 +88,9 @@ export function cargoLockResolutions(text) {
 /** The ks-utility pin problems of the app at `root`. `all` is the app's files (suite-check's list). */
 export function pinProblems(root, all, { newest, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
   if (!newest) return [];
+  // The release workflows check "."; a search up the folders needs whole paths.
+  root = resolve(root);
+  all = all.map((f) => resolve(f));
   const problems = [];
   const rel = (f) => relative(root, f);
   const sameCommit = (sha, other) => other && (other.startsWith(sha) || sha.startsWith(other));

@@ -200,6 +200,18 @@ test("Kotlin: the checked-out submodule must be the committed commit, and must e
   assert.match(pins(run(clone, newest, { requireSubmodule: true })), /UNINITIALIZED, ks-utility is not checked out/);
 });
 
+// issue: KU-079
+test("a workspace member finds the lock file above it, also when the check runs on \".\" as a release does", () => {
+  const root = tauri(), missing = tauri({ cargoLock: false }), before = process.cwd();
+  assert.deepEqual(run(root), []);
+  try {
+    process.chdir(root);
+    assert.deepEqual(run("."), []);
+    process.chdir(missing);
+    assert.match(pins(run(".")), /shared\/src-tauri\/Cargo\.toml pins ks-utility but Cargo\.lock is MISSING/);
+  } finally { process.chdir(before); }
+});
+
 // issue: KU-050
 test("the readers: declarations and lock resolutions", () => {
   assert.deepEqual(npmDeclarations('{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#v0.30.0"}, "devDependencies": {"x": "1"}}'), [{ ref: "v0.30.0", kind: "tag" }]);
