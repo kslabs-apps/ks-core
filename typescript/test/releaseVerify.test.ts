@@ -7,11 +7,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
 import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -114,6 +116,80 @@ test("production identities: com.ks, no DEV name, signed, and the same as before
   assert.match(identityProblems("f", { name: "KS App", upgradeCode: "{2}" }, { name: "KS App", upgradeCode: "{1}" }).join(), /UpgradeCode/);
 });
 
+function zipFiles(entries: Record<string, Buffer>): Buffer {
+  const parts: Buffer[] = [], central: Buffer[] = [];
+  let at = 0;
+  for (const [name, data] of Object.entries(entries)) {
+    const packed = deflateRawSync(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt16LE(name.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(8, 10);
+    entry.writeUInt32LE(packed.length, 20);
+    entry.writeUInt16LE(name.length, 28);
+    entry.writeUInt32LE(at, 42);
+    parts.push(local, Buffer.from(name), packed);
+    central.push(entry, Buffer.from(name));
+    at += 30 + name.length + packed.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(entries).length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
+
+test("renamed-from allows declared prior product names and rejects invalid ones", async () => {
+  for (const [nowName, beforeName, renamedFrom] of [
+    ["Garuda Downloader", "KS Download Manager", "KS Download Manager"],
+    ["Potli Zip", "KS ZipExtractor", "KS Zip, KS ZipExtractor"],
+    ["Agni Forge", "KS Forge", "KS Forge"],
+    ["Garuda Downloader", "Garuda Downloader", "KS Download Manager"],
+  ]) {
+    assert.deepEqual(identityProblems("f", { id: "com.ks.app", name: nowName, cert: "aa", code: "10200" }, { id: "com.ks.app", name: beforeName, cert: "aa", code: "10100" }, renamedFrom), []);
+  }
+  assert.match(identityProblems("f", { id: "com.ks.app", name: "Garuda Downloader" }, { id: "com.ks.app", name: "Other App" }, "KS Download Manager").join(), /production identities never change/);
+  assert.match(identityProblems("f", { id: "com.ks.new", name: "Potli Zip" }, { id: "com.ks.old", name: "KS ZipExtractor" }, "KS ZipExtractor").join(), /the ID is com\.ks\.new/);
+  assert.match(identityProblems("f", { name: "Agni Forge", upgradeCode: "{2}" }, { name: "KS Forge", upgradeCode: "{1}" }, "KS Forge").join(), /UpgradeCode/);
+
+  for (const invalid of ["", "   ", "KS App, ", ", KS App", "KS App, , Old", "KS App | Old", "KS App\nOld", "KS App DEV", "Old Debug", []]) {
+    assert.throws(() => identityProblems("f", { name: "Garuda Downloader" }, { name: "KS Download Manager" }, invalid as any), /renamed-from/);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "ks-rename-"));
+  const ext = (name: string) => zipFiles({ "manifest.json": Buffer.from(JSON.stringify({ name, version: "1.2.0" })) });
+  const fileName = "garuda-downloader-extension-v1.2.0.zip";
+  mkdirSync(join(dir, "files"));
+  mkdirSync(join(dir, "meta"));
+  mkdirSync(join(dir, "previous", fileName), { recursive: true });
+  writeFileSync(join(dir, "files", fileName), ext("Garuda Downloader"));
+  writeFileSync(join(dir, "previous", fileName, "ks-download-manager-extension-v1.1.0.zip"), ext("KS Download Manager"));
+
+  const base = { dir, previous: join(dir, "previous"), repo: "kumasumit/garuda-downloader", tag: "v1.2.0", version: "1.2.0", only: ["extension"] };
+  assert.deepEqual(await command("identity", { ...base, "renamed-from": "KS Download Manager" }), []);
+  assert.deepEqual(await command("identity", { ...base, "renamed-from": "Garuda, KS Download Manager" }), []);
+  assert.match((await command("identity", base)).join(), /production identities never change/);
+  assert.match((await command("identity", { ...base, "renamed-from": "KS ZipExtractor" })).join(), /production identities never change/);
+  await assert.rejects(command("identity", { ...base, "renamed-from": "KS Download Manager, " }), /renamed-from/);
+
+  const tool = fileURLToPath(new URL("../tools/release-verify.mjs", import.meta.url));
+  const cli = (...extra: string[]) => spawnSync(process.execPath, [tool, "identity", "--dir", dir, "--previous", join(dir, "previous"), "--repo", base.repo, "--tag", base.tag, "--version", base.version, "--only", "extension", ...extra], { encoding: "utf8" });
+  assert.equal(cli("--renamed-from", "KS Download Manager").status, 0);
+  assert.equal(cli().status, 1);
+  for (const bad of ["", "   ", "KS App, ", "KS App DEV"]) {
+    const r = cli("--renamed-from", bad);
+    assert.equal(r.status, 2, JSON.stringify(bad));
+    assert.match(r.stderr, /renamed-from/);
+  }
+  assert.equal(cli("--renamed-from").status, 2);
+});
+
 test("after publishing: published, no pre-release, and latest only for a plain tag", () => {
   const ok = { draft: false, prerelease: false };
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "v1.2.0"), []);
@@ -192,9 +268,10 @@ test("a production rehearsal builds only a commit of main, never publishes and m
 });
 
 test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
+  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"];
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
     const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
-    assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-utility"], name);
+    assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-utility", ...(publishes.includes(name) ? ["  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io"] : [])], name);
   }
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
     const step = jobs(name).get("verify-release")!.split("\n      - ").find((s) => /gh attestation verify/.test(s))!;
@@ -498,4 +575,22 @@ test("the self-test gate: the runner's exit code decides, and only a DEV install
   const o = { dir: folder({ "ks-app-v1.2.0.apk": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
   await assert.rejects(command("selftest", o), /--app and --required/);
   assert.match((await command("selftest", { ...o, app: "ks-app", required: "r.json" })).join(), /no desktop file to self-test/);
+
+  const appsList = [
+    { name: "KS App Server", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows", "bundle-id": "com.ks.app", "self-test": true, "self-test-app": "ks-server", "self-test-required": "server/req.json" },
+    { name: "KS App", "file-infix": "", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client", "bundle-id": "com.ks.app.client" },
+  ];
+  const files = [
+    { f: "ks-app-dev-1.2.0-dev+abc1234-server-macos-arm64.dmg", target: { kind: "dmg", platform: "macos-arm64" } },
+    { f: "ks-app-dev-1.2.0-dev+abc1234-macos-arm64.dmg", target: { kind: "dmg", platform: "macos-arm64" } },
+  ];
+  const picked = selfTestTargets(files, appsList, { app: "ks-app", required: "r.json", only: "macos-arm64" });
+  assert.deepEqual(picked.problems, []);
+  assert.equal(picked.targets.length, 1);
+  assert.equal(picked.targets[0].f, "ks-app-dev-1.2.0-dev+abc1234-server-macos-arm64.dmg");
+  assert.equal(picked.targets[0].opts.app, "ks-server");
+  assert.equal(picked.targets[0].opts.required, "server/req.json");
+  const missingServer = selfTestTargets([files[1]], appsList, { app: "ks-app", required: "r.json", only: "macos-arm64" });
+  assert.match(missingServer.problems.join(), /no desktop file to self-test/);
+  assert.match((await command("selftest", { dir: folder({ "ks-app-dev-1.2.0-dev+abc1234-macos-arm64.dmg": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0", only: "macos-arm64", app: "ks-app", required: "r.json", apps: JSON.stringify(appsList) })).join(), /no desktop file to self-test/);
 });

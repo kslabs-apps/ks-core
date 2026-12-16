@@ -99,7 +99,7 @@ Done (on `dev`, untagged):
 - Device keys: `MasterKeyWrapper`, `DeviceMasterKey`, Keychain and DPAPI stores, `AndroidKeystoreKeyWrapper`.
 
 Left:
-- `AndroidKeystoreKeyWrapper` is compiled and linted only: run it on the Pixel and the Lumio TV (an instrumented check in a DEV app: wrap, unwrap, `deleteKey`, unwrap fails).
+- `AndroidKeystoreKeyWrapper` is compiled and linted only: run it on the Pixel and the Google TV (an instrumented check in a DEV app: wrap, unwrap, `deleteKey`, unwrap fails).
 - The Media3 `SeekableEncryptedDataSource` has no JVM unit test (playback-engine has no Android unit-test set); check seek and resume on a device with a `KSENC1` video in a DEV app.
 - DPAPI through the real store on the Windows laptop (`KS_REAL_SECRET_STORE=1`, `testing-windows` skill).
 

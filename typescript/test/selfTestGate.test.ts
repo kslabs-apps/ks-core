@@ -35,12 +35,36 @@ test("which platforms are gated, and what is missing stops the run", { skip }, (
     [{ SELF_TEST: "mac", REQUIRED: "missing.json" }, /there is no missing\.json/],
     [{ SELF_TEST: "android", PHONE: "true" }, /needs self-test-android-tasks/],
     [{ SELF_TEST: "google-tv", TV: "true" }, /needs self-test-tv-tasks/],
-    [{ SELF_TEST: "mac", DESKTOP_APPS: "[{}]" }, /not yet possible with desktop-apps/],
+    [{ SELF_TEST: "mac", DESKTOP_APPS: "[{}]" }, /no app with mac-module has "self-test": true/],
+    [{ SELF_TEST: "mac", DESKTOP_APPS: '[{"name":"S","file-infix":"server","mac-module":":desktop:mac","self-test":true,"self-test-required":"missing.json"}]' }, /there is no missing\.json/],
   ] as const) {
     const r = run(env);
     assert.equal(r.ok, false, JSON.stringify(env));
     assert.match(r.text, why);
   }
+  const dir = temp();
+  writeFileSync(join(dir, "server-req.json"), "[\"a\"]");
+  const out = join(dir, "out");
+  writeFileSync(out, "");
+  const multi = bash(script("self-test"), dir, {
+    GITHUB_OUTPUT: out,
+    GITHUB_STEP_SUMMARY: join(dir, "summary"),
+    REQUIRED: "missing-root.json",
+    ANDROID_TASKS: "",
+    TV_TASKS: "",
+    PHONE: "false",
+    TV: "false",
+    MAC: "true",
+    WINDOWS: "true",
+    APPS: JSON.stringify([
+      { name: "S", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows", "self-test": true, "self-test-required": "server-req.json" },
+      { name: "C", "file-infix": "", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client" },
+    ]),
+    DESKTOP_APPS: "",
+    SELF_TEST: "mac windows",
+  });
+  assert.equal(multi.status, 0, multi.stdout + multi.stderr);
+  assert.equal(/^platforms=(.*)$/m.exec(readFileSync(out, "utf8"))?.[1], " mac windows ");
 });
 
 test("the desktop jobs self-test the DEV build after the release's own checks, without a token, and a failure drafts nothing", () => {
@@ -83,7 +107,32 @@ test("a release builds the DEV variant for the test, a DEV build tests its own f
     assert.equal(release.content, "dev", "never the release's own installer");
     assert.match(readFileSync(join(release.dir, "call"), "utf8"), /-PksVariant=dev -PksDevVersion=1\.2\.0-dev\+/);
     assert.equal(run("false").content, "release");
+
+    // desktop-apps: only the self-tested app(s) are built in PROD and copied in DEV.
+    const modKey = job === "mac" ? "mac-module" : "windows-module";
+    const apps = JSON.stringify([
+      { name: "Server", "file-infix": "server", [modKey]: ":desktop:app", "self-test": true },
+      { name: "Client", "file-infix": "", [modKey]: ":desktop:client" },
+    ]);
+    const runMulti = (PROD: string) => {
+      const dir = temp();
+      mkdirSync(join(dir, "dist"));
+      writeFileSync(join(dir, `dist/ks-app-dev-1.2.0-dev+1234567-server-${file}`), "server-dev");
+      writeFileSync(join(dir, `dist/ks-app-dev-1.2.0-dev+1234567-${file}`), "client-dev");
+      writeFileSync(join(dir, "ks-gradle"), `#!/bin/sh\necho "$*" > "${dir}/call"\nmkdir -p desktop/app/build/compose/binaries/main-release/${ext}\necho built-server > "desktop/app/build/compose/binaries/main-release/${ext}/Server DEV.${ext}"\n`, { mode: 0o755 });
+      for (const a of [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) assert.equal(spawnSync("git", a, { cwd: dir }).status, 0);
+      const r = bash(code, dir, { RUNNER_TEMP: dir, GITHUB_JOB: job, PROD, APPS: apps, HAS_DESKTOP_APPS: "true", MODULE: "", APP: "ks-app", DEV_NAME: "1.2.0-dev+1234567", VERSION: "1.2.0", CODE: "10200", KS_PROPS: "" });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return { dir, files: readdirSync(join(dir, "ks-self-test/dev/files")) };
+    };
+    const multiRelease = runMulti("true");
+    assert.equal(multiRelease.files.length, 1);
+    assert.match(multiRelease.files[0], new RegExp(`^ks-app-dev-1\\.2\\.0-dev\\+[0-9a-f]{7}-server-${file.replace(".", "\\.")}$`));
+    assert.doesNotMatch(readFileSync(join(multiRelease.dir, "call"), "utf8"), /:desktop:client/);
+    const multiDev = runMulti("false");
+    assert.deepEqual(multiDev.files, [`ks-app-dev-1.2.0-dev+1234567-server-${file}`]);
   }
+  assert.match(text, /\$\{KS_APPS:\+--apps "\$KS_APPS"\}/);
 });
 
 test("the emulator's result comes from the log and is judged by the runner", { skip }, () => {

@@ -37,9 +37,17 @@ class LayoutAuditTest {
         assertEquals(emptyList(), audit(box("root", 0f, 0f, 1000f, 2000f, a, b, c, layered = true)))
     }
 
-    @Test fun aScrollingListMayLeaveItsParentButNotTheWindowCheckIsKept() {
-        val list = box("list", 0f, 0f, 1000f, 500f, box("row", 0f, 450f, 1000f, 700f), box("row2", 0f, 1950f, 1000f, 2200f), scrollable = true)
-        assertEquals(listOf(LayoutProblem.OUTSIDE_WINDOW to "row2"), audit(box("root", 0f, 0f, 1000f, 2000f, list)))
+    @Test fun aScrollingListAndItsDescendantsMayLeaveParentAndWindow() {
+        val row2 = box("row2", 0f, 1950f, 1000f, 2200f, box("cell", 10f, 1960f, 990f, 2190f))
+        val list = box("list", 0f, 0f, 1000f, 500f, box("row", 0f, 450f, 1000f, 700f), row2, scrollable = true)
+        assertEquals(emptyList(), audit(box("root", 0f, 0f, 1000f, 2000f, list)))
+        // Non-scrollable child overflow inside a scrollable list is still caught, as is the list itself outside the window.
+        val badRow = box("badRow", 0f, 1950f, 1000f, 2200f, box("overflow", 10f, 1960f, 1100f, 2190f))
+        val badList = box("badList", 0f, 0f, 1000f, 2100f, badRow, scrollable = true)
+        assertEquals(
+            listOf(LayoutProblem.OUTSIDE_WINDOW to "badList", LayoutProblem.OUTSIDE_PARENT to "overflow"),
+            audit(box("root", 0f, 0f, 1000f, 2000f, badList)),
+        )
     }
 
     @Test fun englishWhileHindiIsOn() {

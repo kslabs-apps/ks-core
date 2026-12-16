@@ -37,6 +37,9 @@ inputs:
   self-test-alias-env:
     description: "An older name of KS_SELFTEST the app still reads (KS_FORGE_SELFTEST). Empty: none."
     default: ""
+  renamed-from:
+    description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release. Bundle ID and UpgradeCode still never change. Empty: none."
+    default: ""
   token:
     description: "Reads the previous release (contents: read). No step that starts the app has it."
     default: ${{ github.token }}
@@ -89,7 +92,8 @@ runs:
         KS_VERSION: ${{ inputs.version }}
         KS_ONLY: ${{ steps.file.outputs.only }}
         KS_MODE: ${{ inputs.variant == 'dev' && '--report' || '' }}
-      run: node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" identity --dir "$RUNNER_TEMP/ks-verify/release" --previous "$RUNNER_TEMP/ks-verify/previous" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY" $KS_MODE
+        KS_RENAMED_FROM: ${{ inputs.renamed-from }}
+      run: node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" identity --dir "$RUNNER_TEMP/ks-verify/release" --previous "$RUNNER_TEMP/ks-verify/previous" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY" $KS_MODE ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
     # With a self-test, the released program itself (which holds none) must also end cleanly.
     - name: Install and start
       shell: bash

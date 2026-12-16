@@ -2,13 +2,13 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
-## [0.32.0] - unreleased
+## [0.32.0] - 2026-12-16
 
 ### Added
 
 - **Built-in self-test helpers (decision D61, `typescript/tools/run-selftest.mjs`, `rust/` feature `ks-selftest`, `kotlin/utility-selftest/`, `specs/self-test.md`, `specs/self-test-kotlin.md`):** one result line for every app, a runner that enforces the app's required steps, a time limit and exit codes, a sandbox that nothing leaves, and a layout check. For DEV builds only: the Rust feature is off by default, and ks-suite-check refuses the Kotlin module in a production configuration.
 - **The app lock for Android (decision D58, `kotlin/utility-applock-android/`, `specs/applock-android.md`):** PIN and pattern pads, key derivation and a verifier, a wait after wrong tries that neither a restart nor a clock change ends, the biometric key and prompt, and window protection. Texts, storage and keys stay in the app.
-- **Release workflows (decisions D53, D61, D62):** a self-test gate (`self-test*`, `require-self-test`), off by default; the action `verify-installer`, with which a Tauri release needs one Mac job; the input `mac-runner`.
+- **Release workflows (decisions D53, D61, D62):** a self-test gate (`self-test*`, `require-self-test`, also with `desktop-apps` via `"self-test": true`), off by default; the action `verify-installer`, with which a Tauri release needs one Mac job; the input `mac-runner`; the `renamed-from` input on `verify-installer`, `release-verify.mjs`, `kotlin-app-release.yml`, and `tauri-app-release-publish.yml` (plus comma-separated names in `desktop-apps`) so a renamed app passes the identity check against its previous release.
 - **Commit identity check (decision D60, `typescript/tools/identity-check.mjs`):** CI refuses a new commit that is not the owner's or that credits an AI tool. GitHub's merge button is accepted as the committer, never as the author.
 - **Clean exit of tray apps:** an app with `"tray": true` in its `ks-suite.json` is checked for staying up and then stopped on Windows, and asked to quit by its bundle id on macOS.
 
@@ -25,14 +25,17 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 - **Production secrets live only in the environment `production`** (`shared/release-secrets.json`). **Apps must change:** `secrets: inherit` in every release caller, and the environment on an own job that reads such a secret; a Tauri app also calls the new `tauri-app-release-approve.yml`.
   - A release is approved twice: once before it is built and signed, once before it is published.
   - A release or production rehearsal stops at its start when the environment `production` is missing, has no required reviewer, or allows more than `main` and the release tags.
+  - Hands-free releases (D53) stay off. The check knows their conditions (the variable `KS_HANDS_FREE_RELEASE` and rules on `main` that nobody may bypass) and stops while it cannot read them all.
   - A missing production secret stops the run by name. A release with desktop files no longer goes out without its update signature.
   - ks-suite-check refuses a production secret outside the environment, and `pull_request_target`.
+  - The job `publish` tells the site about a release. **Apps remove** their own `notify-site` job.
   - A new tag is announced to the apps from one job.
 - The automatic move to a new ks-utility tag commits with the owner's identity.
 
 ### Fixed
 
 - **A re-run of a Tauri app's draft job no longer finds every release file twice (`KU-078`):** it ignores the files its own earlier attempt uploaded.
+- **Scrollable descendants no longer fail the self-test layout check (`kotlin/utility-selftest/`):** `LayoutAudit` skips `OUTSIDE_WINDOW` for descendants of a `scrollable` box so off-screen items inside a scrolling list are not flagged.
 
 ## [0.31.2] - 2026-12-16
 

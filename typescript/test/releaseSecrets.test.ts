@@ -32,7 +32,7 @@ test("the list of secrets is the workflows' own, and well formed", () => {
   assert.equal(new Set(listed).size, listed.length);
   for (const s of list.secrets) {
     assert.match(s.name, /^[A-Z][A-Z0-9_]+$/);
-    assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "ks-utility"].includes(k)), s.name);
+    assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "rust-native", "ks-utility"].includes(k)), s.name);
     assert.equal(typeof s.required, "boolean", s.name);
     assert.equal(s.required, s.when === undefined, `${s.name}: an optional one says when it is needed`);
     assert.ok(s.environment === "production" || s.environment === "", s.name);
@@ -44,7 +44,14 @@ test("the list of secrets is the workflows' own, and well formed", () => {
   // Ordinary: the DEV keys and what a build reads. Everything else is a production secret.
   for (const s of list.secrets) assert.equal(s.environment, /^(DEV_|TMDB_)/.test(s.name) ? "" : "production", s.name);
   const spec = readFileSync(new URL("../../specs/release-workflow.md", import.meta.url), "utf8");
-  for (const n of listed) assert.match(spec, new RegExp(`^\\| .*\`${n}\``, "m"), `${n} is in the table of specs/release-workflow.md`);
+  for (const s of list.secrets) {
+    const row = `| \`${s.name}\` | ${s.kinds.join(", ")} | ${s.required ? "required" : `when ${s.when}`} | ${s.environment ? "`production`" : "none (the repository)"} | `;
+    assert.ok(spec.includes(`\n${row}`), `the table of specs/release-workflow.md has: ${row}`);
+  }
+  // Every app kind may use these two: KS-Suite's templates read the token in an app's own jobs.
+  const kinds = (name: string) => list.secrets.find((s: { name: string }) => s.name === name).kinds;
+  assert.deepEqual(kinds("KS_UPDATE_KEY"), ["kotlin", "tauri", "rust-native"]);
+  assert.deepEqual(kinds("KS_APPS_DISPATCH_TOKEN"), ["ks-utility", "kotlin", "tauri", "rust-native"]);
 });
 
 test("only a job in the environment production reads a production secret, and a DEV build never enters it", () => {
@@ -126,7 +133,7 @@ test("no job passes a production secret on: later jobs get the certificate's dig
 test("every production run, Kotlin and Tauri, checks the environment before any job can wait for it", () => {
   for (const [name, job, condition] of [["kotlin-app-release.yml", "version", "prod == 'true'"], ["tauri-app-release-check.yml", "check", "variant == 'prod'"]]) {
     const text = jobs(name).get(job)!;
-    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
+    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
     assert.ok(text.indexOf('fetch_at "$from"') < text.indexOf("environment-check.mjs"), `${name}: the tool is there by then`);
     assert.doesNotMatch(text, /\n    (environment|needs):|continue-on-error/, name);
     // Nothing starts beside it: every other job comes after it.
@@ -185,6 +192,11 @@ test("suite-check: a production secret outside the environment, and pull_request
   assert.match(one(job(reads)).join(), /w\.yml: the job mac names KS_MAC_CERT_PASSWORD without `environment: production`/);
   for (const environment of ["production", '"production"', "${{ needs.v.outputs.variant == 'prod' && 'production' || '' }}", "\n      name: production"]) assert.deepEqual(one(job(`    environment: ${environment}\n${reads}`)), [], environment);
   for (const environment of ["staging", "production-old", "${{ inputs.where }}", "\n      name: test\n      url: https://production"]) assert.equal(one(job(`    environment: ${environment}\n${reads}`)).length, 1, environment);
+  for (const s of list.secrets) {
+    const read = reads.replace("KS_MAC_CERT_PASSWORD", s.name);
+    assert.equal(one(job(read)).length, s.environment ? 1 : 0, `${s.name} outside the environment`);
+    assert.deepEqual(one(job(`    environment: production\n${read}`)), [], s.name);
+  }
   assert.equal(one(job("    environment: production\n    steps: []\n  other:\n" + reads)).length, 1, "each job on its own");
   assert.equal(one(job(reads.replace("secrets.KS_MAC_CERT_PASSWORD", "secrets['KS_MAC_CERT_PASSWORD']"))).length, 1);
   assert.equal(one(job(reads.replace("secrets.KS_MAC_CERT_PASSWORD", "toJSON(secrets)"))).length, 1);
@@ -195,6 +207,110 @@ test("suite-check: a production secret outside the environment, and pull_request
   assert.match(one(job(`${call}    secrets:\n      KEY_ALIAS: \${{ secrets.KEY_ALIAS }}\n`)).join(), /names KEY_ALIAS for a called workflow; pass `secrets: inherit`/);
   assert.deepEqual(one(job(`${call}    secrets: inherit\n`)), []);
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:\n    branches: [main]", "on: [push, pull_request_target]"]) assert.match(one(`${on}\njobs:\n  a:\n    steps: []\n`).join(), /pull_request_target/);
+});
+
+test("a production run without a reviewer passes only as a hands-free release with a guarded main", shell, () => {
+  const tool = fileURLToPath(new URL("../tools/environment-check.mjs", import.meta.url));
+  const environment = (reviewer: boolean) => ({ protection_rules: reviewer ? [{ type: "required_reviewers", reviewers: [{ type: "User" }] }] : [], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } });
+  const pull = { type: "pull_request", ruleset_id: 1, parameters: { required_approving_review_count: 0 } };
+  const status = { type: "required_status_checks", ruleset_id: 1, parameters: { required_status_checks: [{ context: "ci" }] } };
+  const closed = { id: 1, bypass_actors: [] }, open = { id: 1, bypass_actors: [{ actor_type: "RepositoryRole", bypass_mode: "pull_request" }] }, hidden = { id: 1 };
+  /** Each answer is GitHub's, or (text) gh's error; one that is left out is never asked for. */
+  const check = (o: { on?: string; reviewer?: boolean; policies?: object[]; rules?: object | string; rulesets?: Record<number, object | string>; environment?: object }) => {
+    const answers: Record<string, object | string | undefined> = {
+      "environments/production": o.environment ?? environment(o.reviewer ?? false),
+      "environments/production/deployment-branch-policies?per_page=100": { total_count: o.policies?.length ?? 1, branch_policies: o.policies ?? [{ name: "main", type: "branch" }] },
+      "rules/branches/main?per_page=100": o.rules,
+      ...Object.fromEntries(Object.entries(o.rulesets ?? {}).map(([id, a]) => [`rulesets/${id}`, a])),
+    };
+    const dir = temp();
+    const cases = Object.entries(answers).filter(([, a]) => a !== undefined).map(([path, a], i) => {
+      writeFileSync(join(dir, `a${i}`), typeof a === "string" ? a : JSON.stringify(a));
+      return `"api repos/o/r/${path}") cat "${dir}/a${i}"${typeof a === "string" ? " >&2; exit 1" : ""};;\n`;
+    });
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$*" in\n${cases.join("")}*) echo "unexpected: $*" >&2; exit 1;;\nesac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = spawnSync(process.execPath, [tool], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: "o/r", ...(o.on === undefined ? {} : { KS_HANDS_FREE_RELEASE: o.on }) } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const guarded = { rules: [pull, status], rulesets: { 1: closed } };
+  const passes = (o: Parameters<typeof check>[0]) => {
+    const r = check(o);
+    assert.equal(r.status, 0, r.out);
+    return r.out;
+  };
+  const stops = (why: RegExp, o: Parameters<typeof check>[0]) => {
+    const r = check(o);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, why);
+    assert.doesNotMatch(r.out, /is the gate/, r.out);
+  };
+
+  assert.match(passes({ on: "true", ...guarded }), /::notice::This release has no manual approval because main is the gate/);
+  // Two rulesets may share the work, and one that can be bypassed beside a closed one takes nothing away.
+  passes({ on: "true", rules: [pull, { ...status, ruleset_id: 2 }], rulesets: { 1: closed, 2: { id: 2, bypass_actors: [] } } });
+  passes({ on: "true", rules: [{ ...pull, ruleset_id: 2 }, pull, status], rulesets: { 1: closed, 2: open } });
+
+  // The variable must be exactly `true`; main is not even looked at.
+  for (const on of [undefined, "", "false", "True", "TRUE", "1", "true "]) stops(/it has no required reviewer, so nothing waits/, { on, ...guarded });
+  // With a reviewer nothing changes, whatever the variable says and whatever main is.
+  for (const on of [undefined, "true"]) assert.doesNotMatch(passes({ on, reviewer: true }), /::/);
+
+  stops(/but main does not require a pull request\./, { on: "true", rules: [status], rulesets: { 1: closed } });
+  stops(/but main does not require a status check\./, { on: "true", rules: [pull], rulesets: { 1: closed } });
+  stops(/but main does not require a status check\./, { on: "true", rules: [pull, { ...status, parameters: { required_status_checks: [] } }], rulesets: { 1: closed } });
+  stops(/does not require a pull request[\s\S]*does not require a status check/, { on: "true", rules: [] });
+  stops(/requires a pull request, but someone may bypass it \(ruleset 1\)/, { on: "true", rules: [pull, status], rulesets: { 1: open } });
+  stops(/requires a status check, but someone may bypass it \(ruleset 2\)/, { on: "true", rules: [pull, { ...status, ruleset_id: 2 }], rulesets: { 1: closed, 2: open } });
+  stops(/who may bypass it \(ruleset 1\) cannot be read \(GitHub does not show it to this token\)/, { on: "true", rules: [pull, status], rulesets: { 1: hidden } });
+  stops(/who may bypass it \(ruleset 1\) cannot be read \(gh: HTTP 404\)/, { on: "true", rules: [pull, status], rulesets: { 1: "gh: HTTP 404\n" } });
+  stops(/the rules of main cannot be read \(gh: HTTP 403\)/, { on: "true", rules: "gh: HTTP 403\n" });
+  stops(/the rules of main cannot be read \(an incomplete list\)/, { on: "true", rules: { message: "x" } });
+  stops(/the rules of main cannot be read \(an incomplete list\)/, { on: "true", rules: [...Array(98).fill({ type: "deletion", ruleset_id: 1 }), pull, status], rulesets: { 1: closed } });
+
+  // The branch and tag policy is checked in every case.
+  for (const o of [{ on: "true", ...guarded }, { on: "true", reviewer: true }, { reviewer: true }]) {
+    const r = check({ ...o, policies: [{ name: "feat/*", type: "branch" }] });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /the branch pattern "feat\/\*"/);
+  }
+  const every = check({ on: "true", ...guarded, environment: { protection_rules: [], deployment_branch_policy: null } });
+  assert.equal(every.status, 1, every.out);
+  assert.match(every.out, /it allows every branch and tag/);
+  assert.doesNotMatch(every.out, /is the gate/, "said only by a run that goes on");
+});
+
+test("publish tells the site last, for a release only, and nothing there can fail the release", shell, () => {
+  const steps = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
+    const text = workflow(name);
+    assert.equal(text.match(/kslabs-apps\.github\.io/g)!.length, 1, `${name}: the address is one line`);
+    assert.match(text, /\nenv:\n(  .*\n)*  KS_SITE_REPO: kslabs-apps\/kslabs-apps\.github\.io\n/, name);
+    const job = jobs(name).get("publish")!;
+    assert.match(job, /\n    environment: production\n/, name);
+    assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.release == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
+    const last = job.split(/\n(?=      - )/).at(-1)!;
+    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_APPS_DISPATCH_TOKEN \}\}\n        run: /, name);
+    assert.equal(code(text).match(/secrets\.KS_APPS_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
+    return script(text, "site");
+  });
+  assert.equal(steps[0], steps[1], "both sides do the same");
+  const tell = (token: string, status = 0) => {
+    const dir = temp();
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/log"\nexit ${status}\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    writeFileSync(join(dir, "log"), "");
+    const r = run(steps[0], { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: token, KS_SITE_REPO: "o/site", KS_REPO: "o/app", KS_TAG: "mac-v1.2.3" });
+    return { ...r, log: readFileSync(join(dir, "log"), "utf8").trim() };
+  };
+  const told = tell("t");
+  assert.deepEqual([told.status, told.log], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
+  assert.doesNotMatch(told.out, /::/);
+  const without = tell("");
+  assert.deepEqual([without.status, without.log], [0, ""]);
+  assert.match(without.out, /::notice::KS_APPS_DISPATCH_TOKEN is not set/);
+  const failed = tell("t", 1);
+  assert.equal(failed.status, 0);
+  assert.match(failed.out, /::notice::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
 });
 
 // issue: KU-077

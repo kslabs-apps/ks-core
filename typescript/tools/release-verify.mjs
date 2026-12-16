@@ -7,6 +7,7 @@
 //   node release-verify.mjs <command> --dir <release files> --repo <owner/name> --tag <tag>
 //       --version <X.Y.Z> [--report] [--only <kinds>] [--previous <dir>] [--cert <sha256>]
 //       [--apps <the desktop-apps JSON, when one release holds several desktop apps>]
+//       identity: [--renamed-from <comma-separated prior product names>]
 //       start: [--clean-exit]
 //       selftest: --app <id> --required <selftest-required.json> [--timeout s] [--shots dir] [--alias-env NAME]
 //
@@ -32,7 +33,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appRelease, infixOf, parseApps } from "./desktop-apps.mjs";
+import { appRelease, infixOf, parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
 
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
@@ -200,9 +201,10 @@ export function appIdentityProblems(file, kind, now, app, dev = false) {
 
 /**
  * Why an identity read from a production file is wrong, also against the previous release's file.
- * `renamedFrom`: the one earlier product name the app may have had.
+ * `renamedFrom`: prior product name(s) the app may have had (single string, comma-separated, or array).
  */
 export function identityProblems(file, now, before = null, renamedFrom = null) {
+  const priorNames = parseRenamedFrom(renamedFrom);
   const problems = [];
   if (now.id !== undefined) {
     if (!now.id || !now.id.startsWith("com.ks.")) problems.push(`${file}: the ID ${now.id || "(none)"} does not start with com.ks.`);
@@ -213,7 +215,7 @@ export function identityProblems(file, now, before = null, renamedFrom = null) {
   if (now.cert !== undefined && !now.cert) problems.push(`${file}: not signed, or the certificate cannot be read`);
   if (before) {
     for (const [k, what] of [["id", "ID"], ["name", "name"], ["cert", "signing certificate"], ["upgradeCode", "MSI UpgradeCode"]]) {
-      if (k === "name" && renamedFrom && before.name === renamedFrom) continue;
+      if (k === "name" && priorNames.includes(before.name)) continue;
       if (before[k] && now[k] !== before[k]) problems.push(`${file}: the ${what} is ${now[k] || "(none)"}; the previous release has ${before[k]} (production identities never change)`);
     }
     if (before.code && !(Number(now.code) > Number(before.code))) problems.push(`${file}: versionCode ${now.code} is not above the previous release's ${before.code}`);
@@ -288,7 +290,7 @@ export function readIdentity(file, kind) {
  * The version and identity problems of one release file. `cert`: the production key's, for
  * Android. `app`: the desktop app the file is for, when the release holds several.
  */
-function fileProblems(file, kind, version, previousFile, cert, app = null, dev = false) {
+function fileProblems(file, kind, version, previousFile, cert, app = null, dev = false, renamedFrom = null) {
   const name = basename(file);
   const problems = [];
   if (name.includes("-dev")) problems.push(`${name}: a DEV file name`);
@@ -301,7 +303,7 @@ function fileProblems(file, kind, version, previousFile, cert, app = null, dev =
   const before = previousFile ? readIdentity(previousFile, kind) : null;
   console.log(`${name}: ${JSON.stringify(now)}`);
   console.log(before ? `previous ${basename(previousFile)}: ${JSON.stringify(before)}` : `${name}: no previous release to compare with`);
-  problems.push(...identityProblems(name, now, before, app?.["renamed-from"]));
+  problems.push(...identityProblems(name, now, before, app ? app["renamed-from"] : renamedFrom));
   if (app) problems.push(...appIdentityProblems(name, kind, now, app, dev));
   if (cert && (kind === "apk" || kind === "aab") && now.cert !== colonless(cert)) problems.push(`${name}: signed with ${now.cert || "nothing"}, not the release key ${colonless(cert)}`);
   if (now.version !== undefined) {
@@ -458,6 +460,32 @@ async function staysUp(what, command, args, cleanExit = false, quit = {}) {
 }
 
 const SELFTEST_EXIT = { 1: "it failed, or a required step did not run", 2: "bad arguments, or it did not start", 124: "it timed out" };
+
+const appFor = (f, target, apps) => (apps && ["dmg", "msi", "exe"].includes(target.kind) ? apps.find((a) => a["file-infix"] === infixOf(f, apps)) : null);
+
+/** Which desktop files (`{ f, target }`) to self-test, with each file's `{ app, required }` options, and missing-file problems. */
+export function selfTestTargets(files, apps, o) {
+  const problems = [];
+  const tested = apps ? files.filter(({ f, target }) => appFor(f, target, apps)?.["self-test"] === true) : files;
+  if (tested.length === 0) problems.push("no desktop file to self-test");
+  if (apps) {
+    const wantPlatform = (a) => {
+      const hasMac = Boolean(a["mac-module"]);
+      const hasWin = Boolean(a["windows-module"]);
+      if (!o.only) return hasMac || hasWin;
+      return ((o.only.includes("dmg") || o.only.includes("macos-arm64")) && hasMac)
+        || ((o.only.includes("msi") || o.only.includes("exe") || o.only.includes("windows-x64")) && hasWin);
+    };
+    for (const a of apps.filter((x) => x["self-test"] === true && wantPlatform(x))) {
+      if (!tested.some(({ f, target }) => appFor(f, target, apps) === a)) problems.push(`${a.name}: no desktop file to self-test`);
+    }
+  }
+  const targets = tested.map(({ f, target }) => {
+    const app = appFor(f, target, apps);
+    return { f, target, opts: app ? { ...o, app: app["self-test-app"] ?? o.app, required: app["self-test-required"] ?? o.required } : o };
+  });
+  return { targets, problems };
+}
 
 /** Runs the built-in self-test of the installed DEV program `exe` (run-selftest.mjs, specs/self-test.md). */
 export function selfTestProblems(what, exe, o, runner = fileURLToPath(new URL("./run-selftest.mjs", import.meta.url))) {
@@ -635,7 +663,6 @@ export async function command(name, o) {
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
   // Several desktop apps in one release: which one a file is for, and a release as that app sees it.
   const apps = o.apps ? parseApps(o.apps) : null;
-  const appFor = (f, target) => (apps && ["dmg", "msi", "exe"].includes(target.kind) ? apps.find((a) => a["file-infix"] === infixOf(f, apps)) : null);
   const mine = (app) => (r) => (app ? appRelease(r, apps, app) : r);
   const api = (path) => JSON.parse(run("gh", ["api", path]));
   const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
@@ -663,7 +690,7 @@ export async function command(name, o) {
     const modules = new Map();
     for (const { f, target } of all().filter((x) => x.target.kind !== "aab")) {
       await attempt(`${f}: the updater`, async () => {
-        const app = appFor(f, target);
+        const app = appFor(f, target, apps);
         const own = mine(app);
         const previous = previousRelease(list, o.version, target, updater, own);
         const found = updaterProblems(updater, own(release), list.map(own), repo, target, f, o.version, previous?.version ?? null, "this updater");
@@ -684,7 +711,7 @@ export async function command(name, o) {
     const list = releases();
     for (const { f, target } of wanted()) {
       await attempt(`${f}: the previous release`, async () => {
-        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target, apps)));
         if (!previous) { console.log(`${f}: no previous release`); return []; }
         const dir = join(o.previous, f);
         mkdirSync(dir, { recursive: true });
@@ -694,10 +721,11 @@ export async function command(name, o) {
       });
     }
   } else if (name === "identity") {
+    const renamedFrom = o["renamed-from"] !== undefined ? parseRenamedFrom(o["renamed-from"]) : null;
     if (wanted().length === 0) problems.push("no file of this runner's kinds in the release");
     for (const { f, target } of wanted()) {
-      const app = appFor(f, target);
-      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report));
+      const app = appFor(f, target, apps);
+      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report, renamedFrom));
     }
   } else if (name === "start") {
     for (const { f, target } of wanted()) {
@@ -709,14 +737,15 @@ export async function command(name, o) {
   } else if (name === "selftest") {
     if (!o.app || !o.required) throw new Error("--app and --required are needed");
     const files = wanted().filter((x) => ["dmg", "msi", "exe"].includes(x.target.kind));
-    if (files.length === 0) problems.push("no desktop file to self-test");
-    for (const { f, target } of files) {
+    const { targets, problems: missing } = selfTestTargets(files, apps, o);
+    problems.push(...missing);
+    for (const { f, target, opts } of targets) {
       const file = join(filesDir, f);
       await attempt(f, async () => {
         // A production build holds no self-test, and one is never run on a production app's data.
         const { name: product } = readIdentity(file, target.kind);
         if (!/\bDEV\b/.test(product ?? "")) return [`${f}: "${product}" is not a DEV build; the self-test runs only on one`];
-        return target.kind === "dmg" ? startDmg(file, o.version, selfTestUse(o)) : startWindows(file, target.kind, o.version, selfTestUse(o));
+        return target.kind === "dmg" ? startDmg(file, o.version, selfTestUse(opts)) : startWindows(file, target.kind, o.version, selfTestUse(opts));
       });
     }
   } else if (name === "unchanged") {
@@ -734,7 +763,7 @@ export async function command(name, o) {
       // The releases as the checks saw them, before this one was published.
       const list = releases();
       const downloaded = all().flatMap(({ f, target }) => {
-        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target, apps)));
         return previous ? [{ release: previous.release.tag_name, file: previous.asset }] : [];
       });
       const text = `${JSON.stringify(downloadBaseline(release, downloaded), null, 2)}\n`;
@@ -789,12 +818,24 @@ async function main(argv) {
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
     if (key === "report" || key === "clean-exit") o[key] = true;
-    else o[key] = rest[++i];
+    else {
+      if (i + 1 >= rest.length) {
+        console.error(`missing value for --${key}`);
+        return 2;
+      }
+      o[key] = rest[++i];
+    }
   }
   o.only = o.only?.split(",");
   if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
-    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--report]");
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--report]");
     return 2;
+  }
+  if (o["renamed-from"] !== undefined) {
+    try { parseRenamedFrom(o["renamed-from"]); } catch (e) {
+      console.error(`::error::release-verify ${name}: ${e.message}`);
+      return 2;
+    }
   }
   let problems;
   try { problems = await command(name, o); } catch (e) { problems = [`${name} could not run: ${e.message}`]; }

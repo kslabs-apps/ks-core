@@ -107,7 +107,9 @@ on:
           Two or more desktop apps from one tag, instead of mac-module and windows-module: a JSON
           list of {"name", "file-infix", "mac-module", "windows-module", "bundle-id"}; the app that
           was released before also has "former": true, and, as needed, "renamed-from" and
-          "own-files-since" (specs/release-workflow.md, "Two desktop apps from one tag").
+          "own-files-since". With self-test, mark each tested app with "self-test": true (and
+          optional "self-test-app" and "self-test-required"; specs/release-workflow.md, "Two
+          desktop apps from one tag").
         type: string
         default: ""
       gradle-properties:
@@ -219,6 +221,10 @@ on:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
         default: true
+      renamed-from:
+        description: "Prior production product name(s), comma-separated (e.g. KS ZipExtractor), so a renamed single app passes the identity check against its previous release. Package/bundle ID, signing key and UpgradeCode still never change. Empty: none."
+        type: string
+        default: ""
     # The caller passes `secrets: inherit`: a job here that runs in the caller's environment
     # "production" then reads that environment's secrets. shared/release-secrets.json lists them all.
     secrets:
@@ -258,6 +264,8 @@ env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
   # another owner (specs/release-workflow.md, "When a repository moves").
   KS_UTILITY_REPO: kslabs-apps/ks-utility
+  # The site that is told about a release.
+  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
 
 permissions:
   contents: read
@@ -673,6 +681,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          KS_HANDS_FREE_RELEASE: ${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable
         run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # D44/D45: a production build verifies every dependency by its SHA-256 against the app's
@@ -736,6 +745,7 @@ jobs:
           TV: ${{ steps.ver.outputs.tv }}
           MAC: ${{ steps.ver.outputs.mac }}
           WINDOWS: ${{ steps.ver.outputs.windows }}
+          APPS: ${{ steps.desktop.outputs.apps }}
           DESKTOP_APPS: ${{ inputs.desktop-apps }}
         run: |
           # self-test script: begin
@@ -743,7 +753,8 @@ jobs:
           for p in $wanted; do
             case "$p" in android|google-tv|mac|windows) ;; *) echo "::error::self-test: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
           done
-          [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
+          apps_json="${APPS:-$DESKTOP_APPS}"
+          [ -n "$apps_json" ] || [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
           platforms=" "
           emulators=()
           for pair in "android $PHONE" "google-tv $TV" "mac $MAC" "windows $WINDOWS"; do
@@ -753,13 +764,24 @@ jobs:
             platforms+="$p "
             case "$p" in
               android)
+                [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
                 [ -n "$ANDROID_TASKS" ] || { echo "::error::self-test android needs self-test-android-tasks."; exit 1; }
                 emulators+=("$(jq -nc --arg t "$ANDROID_TASKS" '{platform: "android", tasks: $t, image: "system-images;android-34;google_apis;x86_64", device: ""}')") ;;
               google-tv)
+                [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
                 [ -n "$TV_TASKS" ] || { echo "::error::self-test google-tv needs self-test-tv-tasks."; exit 1; }
                 emulators+=("$(jq -nc --arg t "$TV_TASKS" '{platform: "google-tv", tasks: $t, image: "system-images;android-36;google-tv;x86_64", device: "tv_1080p"}')") ;;
               *)
-                [ -z "$DESKTOP_APPS" ] || { echo "::error::self-test $p: not yet possible with desktop-apps (each app needs its own id and steps)."; exit 1; } ;;
+                if [ -n "$apps_json" ]; then
+                  key="${p}-module"
+                  count=0
+                  while IFS= read -r req; do
+                    count=$((count + 1))
+                    req="${req:-$REQUIRED}"
+                    [ -s "$req" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $req."; exit 1; }
+                  done < <(jq -r --arg k "$key" '.[] | select((.[$k] // "") != "" and ."self-test" == true) | ."self-test-required" // ""' <<< "$apps_json" | tr -d '\r')
+                  [ "$count" -gt 0 ] || { echo "::error::self-test $p with desktop-apps: no app with $key has \"self-test\": true."; exit 1; }
+                fi ;;
             esac
           done
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
@@ -1765,9 +1787,10 @@ jobs:
           KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
           KS_APPS: ${{ needs.version.outputs.apps }}
           KS_ONLY: macos-${{ matrix.arch }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only "$KS_ONLY"
+          verify identity --previous previous --only "$KS_ONLY" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
@@ -1791,22 +1814,46 @@ jobs:
         if: contains(needs.version.outputs.self_test, ' mac ')
         env:
           PROD: ${{ needs.version.outputs.prod }}
+          APPS: ${{ needs.version.outputs.modules }}
+          HAS_DESKTOP_APPS: ${{ needs.version.outputs.apps != '' }}
           MODULE: ${{ inputs.mac-module }}
           APP: ${{ inputs.app-name }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
           VERSION: ${{ needs.version.outputs.name }}
           CODE: ${{ needs.version.outputs.code }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: |
           # self-test-build script: begin
           mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
-          if [ "$PROD" != true ]; then cp dist/*.dmg "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          apps_json="${APPS:-}"
+          if [ -z "$apps_json" ]; then
+            apps_json="$(jq -nc --arg m "$MODULE" '[{"file-infix": "", "mac-module": $m}]')"
+          fi
+          filter='.[] | select((."mac-module" // "") != ""'
+          if [ "${HAS_DESKTOP_APPS:-}" = true ]; then filter+=' and ."self-test" == true'; fi
+          filter+=') | "\(."mac-module")|\(."file-infix" // "")"'
+          if [ "$PROD" != true ]; then
+            if [ "${HAS_DESKTOP_APPS:-}" != true ]; then cp dist/*.dmg "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+            dev_name="${DEV_NAME:-$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)}"
+            while IFS='|' read -r _ infix; do
+              cp "dist/$APP-dev-$dev_name${infix:+-$infix}-macos-arm64.dmg" "$RUNNER_TEMP/ks-self-test/dev/files/"
+            done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
+            exit 0
+          fi
           dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
-          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
-          rm -rf "$built"
-          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseDmg" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
-          file="$(find "$built" -name '*.dmg' | sed -n '1p')"
-          [ -s "$file" ] || { echo "::error::No DEV dmg under $built."; exit 1; }
-          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-macos-arm64.dmg"
+          tasks=()
+          while IFS='|' read -r module _; do
+            built="$(tr ':' '/' <<< "${module#:}")/build/compose/binaries"
+            rm -rf "$built"
+            tasks+=("$module:packageReleaseDmg")
+          done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "${tasks[@]}" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          while IFS='|' read -r module infix; do
+            built="$(tr ':' '/' <<< "${module#:}")/build/compose/binaries"
+            file="$(find "$built" -name '*.dmg' | sed -n '1p')"
+            [ -s "$file" ] || { echo "::error::No DEV dmg under $built."; exit 1; }
+            cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev${infix:+-$infix}-macos-arm64.dmg"
+          done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
           # self-test-build script: end
       - name: Self-test of the DEV build
         id: self-test
@@ -1815,13 +1862,14 @@ jobs:
           KS_REPO: ${{ github.repository }}
           KS_VERSION: ${{ needs.version.outputs.name }}
           KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
           KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
           KS_REQUIRED: ${{ inputs.self-test-required }}
           KS_TIMEOUT: ${{ inputs.self-test-timeout }}
         run: |
           out="$RUNNER_TEMP/ks-self-test/out"
           node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only macos-arm64 \
-            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+            ${KS_APPS:+--apps "$KS_APPS"} --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
       - name: The self-test's log and screenshots (a failure)
         if: failure() && steps.self-test.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2175,9 +2223,10 @@ jobs:
           KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
           KS_APPS: ${{ needs.version.outputs.apps }}
           KS_ONLY: windows-x64
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only "$KS_ONLY"
+          verify identity --previous previous --only "$KS_ONLY" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
@@ -2201,22 +2250,46 @@ jobs:
         if: contains(needs.version.outputs.self_test, ' windows ')
         env:
           PROD: ${{ needs.version.outputs.prod }}
+          APPS: ${{ needs.version.outputs.modules }}
+          HAS_DESKTOP_APPS: ${{ needs.version.outputs.apps != '' }}
           MODULE: ${{ inputs.windows-module }}
           APP: ${{ inputs.app-name }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
           VERSION: ${{ needs.version.outputs.name }}
           CODE: ${{ needs.version.outputs.code }}
           KS_PROPS: ${{ needs.version.outputs.gradle_args }}
         run: |
           # self-test-build script: begin
           mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
-          if [ "$PROD" != true ]; then cp dist/*.msi "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          apps_json="${APPS:-}"
+          if [ -z "$apps_json" ]; then
+            apps_json="$(jq -nc --arg m "$MODULE" '[{"file-infix": "", "windows-module": $m}]')"
+          fi
+          filter='.[] | select((."windows-module" // "") != ""'
+          if [ "${HAS_DESKTOP_APPS:-}" = true ]; then filter+=' and ."self-test" == true'; fi
+          filter+=') | "\(."windows-module")|\(."file-infix" // "")"'
+          if [ "$PROD" != true ]; then
+            if [ "${HAS_DESKTOP_APPS:-}" != true ]; then cp dist/*.msi "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+            dev_name="${DEV_NAME:-$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)}"
+            while IFS='|' read -r _ infix; do
+              cp "dist/$APP-dev-$dev_name${infix:+-$infix}-windows-x64.msi" "$RUNNER_TEMP/ks-self-test/dev/files/"
+            done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
+            exit 0
+          fi
           dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
-          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
-          rm -rf "$built"
-          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseMsi" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
-          file="$(find "$built" -name '*.msi' | sed -n '1p')"
-          [ -s "$file" ] || { echo "::error::No DEV msi under $built."; exit 1; }
-          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-windows-x64.msi"
+          tasks=()
+          while IFS='|' read -r module _; do
+            built="$(tr ':' '/' <<< "${module#:}")/build/compose/binaries"
+            rm -rf "$built"
+            tasks+=("$module:packageReleaseMsi")
+          done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "${tasks[@]}" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          while IFS='|' read -r module infix; do
+            built="$(tr ':' '/' <<< "${module#:}")/build/compose/binaries"
+            file="$(find "$built" -name '*.msi' | sed -n '1p')"
+            [ -s "$file" ] || { echo "::error::No DEV msi under $built."; exit 1; }
+            cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev${infix:+-$infix}-windows-x64.msi"
+          done < <(jq -r "$filter" <<< "$apps_json" | tr -d '\r')
           # self-test-build script: end
       - name: Self-test of the DEV build
         id: self-test
@@ -2225,13 +2298,14 @@ jobs:
           KS_REPO: ${{ github.repository }}
           KS_VERSION: ${{ needs.version.outputs.name }}
           KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
           KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
           KS_REQUIRED: ${{ inputs.self-test-required }}
           KS_TIMEOUT: ${{ inputs.self-test-timeout }}
         run: |
           out="$RUNNER_TEMP/ks-self-test/out"
           node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only windows-x64 \
-            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+            ${KS_APPS:+--apps "$KS_APPS"} --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
       - name: The self-test's log and screenshots (a failure)
         if: failure() && steps.self-test.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2824,9 +2898,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CERT: ${{ needs.android.outputs.cert }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only apk,aab --cert "$CERT"
+          verify identity --previous previous --only apk,aab --cert "$CERT" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start on an emulator
         if: ${{ !cancelled() }}
         run: |
@@ -3061,6 +3136,21 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify baseline
+      # The site lists every app's newest release; its own schedule finds this one if nobody tells it.
+      - name: Tell the site
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+        run: |
+          # site script: begin
+          later="the site shows $KS_TAG after its next scheduled run."
+          [ -n "$GH_TOKEN" ] || { echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: $later"; exit 0; }
+          if gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
+            echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
+          else
+            echo "::notice::$KS_SITE_REPO could not be told: $later"
+          fi
+          # site script: end
 
   # A release that failed its verification leaves no draft behind (the tag stays: tags are never
   # moved; after a fix, the next version gets a new tag). A production rehearsal's draft is always

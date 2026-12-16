@@ -1,4 +1,5 @@
 # 2026-12-16
+* **Update**: [Shared release workflow](release-workflow.md): `environment-check.mjs` hands-free release rules (`KS_HANDS_FREE_RELEASE` and unbypassable `main` rulesets), `publish` notifies the site, and `self-test` supports `desktop-apps` (`"self-test": true`).
 * **Update**: [Shared release workflow](release-workflow.md), [How apps use it](usage.md) and [ks-suite-check](suite-check.md) (D53, for `v0.32.0`): one branch, `main`; apps call the shared workflows at `release`, which moves only with a tag; production secrets only in the environment `production`; the move to a new tag is a pull request. Tested locally only.
 * **Creation**: [Self-test helpers](self-test.md), [Self-test helpers for Kotlin apps](self-test-kotlin.md) and [App lock for Android](applock-android.md), with its exception in [Dependencies](dependencies.md) (on `dev`, untagged).
 * **Update**: [Shared release workflow](release-workflow.md) and [Issues](issues.md) (on `dev`, untagged): one Mac job per release, no Mac on a push, self-test gate, commit identity check, the owner named once per workflow; fixed `KU-078`. Tested locally only: a rehearsal of one Kotlin and one Tauri app at `@dev` comes before the tag.
@@ -99,7 +100,7 @@
 * **Update**: [ks-suite-check](suite-check.md) (on `dev`): the Issue ledger rule (`specs/issues.md`, `// issue: XX-NNN` markers in tests); ks-utility's own [issue ledger](issues.md) is backfilled with 33 rows since 2026-11-30.
 * **Update**: [App updates](app-update.md) (on `dev`): every Mac update message (both handed ones and the in-place `installing`) tells the user to choose Done, not Move to Trash, then Open Anyway in Privacy & Security (the owner, after losing JaiPlayer 1.15.0 twice).
 * **Update**: [Usage](usage.md): `v0.23.0` (`d4a6b00`) and `v0.23.1` (`954810d`) are tagged; `main` is at `954810d`.
-* **Update**: [Shared player screen](playback-ui.md) (on `dev`): loading ends at the first drawn frame (no MediaTek hold) and never shows over a playing picture (the owner, JaiPlayer on the Lumio TV).
+* **Update**: [Shared player screen](playback-ui.md) (on `dev`): loading ends at the first drawn frame (no MediaTek hold) and never shows over a playing picture (the owner, JaiPlayer on the Google TV).
 * **Update**: [Shared player screen](playback-ui.md) (on `dev`): a loading state instead of a black picture after Home and while the media opens: `PlaybackState.pictureReady`, no Play until a frame is drawn; the silent-frame attempts (`caf6e84`, `cfd285d`) are reverted (the owner).
 
 # 2026-12-03

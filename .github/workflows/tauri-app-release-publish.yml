@@ -93,6 +93,10 @@ on:
         description: "The runner label of the macOS job (Apple silicon)."
         type: string
         default: "macos-15"
+      renamed-from:
+        description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release (Chrome extension, or installers not checked with verify-installer). Bundle ID and UpgradeCode still never change. Empty: none."
+        type: string
+        default: ""
     # The caller passes `secrets: inherit` (see tauri-app-release-approve.yml).
     secrets:
       # The private key of in-app updates: a secret of the environment "production" only
@@ -104,6 +108,8 @@ env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
   # another owner (specs/release-workflow.md, "When a repository moves").
   KS_UTILITY_REPO: kslabs-apps/ks-utility
+  # The site that is told about a release.
+  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
 
 permissions:
   contents: read
@@ -396,12 +402,13 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           if ls release/files/*extension*.zip > /dev/null 2>&1; then
             # A DEV build downloads no published file.
             [ -n "$KS_MODE" ] || verify previous --previous previous --only extension
-            verify identity --previous previous --only extension
+            verify identity --previous previous --only extension ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
           fi
 
   # Only for an app whose build job has not checked its dmg itself (input `verified`): a second
@@ -462,9 +469,11 @@ jobs:
           verify previous --previous previous --only "$KS_ONLY"
       - name: Version and identity
         if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
+        env:
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
-          verify identity --previous previous --only "$KS_ONLY"
+          verify identity --previous previous --only "$KS_ONLY" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() && steps.has.outputs.yes == 'true' }}
         run: |
@@ -531,9 +540,11 @@ jobs:
           verify previous --previous previous --only windows-x64
       - name: Version and identity
         if: ${{ !cancelled() }}
+        env:
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
-          verify identity --previous previous --only windows-x64
+          verify identity --previous previous --only windows-x64 ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() }}
         run: |
@@ -679,6 +690,21 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify baseline
+      # The site lists every app's newest release; its own schedule finds this one if nobody tells it.
+      - name: Tell the site
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+        run: |
+          # site script: begin
+          later="the site shows $KS_TAG after its next scheduled run."
+          [ -n "$GH_TOKEN" ] || { echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: $later"; exit 0; }
+          if gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
+            echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
+          else
+            echo "::notice::$KS_SITE_REPO could not be told: $later"
+          fi
+          # site script: end
 
   discard:
     name: Delete the draft

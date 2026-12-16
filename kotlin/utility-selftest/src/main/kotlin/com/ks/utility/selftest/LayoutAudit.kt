@@ -8,7 +8,7 @@ class Box(
     val right: Float,
     val bottom: Float,
     val children: List<Box> = emptyList(),
-    /** Its children may lie outside it (a scrolling list), so they are not checked against it. */
+    /** Its descendants may lie outside it and the window (a scrolling list), so they are not checked against either. */
     val scrollable: Boolean = false,
     /** Its children may overlap each other (stacked layers). */
     val layered: Boolean = false,
@@ -33,10 +33,10 @@ object LayoutAudit {
     fun audit(window: Box, root: Box, tolerance: Float = 1f, minSize: Float = 4f): List<LayoutIssue> {
         val issues = mutableListOf<LayoutIssue>()
         fun outside(b: Box, o: Box) = maxOf(o.left - b.left, o.top - b.top, b.right - o.right, b.bottom - o.bottom)
-        fun visit(b: Box, parent: Box?) {
+        fun visit(b: Box, parent: Box?, inScrollable: Boolean) {
             if (b.width <= 0f || b.height <= 0f) issues += LayoutIssue(LayoutProblem.EMPTY, b.id, "size ${b.width} x ${b.height}")
             else if (minOf(b.width, b.height) < minSize) issues += LayoutIssue(LayoutProblem.SQUEEZED, b.id, "size ${b.width} x ${b.height}")
-            if (outside(b, window) > tolerance) issues += LayoutIssue(LayoutProblem.OUTSIDE_WINDOW, b.id, "${outside(b, window)} px outside the window")
+            if (!inScrollable && outside(b, window) > tolerance) issues += LayoutIssue(LayoutProblem.OUTSIDE_WINDOW, b.id, "${outside(b, window)} px outside the window")
             else if (parent != null && !parent.scrollable && outside(b, parent) > tolerance) issues += LayoutIssue(LayoutProblem.OUTSIDE_PARENT, b.id, "${outside(b, parent)} px outside ${parent.id}")
             if (!b.layered) for (i in b.children.indices) for (j in i + 1 until b.children.size) {
                 val (p, q) = b.children[i] to b.children[j]
@@ -44,9 +44,10 @@ object LayoutAudit {
                 val down = minOf(p.bottom, q.bottom) - maxOf(p.top, q.top)
                 if (across > tolerance && down > tolerance) issues += LayoutIssue(LayoutProblem.OVERLAP, p.id, "overlaps ${q.id} by $across x $down")
             }
-            b.children.forEach { visit(it, b) }
+            val childInScrollable = inScrollable || b.scrollable
+            b.children.forEach { visit(it, b, childInScrollable) }
         }
-        visit(root, null)
+        visit(root, null, false)
         return issues
     }
 
