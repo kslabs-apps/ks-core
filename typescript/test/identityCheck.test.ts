@@ -94,6 +94,9 @@ test("ci.yml judges a pull request's own commits and a push's new ones", { skip:
   assert.match(run(old, next).stdout, /OK, 1 commit/);
   assert.match(run("0".repeat(40), next).stdout, /OK, 1 commit/, "a new branch: what main does not have");
   assert.match(run("d".repeat(40), next).stdout, /OK, 1 commit/, "a rewritten branch");
+  r.git(["update-ref", "refs/remotes/origin/main", next]);
+  assert.match(run("d".repeat(40), next).stdout, /OK, 1 commit/, "a rewritten main: all of it after its first commit");
+  r.git(["update-ref", "refs/remotes/origin/main", old]);
   assert.equal(run(next, r.commit("bad", "x@example.com")).status, 1);
 });
 

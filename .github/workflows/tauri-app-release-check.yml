@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       production-commit:
-        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. variant is prod; the publish workflow drafts, verifies and deletes; no tag, no publish."
+        description: "Production rehearsal (a manual run): a full commit SHA on main, started from main. variant is prod; the publish workflow drafts, verifies and deletes; no tag, no publish."
         type: string
         default: ""
       platform:
@@ -125,16 +125,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
-      # The app builds a production rehearsal with its production signing, so only a commit of
-      # this repository's own dev or main may be given.
+      # The app builds a production rehearsal with its production signing, so it is started on main
+      # and takes only a commit of main. A feature branch can only make DEV builds.
       - name: The production rehearsal's commit
-        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        if: inputs.production-commit != ''
         env:
           COMMIT: ${{ inputs.production-commit }}
         run: |
+          # production-commit script: begin
+          [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "workflow_dispatch refs/heads/main" ] ||
+            { echo "::error::A production rehearsal is a manual run on main, not $GITHUB_EVENT_NAME on $GITHUB_REF. Without production-commit a manual run on any branch is the DEV build."; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
-          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
-            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "::error::$COMMIT is not on main."; exit 1; }
+          # production-commit script: end
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -189,7 +192,11 @@ jobs:
       # and the rehearsal alike.
       - name: ks-suite-check
         id: suite
+        env:
+          KS_DEV: ${{ steps.v.outputs.rehearsal == 'true' && inputs.production-commit == '' }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
+          # suite script: begin
           # The ks-utility version the app is built on, for the release notes: the tag of the
           # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
           if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
@@ -198,7 +205,7 @@ jobs:
             [ -n "$pin" ] || pin="commit ${sha:0:7}"
           else
             pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
-            # A DEV build on a ks-utility dev commit: "commit abc1234".
+            # A DEV build on a commit of ks-utility's main: "commit abc1234".
             [ -n "$pin" ] || pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | head -n 1 | sed -E 's/^(.{7}).*/commit \1/' || true)
           fi
           # With the commit: "v0.18.4 (7dabd4a)".
@@ -209,28 +216,36 @@ jobs:
           echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
           newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
-          # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
-          # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
-          # tagged, takes the check from dev instead, and that commit is accepted as the pin.
+          # The check and the release tools come from ks-utility's newest tag: for a production build
+          # always. A DEV build may pin any commit of ks-utility's main, to use its work between two
+          # tags: the tools then come from the tip of main, and that commit is accepted as the pin.
           from="$newest"; extra=()
           newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$KS_DEV" = true ]; then
             extra+=(--rehearsal)
             app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
             # A Tauri app: a commit in package.json ("ks-utility.git#<sha>") or Cargo.toml (rev = "<sha>").
             [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
             if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
-              # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
-              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
-              if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
-                 && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
-                from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
-                echo "::notice::DEV build on ks-utility dev (${app_pin:0:7}, ahead of $newest), not a release."
+              git clone -q --branch main "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-main"
+              if git -C "$RUNNER_TEMP/ks-utility-main" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null; then
+                from=main; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-main" rev-parse "$app_pin^{commit}")")
+                echo "::notice::DEV build on ks-utility ${app_pin:0:7} of main, not the newest tag $newest: a release needs that tag."
               fi
             fi
           fi
           git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
+          # Apps call this workflow at @main, which may hold changes no tag has yet: say so before a
+          # production build is approved (specs/release-workflow.md, "Which version an app calls").
+          if [ "$KS_DEV" != true ] && [ -n "$WORKFLOW_SHA" ] && [ "$WORKFLOW_SHA" != "$newest_commit" ]; then
+            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 origin "$WORKFLOW_SHA" ||
+               ! git -C "$RUNNER_TEMP/ks-utility-newest" diff --quiet HEAD FETCH_HEAD -- '.github/workflows/tauri-app-release-*.yml' .github/actions; then
+              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (main at ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is newer than ks-utility $newest** (main at ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+          # suite script: end
 
       # A manual run is the DEV build (the suite's release cycle, "DEV and PROD side by side").
       - name: DEV or production

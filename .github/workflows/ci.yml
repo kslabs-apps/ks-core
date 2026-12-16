@@ -5,7 +5,7 @@ name: CI
 # language files. The playback engine has its own workflow (playback-engine.yml).
 on:
   push:
-    branches: [dev]
+    branches: [main]
     # A push that changes only documents starts nothing (specs/dev-loop.md, "Closing the waiting gaps").
     paths-ignore: ["specs/**", "**/*.md", "docs/**"]
   pull_request:
@@ -28,6 +28,9 @@ jobs:
     name: What changed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       kotlin: ${{ steps.what.outputs.kotlin }}
       rust: ${{ steps.what.outputs.rust }}
@@ -45,7 +48,7 @@ jobs:
         run: node typescript/tools/suite-check.mjs .
       # D60: every new commit is the owner's, with no AI attribution. Only the new ones: a pull
       # request's base..head (not GitHub's merge ref, whose merge commit GitHub makes), or a push's
-      # before..after; a new or rewritten branch, what main does not have.
+      # before..after. Without a base: what main does not have, and for a rewritten main all of it.
       - name: Commit identity
         if: github.event_name != 'workflow_dispatch'
         env:
@@ -53,10 +56,22 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           # identity script: begin
-          git cat-file -e "$BASE^{commit}" 2> /dev/null || BASE=origin/main
+          if ! git cat-file -e "$BASE^{commit}" 2> /dev/null; then
+            BASE=origin/main
+            [ "$(git rev-parse origin/main)" != "$HEAD" ] || BASE="$(git rev-list --max-parents=0 "$HEAD" | tail -n 1)"
+          fi
           node typescript/tools/identity-check.mjs "$BASE..$HEAD"
           # identity script: end
+      # A merged pull request whose checks passed on this very tree is not tested again; the two
+      # checks above still ran on main's own commits.
+      - name: Tree already passed
+        id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: bash .github/tree-passed.sh ci.yml
       - id: what
+        if: steps.tree.outputs.passed != 'true'
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -89,7 +104,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: Tests and public API of the changed modules
         env:
           MODULES: ${{ needs.changes.outputs.kotlin }}
@@ -136,7 +151,7 @@ jobs:
         uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:
           workspaces: rust -> target
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --manifest-path rust/Cargo.toml
       - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
       # The clean-room media module (specs/plan-media-engine.md, phase 1), on its own: it reads

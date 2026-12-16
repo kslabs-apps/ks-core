@@ -10,7 +10,7 @@ name: File engine
 # needs a device or emulator to run, so its real test is the apps' device suite.
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", ".github/workflows/file-engine.yml"]
   pull_request:
     paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", ".github/workflows/file-engine.yml"]
@@ -29,7 +29,19 @@ defaults:
     working-directory: kotlin/file-engine
 
 jobs:
+  # Only on a push: true when the pull request's run passed on this tree. Any other answer, or none, and the jobs run.
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: file-engine.yml
+
   linux:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Linux (x64), API and unit tests
     concurrency:
       group: file-engine-${{ github.ref }}-linux
@@ -48,7 +60,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native
@@ -59,6 +71,8 @@ jobs:
         run: ./gradlew apiCheck test assemble
 
   android:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Android PDF renderer, build and lint
     concurrency:
       group: file-engine-${{ github.ref }}-android
@@ -80,7 +94,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native
@@ -119,7 +133,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native
@@ -166,6 +180,8 @@ jobs:
           exit 1
 
   windows:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Windows (x64)
     concurrency:
       group: file-engine-${{ github.ref }}-windows
@@ -184,7 +200,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-archive-engine-native

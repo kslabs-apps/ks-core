@@ -5,7 +5,7 @@
 // its dependencies and reuses no compiled output, and every run ends with a ready-for-approval page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,16 +98,17 @@ test("dependency verification: production fails without the checker; DEV warns; 
   assert.equal(text.match(/name: dev-verification-metadata-\$\{\{ github\.job \}\}/g)?.length, 3);
 });
 
-test("the tools a DEV build or rehearsal lacks come from dev; a release's tag has them", { skip: process.platform === "win32" }, () => {
+test("the tools a DEV build lacks come from ks-utility's main; a production build never uses an untagged one", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "ks-overlay-"));
   mkdirSync(join(dir, "ks-tools-bundle/typescript/tools"), { recursive: true });
-  mkdirSync(join(dir, "ks-utility-dev/typescript/tools"), { recursive: true });
-  for (const t of ["failure-class.mjs", "gradle-retry.mjs", "build-evidence.mjs", "verification-metadata.mjs", "approval-summary.mjs"]) writeFileSync(join(dir, "ks-utility-dev/typescript/tools", t), t);
-  const run = (event: string) => spawnSync("bash", ["-eo", "pipefail", "-c", `from=v0.30.0\n${script("tools-overlay")}`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_EVENT_NAME: event } });
-  const tag = run("push");
+  mkdirSync(join(dir, "ks-utility-main/typescript/tools"), { recursive: true });
+  for (const t of ["failure-class.mjs", "gradle-retry.mjs", "build-evidence.mjs", "verification-metadata.mjs", "approval-summary.mjs"]) writeFileSync(join(dir, "ks-utility-main/typescript/tools", t), t);
+  const run = (dev: string) => spawnSync("bash", ["-eo", "pipefail", "-c", `from=v0.30.0\n${script("tools-overlay")}`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, KS_DEV: dev } });
+  const tag = run("false");
   assert.equal(tag.status, 0);
   assert.match(tag.stdout, /has no failure-class\.mjs/);
-  const dev = run("workflow_dispatch");
+  assert.equal(existsSync(join(dir, "ks-tools-bundle/typescript/tools/gradle-retry.mjs")), false);
+  const dev = run("true");
   assert.equal(dev.status, 0, dev.stderr);
   assert.equal(readFileSync(join(dir, "ks-tools-bundle/typescript/tools/gradle-retry.mjs"), "utf8"), "gradle-retry.mjs");
 });

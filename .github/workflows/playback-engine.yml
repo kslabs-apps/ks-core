@@ -4,7 +4,7 @@ name: Playback engine
 # on macOS when run by hand.
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", ".github/workflows/playback-engine.yml"]
   pull_request:
     paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", ".github/workflows/playback-engine.yml"]
@@ -24,7 +24,19 @@ defaults:
     working-directory: kotlin/playback-engine
 
 jobs:
+  # Only on a push: true when the pull request's run passed on this tree. Any other answer, or none, and the jobs run.
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: playback-engine.yml
+
   android:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Android, API and desktop unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -40,7 +52,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: Public API unchanged, unit tests, both libraries, and a host with R8
         run: ./gradlew apiCheck desktopTest assemble :sample-host:android:assembleRelease
       - name: An app that includes the engine builds
@@ -72,7 +84,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: The video layer compiles
         run: |
           xcrun clang -fobjc-arc -O2 -Wall -dynamiclib -arch arm64 -mmacosx-version-min=11.0 \
@@ -132,6 +144,8 @@ jobs:
           exit 1
 
   windows:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Windows
     runs-on: windows-2025
     timeout-minutes: 30
@@ -147,6 +161,6 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: Unit tests, and the sample host bundles and loads libVLC
         run: ./gradlew desktopTest :sample-host:desktop:run

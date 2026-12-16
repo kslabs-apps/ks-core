@@ -57,7 +57,7 @@ on:
         type: string
         required: true
       production-commit:
-        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. Builds the production variant of it with the production key, drafts it, verifies the draft and deletes it; no tag, no publish."
+        description: "Production rehearsal (a manual run): a full commit SHA on main, started from main. Builds the production variant of it with the production key, drafts it, verifies the draft and deletes it; no tag, no publish."
         type: string
         default: ""
       platform:
@@ -306,16 +306,20 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
 
-      # A production rehearsal builds with the production key, so only a commit of this
-      # repository's own dev or main may be given, checked before anything uses a secret.
+      # A production rehearsal builds with the production key, so it is started on main and takes
+      # only a commit of main, checked before anything uses a secret. A feature branch can only
+      # make DEV builds.
       - name: The production rehearsal's commit
-        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        if: inputs.production-commit != ''
         env:
           COMMIT: ${{ inputs.production-commit }}
         run: |
+          # production-commit script: begin
+          [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "workflow_dispatch refs/heads/main" ] ||
+            { echo "::error::A production rehearsal is a manual run on main, not $GITHUB_EVENT_NAME on $GITHUB_REF. Without production-commit a manual run on any branch is the DEV build."; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
-          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
-            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "::error::$COMMIT is not on main."; exit 1; }
+          # production-commit script: end
 
       # A tag gives the version; a manual run uses the latest tag (or 0.0.0, a build from source)
       # and never publishes.
@@ -567,7 +571,11 @@ jobs:
           node-version: "24"
       - name: ks-suite-check
         id: suite
+        env:
+          KS_DEV: ${{ steps.variant.outputs.prod == 'false' }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
+          # suite script: begin
           # The ks-utility version the app is built on, for the release notes: the tag of the
           # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
           if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
@@ -576,7 +584,7 @@ jobs:
             [ -n "$pin" ] || pin="commit ${sha:0:7}"
           else
             pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
-            # A DEV build on a ks-utility dev commit: "commit abc1234".
+            # A DEV build on a commit of ks-utility's main: "commit abc1234".
             [ -n "$pin" ] || pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | head -n 1 | sed -E 's/^(.{7}).*/commit \1/' || true)
           fi
           # With the commit: "v0.18.4 (7dabd4a)".
@@ -587,29 +595,37 @@ jobs:
           echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
           newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
-          # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
-          # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
-          # tagged, takes the check from dev instead, and that commit is accepted as the pin.
+          # The check and the release tools come from ks-utility's newest tag: for a production build
+          # always. A DEV build may pin any commit of ks-utility's main, to use its work between two
+          # tags: the tools then come from the tip of main, and that commit is accepted as the pin.
           from="$newest"; extra=()
           newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$KS_DEV" = true ]; then
             extra+=(--rehearsal)
             app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
             # A Tauri app: a commit in package.json ("ks-utility.git#<sha>") or Cargo.toml (rev = "<sha>").
             [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
             if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
-              # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
-              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
-              if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
-                 && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
-                from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
-                echo "::notice::DEV build on ks-utility dev (${app_pin:0:7}, ahead of $newest), not a release."
+              git clone -q --branch main "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-main"
+              if git -C "$RUNNER_TEMP/ks-utility-main" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null; then
+                from=main; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-main" rev-parse "$app_pin^{commit}")")
+                echo "::notice::DEV build on ks-utility ${app_pin:0:7} of main, not the newest tag $newest: a release needs that tag."
               fi
             fi
           fi
           git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
+          # Apps call this workflow at @main, which may hold changes no tag has yet: say so before a
+          # production build is approved (specs/release-workflow.md, "Which version an app calls").
+          if [ "$KS_DEV" != true ] && [ -n "$WORKFLOW_SHA" ] && [ "$WORKFLOW_SHA" != "$newest_commit" ]; then
+            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 origin "$WORKFLOW_SHA" ||
+               ! git -C "$RUNNER_TEMP/ks-utility-newest" diff --quiet HEAD FETCH_HEAD -- .github/workflows/kotlin-app-release.yml; then
+              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (main at ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is newer than ks-utility $newest** (main at ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+          # suite script: end
           # The build jobs check out the submodule anyway: they run the check again, requiring
           # it (AST-023), so this job stays a quick checkout without submodules.
           echo "suite_args=--newest $newest --newest-commit $newest_commit ${extra[*]}" >> "$GITHUB_OUTPUT"
@@ -617,20 +633,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$RUNNER_TEMP/ks-utility-newest/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
           [ ! -d "$RUNNER_TEMP/ks-utility-newest/lang" ] || cp -R "$RUNNER_TEMP/ks-utility-newest/lang" "$RUNNER_TEMP/ks-tools-bundle/"
-          # The tools this workflow calls: a DEV build or rehearsal on a ks-utility tag from before
-          # one of them takes the missing ones from dev (a release's tag has them: main is that tag).
+          # The tools this workflow calls: when the newest ks-utility tag is from before one of them,
+          # a DEV build takes it from main; a production build never uses an untagged tool.
           # tools-overlay script: begin
           missing=()
           for t in failure-class.mjs gradle-retry.mjs build-evidence.mjs verification-metadata.mjs approval-summary.mjs; do
             [ -f "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t" ] || missing+=("$t")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
+            if [ "$KS_DEV" = true ]; then
+              [ -d "$RUNNER_TEMP/ks-utility-main" ] || git clone -q --depth 1 --branch main "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-main"
               for t in "${missing[@]}"; do
-                [ ! -f "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" ] || cp "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t"
+                [ ! -f "$RUNNER_TEMP/ks-utility-main/typescript/tools/$t" ] || cp "$RUNNER_TEMP/ks-utility-main/typescript/tools/$t" "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t"
               done
-              echo "::notice::from ks-utility dev: ${missing[*]}"
+              echo "::notice::from ks-utility main: ${missing[*]}"
             else
               echo "::notice::ks-utility $from has no ${missing[*]}"
             fi
@@ -769,10 +785,6 @@ jobs:
             exit 0
           fi
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
 
@@ -1049,7 +1061,7 @@ jobs:
           SHIM
           chmod +x "$RUNNER_TEMP/ks-gradle"
           # gradle-settings script: end
-      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # DEV builds of main write Gradle's cache (dependencies, transforms and the build cache) when
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
@@ -1066,7 +1078,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1076,7 +1088,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -1271,11 +1283,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
           node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
@@ -1371,7 +1378,7 @@ jobs:
           APK: ${{ steps.out.outputs.apk }}
           TV_APK: ${{ steps.out.outputs.tv_apk }}
           CACHE: >-
-            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/main' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
             build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
             dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
             native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
@@ -1430,7 +1437,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1444,10 +1451,10 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1544,7 +1551,7 @@ jobs:
           SHIM
           chmod +x "$RUNNER_TEMP/ks-gradle"
           # gradle-settings script: end
-      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # DEV builds of main write Gradle's cache (dependencies, transforms and the build cache) when
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
@@ -1561,7 +1568,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1571,7 +1578,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -1654,11 +1661,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
           node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
@@ -1683,7 +1685,7 @@ jobs:
           BUDGETS: ${{ inputs.size-budgets }}
           APPS: ${{ needs.version.outputs.modules }}
           CACHE: >-
-            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/main' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
             build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
             dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
             native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
@@ -1837,7 +1839,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1851,10 +1853,10 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1956,7 +1958,7 @@ jobs:
           SHIM
           chmod +x "$RUNNER_TEMP/ks-gradle"
           # gradle-settings script: end
-      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # DEV builds of main write Gradle's cache (dependencies, transforms and the build cache) when
       # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
       # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
       # build and its rehearsal use none of it (D45) and compile cleanly from source.
@@ -1973,7 +1975,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1983,7 +1985,7 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
           cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
@@ -2065,11 +2067,6 @@ jobs:
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           tool="$tools/typescript/tools/release-version.mjs"
-          # A rehearsal on a ks-utility tag from before this check takes it from dev.
-          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
           mode=(); [ "$RELEASE" = true ] || mode=(--report)
           # Each msi with the folder it was packed from.
@@ -2100,7 +2097,7 @@ jobs:
           BUDGETS: ${{ inputs.size-budgets }}
           APPS: ${{ needs.version.outputs.modules }}
           CACHE: >-
-            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/main' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
             build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
             dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
             native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
@@ -2252,7 +2249,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -2266,10 +2263,10 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -2420,10 +2417,6 @@ jobs:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/release-seal.mjs" ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-seal.mjs" ] || { echo "::error::ks-utility $TOOLS_REF cannot seal files."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
       # that leaves a job is encrypted, with a key only this repository's jobs can make.
@@ -2681,11 +2674,6 @@ jobs:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
       # that leaves a job is encrypted, with a key only this repository's jobs can make.
@@ -2790,11 +2778,6 @@ jobs:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
       # that leaves a job is encrypted, with a key only this repository's jobs can make.
@@ -2832,7 +2815,7 @@ jobs:
             { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
           verify start --previous previous --only apk
       - name: Keep the emulator system image (DEV)
-        if: ${{ !cancelled() && needs.version.outputs.prod != 'true' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.emu-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.emu-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.emu-path.outputs.dir }}
@@ -2980,11 +2963,6 @@ jobs:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # The emulator tested the Android artifact; it must be byte for byte what the draft holds.
       - name: The Android files tested are the drafted ones
