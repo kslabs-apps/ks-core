@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 // @ts-ignore - a plain .mjs tool
 import { PRODUCTION_SECRETS, workflowSecretProblems } from "../tools/suite-check.mjs";
 
@@ -122,26 +123,59 @@ test("no job passes a production secret on: later jobs get the certificate's dig
   assert.match(kotlin.get("verify-android")!, /CERT: \$\{\{ needs\.android\.outputs\.cert \}\}[\s\S]*verify identity [^\n]*--cert "\$CERT"/);
 });
 
-test("an environment without a reviewer stops a production rehearsal, and one open to every branch is said", shell, () => {
-  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml"]) {
-    const check = (answer: object | null, release = "false") => {
-      const dir = temp();
-      writeFileSync(join(dir, "answer.json"), JSON.stringify(answer ?? { message: "Not Found" }));
-      writeFileSync(join(dir, "gh"), `#!/bin/sh\n${answer ? `jq -r "$4" "${dir}/answer.json"` : `cat "${dir}/answer.json"; exit 1`}\n`);
-      chmodSync(join(dir, "gh"), 0o755);
-      return run(script(workflow(name), "environment"), { PATH: `${dir}:${process.env.PATH}`, GH_REPO: "o/r", RELEASE: release });
-    };
-    const good = { protection_rules: [{ type: "required_reviewers" }, { type: "branch_policy" }], deployment_branch_policy: { custom_branch_policies: true } };
-    assert.deepEqual([check(good).status, check(good).out], [0, ""], name);
-    for (const bad of [{ protection_rules: [], deployment_branch_policy: null }, null]) {
-      assert.equal(check(bad).status, 1, name);
-      assert.match(check(bad).out, /no required reviewer; a production rehearsal needs one/);
-      const release = check(bad, "true");
-      assert.equal(release.status, 0);
-      assert.match(release.out, /held for no approval[\s\S]*open to every branch/);
-    }
-    assert.match(workflow(name), /- name: The environment production\n        if: steps\.variant\.outputs\.(prod == 'true'|variant == 'prod')\n/, name);
+test("every production run, Kotlin and Tauri, checks the environment before any job can wait for it", () => {
+  for (const [name, job, condition] of [["kotlin-app-release.yml", "version", "prod == 'true'"], ["tauri-app-release-check.yml", "check", "variant == 'prod'"]]) {
+    const text = jobs(name).get(job)!;
+    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
+    assert.ok(text.indexOf('fetch_at "$from"') < text.indexOf("environment-check.mjs"), `${name}: the tool is there by then`);
+    assert.doesNotMatch(text, /\n    (environment|needs):|continue-on-error/, name);
+    // Nothing starts beside it: every other job comes after it.
+    for (const [id, other] of jobs(name)) if (id !== job) assert.match(other, new RegExp(`\\n    needs: (${job}\\n|\\[${job}\\b)`), `${name} ${id}`);
   }
+});
+
+test("the environment check: one good case, and each bad one named with its repair", shell, () => {
+  const tool = fileURLToPath(new URL("../tools/environment-check.mjs", import.meta.url));
+  const good = { protection_rules: [{ type: "required_reviewers", reviewers: [{ type: "User" }] }, { type: "branch_policy" }], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
+  const patterns = [...list.environment.branches.map((name: string) => ({ name, type: "branch" })), ...list.environment.tags.map((name: string) => ({ name, type: "tag" }))];
+  /** An answer of GitHub, or (text) gh's error. */
+  const check = (environment: object | string, policies: object[] | string = patterns, total?: number) => {
+    const dir = temp();
+    const answer = (file: string, a: object | string) => {
+      writeFileSync(join(dir, file), typeof a === "string" ? a : JSON.stringify(a));
+      return typeof a === "string" ? `cat "${dir}/${file}" >&2; exit 1` : `cat "${dir}/${file}"`;
+    };
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$*" in\n"api repos/o/r/environments/production") ${answer("e", environment)};;\n"api repos/o/r/environments/production/deployment-branch-policies?per_page=100") ${answer("p", typeof policies === "string" ? policies : { total_count: total ?? policies.length, branch_policies: policies })};;\n*) echo "unexpected: $*" >&2; exit 1;;\nesac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = spawnSync(process.execPath, [tool], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: "o/r" } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const ok = check(good);
+  assert.equal(ok.status, 0, ok.out);
+  assert.doesNotMatch(ok.out, /::/);
+  assert.equal(check(good, patterns.slice(0, 2)).status, 0, "an app without some platforms may allow less");
+
+  const bad = (why: RegExp, ...a: Parameters<typeof check>) => {
+    const r = check(...a);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, why);
+    assert.match(r.out, /::error::This production run stops before any approval or secret\. .*scripts\/sync-prod-secrets\.sh of KS-Suite/);
+  };
+  bad(/production of o\/r: it does not exist\./, "gh: Not Found (HTTP 404)\n");
+  bad(/its rules cannot be read \(gh: Resource not accessible by integration \(HTTP 403\)\)/, "gh: Resource not accessible by integration (HTTP 403)\n");
+  bad(/its rules cannot be read/, { message: "something else" });
+  bad(/no required reviewer/, { ...good, protection_rules: [{ type: "branch_policy" }] });
+  bad(/no required reviewer/, { ...good, protection_rules: [{ type: "required_reviewers", reviewers: [] }] });
+  bad(/it allows every branch and tag/, { ...good, deployment_branch_policy: null });
+  bad(/"protected branches only"/, { ...good, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } });
+  bad(/the branch pattern "feat\/\*"/, good, [...patterns, { name: "feat/*", type: "branch" }]);
+  bad(/the tag pattern "\*"/, good, [...patterns, { name: "*", type: "tag" }]);
+  bad(/the branch pattern "v\*"/, good, [...patterns, { name: "v*", type: "branch" }]);
+  bad(/names no branch or tag/, good, []);
+  bad(/the branches and tags it allows cannot be read \(gh: HTTP 502\)/, good, "gh: HTTP 502\n");
+  bad(/cannot be read \(an incomplete list\)/, good, patterns, 101);
+  const both = check({ protection_rules: [], deployment_branch_policy: null });
+  assert.match(both.out, /no required reviewer[\s\S]*every branch and tag/, "everything wrong is said at once");
 });
 
 test("suite-check: a production secret outside the environment, and pull_request_target, are refused", () => {

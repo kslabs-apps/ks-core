@@ -270,24 +270,15 @@ jobs:
             if [ "$KS_REHEARSAL" = true ]; then echo "production_commit=$KS_COMMIT"; else echo "production_commit="; fi
           fi >> "$GITHUB_OUTPUT"
 
-      # The production secrets live only in the environment "production" (specs/release-workflow.md,
-      # "Secrets"). A production rehearsal needs a required reviewer there; a release without one is
-      # not held for anyone, and an environment open to every branch protects nothing: both are said.
-      - name: The environment production
+      # Before anything waits for an approval or reads a secret: the environment "production" must hold
+      # its secrets back from every branch (specs/release-workflow.md, "Secrets"). The check comes from
+      # the newest tag, cloned just above.
+      - name: The environment production is protected
         if: steps.variant.outputs.variant == 'prod'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE: ${{ github.ref_type == 'tag' }}
-        run: |
-          # environment script: begin
-          read -r reviewers limited <<< "$(gh api "repos/$GH_REPO/environments/production" --jq '"\([.protection_rules[]? | select(.type == "required_reviewers")] | length) \(.deployment_branch_policy != null)"' 2> /dev/null || true)"
-          if ! [[ "${reviewers:-}" =~ ^[1-9][0-9]*$ ]]; then
-            [ "$RELEASE" = true ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
-            echo "::warning::the environment production has no required reviewer (or does not exist): this release is held for no approval."
-          fi
-          [ "${limited:-}" = true ] || echo "::warning::the environment production is open to every branch: limit it to main and the release tags, or a feature branch can read the signing secrets."
-          # environment script: end
+        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
       # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,

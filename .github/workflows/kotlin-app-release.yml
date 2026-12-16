@@ -567,25 +567,6 @@ jobs:
           fi
           # ci-passed script: end
 
-      # The production secrets live only in the environment "production" (specs/release-workflow.md,
-      # "Secrets"). A production rehearsal needs a required reviewer there; a release without one is
-      # not held for anyone, and an environment open to every branch protects nothing: both are said.
-      - name: The environment production
-        if: steps.variant.outputs.prod == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE: ${{ github.ref_type == 'tag' }}
-        run: |
-          # environment script: begin
-          read -r reviewers limited <<< "$(gh api "repos/$GH_REPO/environments/production" --jq '"\([.protection_rules[]? | select(.type == "required_reviewers")] | length) \(.deployment_branch_policy != null)"' 2> /dev/null || true)"
-          if ! [[ "${reviewers:-}" =~ ^[1-9][0-9]*$ ]]; then
-            [ "$RELEASE" = true ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
-            echo "::warning::the environment production has no required reviewer (or does not exist): this release is held for no approval."
-          fi
-          [ "${limited:-}" = true ] || echo "::warning::the environment production is open to every branch: limit it to main and the release tags, or a feature branch can read the signing secrets."
-          # environment script: end
-
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
       # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
       # and the rehearsal alike.
@@ -683,6 +664,16 @@ jobs:
             fi
           fi
           # tools-overlay script: end
+
+      # Before anything waits for an approval or reads a secret: the environment "production" must hold
+      # its secrets back from every branch (specs/release-workflow.md, "Secrets"). The check comes from
+      # the newest tag, cloned just above.
+      - name: The environment production is protected
+        if: steps.variant.outputs.prod == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # D44/D45: a production build verifies every dependency by its SHA-256 against the app's
       # reviewed gradle/verification-metadata.xml, and stops without it. A DEV build says the same

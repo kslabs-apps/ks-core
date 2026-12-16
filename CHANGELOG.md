@@ -24,6 +24,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 - **Apps call the shared workflows and actions at `@release`,** a branch that moves only together with a new tag (`scripts/cut-release.mjs`, a dry run by default). ks-suite-check refuses `@main` in a release; a DEV build may use `@main` or a full commit SHA. **Apps must change** every `@main` to `@release`.
 - **Production secrets live only in the environment `production`** (`shared/release-secrets.json`). **Apps must change:** `secrets: inherit` in every release caller, and the environment on an own job that reads such a secret; a Tauri app also calls the new `tauri-app-release-approve.yml`.
   - A release is approved twice: once before it is built and signed, once before it is published.
+  - A release or production rehearsal stops at its start when the environment `production` is missing, has no required reviewer, or allows more than `main` and the release tags.
   - A missing production secret stops the run by name. A release with desktop files no longer goes out without its update signature.
   - ks-suite-check refuses a production secret outside the environment, and `pull_request_target`.
   - A new tag is announced to the apps from one job.
