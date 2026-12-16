@@ -1,5 +1,5 @@
 # 2026-12-17
-* **Update**: [Issues](issues.md) (on `main`, untagged): fixed `KU-079` (the pin check on `.` and a Cargo workspace member).
+* **Update**: [Issues](issues.md) (`v0.32.1`): fixed `KU-079` (the pin check on `.` and a Cargo workspace member).
 
 # 2026-12-16
 * **Update**: [Shared release workflow](release-workflow.md): `environment-check.mjs` hands-free release rules (`KS_HANDS_FREE_RELEASE` and unbypassable `main` rulesets), `publish` notifies the site, and `self-test` supports `desktop-apps` (`"self-test": true`).
