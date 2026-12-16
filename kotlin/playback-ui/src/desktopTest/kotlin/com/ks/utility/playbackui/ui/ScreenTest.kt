@@ -1037,7 +1037,7 @@ class ScreenTest {
     // issue: KU-040
     @Test fun theDesktopTitleStaysSingleLineWithEllipsisAtTheSmallestWindowAtAnyScale() {
         for (scale in listOf(1f, 1.25f, 1.5f, 1.75f)) {
-            for (title in listOf("Alarm01.wav", "Alarm01_Very_Long_Morning_Notification_Sound_File_Name.wav")) {
+            for (title in listOf("Alarm01.wav", "Alarm01_Very_Long_Morning_Notification_Sound_File_Name.wav", "सुबह_की_अलार्म_घंटी_की_बहुत_लंबी_आवाज़_फ़ाइल_का_नाम.wav", "सुबह की अलार्म घंटी की बहुत लंबी आवाज़ फ़ाइल का नाम जो एक पंक्ति में नहीं समाता.wav")) {
                 val bounds = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
                 val audioOnly = PlayerUiState(
                     playing.copy(
