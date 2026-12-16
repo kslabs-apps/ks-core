@@ -5,20 +5,22 @@ name: Move to the newest ks-utility (shared)
 # (repository_dispatch "ks-utility-released", sent by ks-utility's notify-apps.yml) and once a
 # day as a safety net. It:
 #
-#   1. moves the pin on dev to the newest tag: the ks-utility submodule (Kotlin apps), or the git
+#   1. moves the pin of main to the newest tag: the ks-utility submodule (Kotlin apps), or the git
 #      tag in every package.json and Cargo.toml that names ks-utility, with their lock files
 #      (Tauri apps);
 #   2. runs the app's tests (`test`);
-#   3. only when they pass, commits "chore: move ks-utility to vX.Y.Z" and pushes it to dev.
-#      When they fail, nothing is pushed and an issue is opened (or the open one is updated).
-#      Only a tree the tests passed on is pushed (AST-024, KU-047): when dev moved while the tests
-#      ran, the commit is rebased onto it and the rebased tree is tested again, and the push is
-#      made from that tree; when dev already has the same move, nothing is pushed. The logic is
+#   3. only when they pass, commits "chore: move ks-utility to vX.Y.Z" to the branch
+#      feat/ks-utility and opens a pull request into main, or updates the open one. It never pushes
+#      to main. When the tests fail, nothing is pushed and an issue is opened (or the open one gets
+#      a comment). Only a tree the tests passed on is pushed (AST-024, KU-047): when main moved
+#      while they ran, the commit is rebased and tested again first. The logic is
 #      typescript/tools/bump-push.mjs (tested against disposable repositories), the test runner
 #      with its download retries typescript/tools/bump-test.sh.
 #
-# Branches stay dev and main: it never makes another. A push by this workflow does not start
-# the app's other workflows (GitHub's rule for its own token); the tests ran here instead.
+# With the owner's token (the secret KS_APPS_DISPATCH_TOKEN, "Contents" and "Pull requests": read
+# and write) the pull request is the owner's and the app's checks run on it. Without it the branch
+# is pushed all the same, and an issue gives the link with which the owner opens the pull request:
+# one opened with GitHub's own token would start no checks and credit a bot.
 # See specs/release-workflow.md, "Moving to the newest ks-utility".
 
 on:
@@ -48,6 +50,10 @@ on:
         description: "apt packages the tests need on Linux (e.g. the WebKitGTK ones for Tauri). Empty: none."
         type: string
         default: ""
+    secrets:
+      KS_APPS_DISPATCH_TOKEN:
+        description: "The owner's token, to push the branch and open the pull request. Without it: an issue with the link."
+        required: false
 
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
@@ -74,14 +80,15 @@ jobs:
       contents: write
       issues: write
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       KS_KIND: ${{ inputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: dev
+          ref: main
           fetch-depth: 0
+          # The app's tests run here: no token in the checkout for them to read.
+          persist-credentials: false
           submodules: ${{ inputs.kind == 'kotlin' }}
 
       - name: The newest ks-utility tag
@@ -92,17 +99,12 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Newest ks-utility: $tag"
 
-      # The push logic and the test runner come from ks-utility itself (the workflow runs in the
-      # app's repository, whose pin is still the old one): main, or dev while this workflow is
-      # tried at @dev before it is tagged.
+      # The push logic and the test runner come from ks-utility itself, as this workflow does: from
+      # main (the workflow runs in the app's repository, whose pin is still the old one).
       - name: ks-utility's bump tools
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch main -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          if [ ! -f "$tools/typescript/tools/bump-push.mjs" ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
+          git clone -q --branch main "https://github.com/$KS_UTILITY_REPO.git" "$tools"
           [ -f "$tools/typescript/tools/bump-push.mjs" ] || { echo "::error::ks-utility has no typescript/tools/bump-push.mjs"; exit 1; }
 
       - name: Move the pin
@@ -110,12 +112,13 @@ jobs:
         env:
           KS_TAG: ${{ steps.newest.outputs.tag }}
         run: |
+          # move script: begin
           case "$KS_KIND" in
             kotlin)
               [ -d ks-utility ] || { echo "::error::no ks-utility submodule"; exit 1; }
               git -C ks-utility fetch -q --tags --unshallow origin 2>/dev/null || git -C ks-utility fetch -q --tags origin
-              # Never backwards: a pin already ahead of the newest tag (an app trying ks-utility's
-              # dev before its tag) stays where it is.
+              # Never backwards: a pin already ahead of the newest tag (an app using ks-utility's
+              # main between two tags) stays where it is.
               current=$(git -C ks-utility rev-parse HEAD)
               tagged=$(git -C ks-utility rev-parse "refs/tags/$KS_TAG^{commit}")
               if [ "$current" != "$tagged" ] && git -C ks-utility merge-base --is-ancestor "$tagged" "$current"; then
@@ -128,10 +131,19 @@ jobs:
             tauri)
               files=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -l 'ks-utility' || true)
               [ -n "$files" ] || { echo "::error::no package.json or Cargo.toml names ks-utility"; exit 1; }
+              # A commit of ks-utility's main, pinned between two tags, becomes the tag that holds it;
+              # one ahead of the newest tag stays.
+              for sha in $(grep -hoE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' $files | grep -oE '[0-9a-f]{7,40}$' | sort -u || true); do
+                if ! git -C "$RUNNER_TEMP/ks-utility-tools" merge-base --is-ancestor "$sha" "refs/tags/$KS_TAG^{commit}"; then
+                  echo "::notice::ks-utility is pinned at ${sha:0:7}, which $KS_TAG does not hold; not moved."
+                  echo "changed=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+              done
               for f in $files; do
                 sed -E -i.bak \
-                  -e "s#(ks-utility\.git\#)v[0-9]+\.[0-9]+\.[0-9]+#\1$KS_TAG#g" \
-                  -e "/ks-utility/ s#(tag *= *\")v[0-9]+\.[0-9]+\.[0-9]+(\")#\1$KS_TAG\2#" \
+                  -e "s#(ks-utility\.git\#)(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})#\1$KS_TAG#g" \
+                  -e "/ks-utility/ s#(tag|rev)( *= *\")(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})\"#tag\2$KS_TAG\"#" \
                   "$f" && rm -f "$f.bak"
               done
               ;;
@@ -140,10 +152,13 @@ jobs:
           if git diff --quiet && git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Already on ks-utility $KS_TAG."
+          elif node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/bump-push.mjs" waiting --kind "$KS_KIND"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat
           fi
+          # move script: end
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: steps.move.outputs.changed == 'true' && inputs.java
@@ -219,21 +234,27 @@ jobs:
           KS_TEST: ${{ inputs.test }}
         run: bash "$RUNNER_TEMP/ks-utility-tools/typescript/tools/bump-test.sh"
 
-      # Only a tree the tests passed on is pushed. dev may have moved while the tests ran (the app's
-      # own work): the one commit, which changes only the pin and its lock files, is put on top of
-      # the new dev, the rebased tree is tested again, and only then is it pushed. Stop without a
-      # push when dev already has the same pin; fail when dev moved the pin elsewhere (a conflict)
-      # or the rebased tree fails the tests (typescript/tools/bump-push.mjs).
-      - name: Commit and push to dev
+      # Only a tree the tests passed on is pushed, and only to the branch of the move. main may have
+      # moved while the tests ran: the one commit, which changes only the pin and its lock files, is
+      # put on top of the new main and tested again first. Stop without a push when main already has
+      # the same pin; fail when main moved the pin elsewhere (a conflict), the rebased tree fails the
+      # tests, or the branch holds someone's own commits (typescript/tools/bump-push.mjs).
+      - name: Commit and push the branch
         id: push
         if: steps.move.outputs.changed == 'true' && steps.test.outcome == 'success'
         env:
           KS_TAG: ${{ steps.newest.outputs.tag }}
           KS_TEST: ${{ inputs.test }}
+          # The owner's token when there is one: a push with GitHub's own starts no checks.
+          PUSH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN || github.token }}
         run: |
           # The owner's identity, as on every commit of the suite (D60).
           git config user.name "Kumar Sumit"
           git config user.email "coding.kumarsumit@gmail.com"
+          # For git in this step only, never written to a file; bump-push.mjs keeps it from the tests.
+          basic="$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           tools="$RUNNER_TEMP/ks-utility-tools/typescript/tools"
           node "$tools/bump-push.mjs" push --kind "$KS_KIND" \
             --message "chore: move ks-utility to $KS_TAG" \
@@ -241,9 +262,37 @@ jobs:
             --record "$RUNNER_TEMP/bump-record.jsonl"
           cat "$RUNNER_TEMP/bump-record.jsonl"
 
+      # The pull request, as the owner; or, without a token that may open one, an issue with the link.
+      - name: Open or update the pull request
+        if: steps.push.outputs.result == 'pushed'
+        env:
+          KS_TAG: ${{ steps.newest.outputs.tag }}
+          KS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OWNER_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # pull-request script: begin
+          branch=feat/ks-utility
+          title="chore: move ks-utility to $KS_TAG"
+          body="Moves the ks-utility pin and its lock files to $KS_TAG. The app's tests passed on this tree: $KS_RUN"
+          if [ -n "$OWNER_TOKEN" ]; then
+            n="$(GH_TOKEN="$OWNER_TOKEN" gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number // empty' || true)"
+            if [ -n "$n" ] && GH_TOKEN="$OWNER_TOKEN" gh pr edit "$n" --title "$title" --body "$body"; then exit 0; fi
+            if [ -z "$n" ] && GH_TOKEN="$OWNER_TOKEN" gh pr create --base main --head "$branch" --title "$title" --body "$body"; then exit 0; fi
+            echo "::warning::KS_APPS_DISPATCH_TOKEN could not open or update the pull request (it needs \"Pull requests: read and write\" on this repository)."
+          fi
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          echo "::notice::Open the pull request: $link"
+          issue="Moving to ks-utility $KS_TAG: open the pull request"
+          text="$body. The branch \`$branch\` is ready; open its pull request into main: $link. If one is open already, close and reopen it, so that the checks run on the new commit. With the secret KS_APPS_DISPATCH_TOKEN (Contents and Pull requests: read and write) this happens by itself."
+          n="$(gh issue list --state open --search "\"$issue\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$text"; else gh issue create --title "$issue" --body "$text"; fi
+          # pull-request script: end
+
       - name: Open an issue when the tests fail
         if: failure() && steps.move.outputs.changed == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           KS_TAG: ${{ steps.newest.outputs.tag }}
           KS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           KS_DOWNLOAD: ${{ steps.test.outputs.download }}
@@ -251,14 +300,17 @@ jobs:
           KS_REASON: ${{ steps.push.outputs.reason }}
         run: |
           if [ "$KS_REASON" = retest-failed ]; then
-            title="Moving to ks-utility $KS_TAG: the tests fail on dev's newer tree"
-            body="The move to ks-utility $KS_TAG passed the app's tests, but dev changed while they ran, and the rebased tree failed them, so nothing was pushed: $KS_RUN. Only a tree the tests passed on is pushed. Fix dev or the move, then run the move again."
+            title="Moving to ks-utility $KS_TAG: the tests fail on main's newer tree"
+            body="The move to ks-utility $KS_TAG passed the app's tests, but main changed while they ran, and the rebased tree failed them, so nothing was pushed: $KS_RUN. Only a tree the tests passed on is pushed. Fix main or the move, then run the move again."
           elif [ "$KS_REASON" = conflict ]; then
-            title="Moving to ks-utility $KS_TAG: dev changed the pin while the tests ran"
-            body="The move to ks-utility $KS_TAG passed the app's tests, but dev changed the same pin or lock files meanwhile, so nothing was pushed: $KS_RUN. Move the pin by hand."
+            title="Moving to ks-utility $KS_TAG: main changed the pin while the tests ran"
+            body="The move to ks-utility $KS_TAG passed the app's tests, but main changed the same pin or lock files meanwhile, so nothing was pushed: $KS_RUN. Move the pin by hand."
+          elif [ "$KS_REASON" = edited ]; then
+            title="Moving to ks-utility $KS_TAG: the branch feat/ks-utility holds other commits"
+            body="The move to ks-utility $KS_TAG passed the app's tests, but the branch feat/ks-utility holds commits that are not such a move, so it was left as it is: $KS_RUN. Merge it or delete it, then run the move again."
           elif [ "$KS_TESTS" = success ]; then
             title="Moving to ks-utility $KS_TAG: the tests passed, the commit or push failed"
-            body="The automatic move to ks-utility $KS_TAG passed the app's tests, but committing or pushing it to dev failed, so nothing was pushed: $KS_RUN. Check that the caller on main is the current one (repository_dispatch and the daily run use main's workflow file) and that dev has not moved meanwhile, then run the move again."
+            body="The automatic move to ks-utility $KS_TAG passed the app's tests, but committing or pushing it to the branch feat/ks-utility, or telling about it, failed: $KS_RUN. Check that the caller gives \`contents: write\` and \`issues: write\` and that KS_APPS_DISPATCH_TOKEN, when set, has not expired, then run the move again."
           elif [ "$KS_DOWNLOAD" = true ]; then
             title="Moving to ks-utility $KS_TAG: downloads failed"
             body="The automatic move to ks-utility $KS_TAG could not download what the tests need, twice (a slow or rate-limited server, not the new tag), so nothing was pushed: $KS_RUN. Run the move again (Actions, \"Move to the newest ks-utility\", Run workflow), or wait for the daily run."
