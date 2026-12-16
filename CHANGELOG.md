@@ -2,13 +2,13 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
-## [0.32.0] - unreleased
+## [0.32.0] - 2026-12-16
 
 ### Added
 
 - **Built-in self-test helpers (decision D61, `typescript/tools/run-selftest.mjs`, `rust/` feature `ks-selftest`, `kotlin/utility-selftest/`, `specs/self-test.md`, `specs/self-test-kotlin.md`):** one result line for every app, a runner that enforces the app's required steps, a time limit and exit codes, a sandbox that nothing leaves, and a layout check. For DEV builds only: the Rust feature is off by default, and ks-suite-check refuses the Kotlin module in a production configuration.
 - **The app lock for Android (decision D58, `kotlin/utility-applock-android/`, `specs/applock-android.md`):** PIN and pattern pads, key derivation and a verifier, a wait after wrong tries that neither a restart nor a clock change ends, the biometric key and prompt, and window protection. Texts, storage and keys stay in the app.
-- **Release workflows (decisions D53, D61, D62):** a self-test gate (`self-test*`, `require-self-test`, also with `desktop-apps` via `"self-test": true`), off by default; the action `verify-installer`, with which a Tauri release needs one Mac job; the input `mac-runner`.
+- **Release workflows (decisions D53, D61, D62):** a self-test gate (`self-test*`, `require-self-test`, also with `desktop-apps` via `"self-test": true`), off by default; the action `verify-installer`, with which a Tauri release needs one Mac job; the input `mac-runner`; the `renamed-from` input on `verify-installer`, `release-verify.mjs`, `kotlin-app-release.yml`, and `tauri-app-release-publish.yml` (plus comma-separated names in `desktop-apps`) so a renamed app passes the identity check against its previous release.
 - **Commit identity check (decision D60, `typescript/tools/identity-check.mjs`):** CI refuses a new commit that is not the owner's or that credits an AI tool. GitHub's merge button is accepted as the committer, never as the author.
 - **Clean exit of tray apps:** an app with `"tray": true` in its `ks-suite.json` is checked for staying up and then stopped on Windows, and asked to quit by its bundle id on macOS.
 
@@ -35,6 +35,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Fixed
 
 - **A re-run of a Tauri app's draft job no longer finds every release file twice (`KU-078`):** it ignores the files its own earlier attempt uploaded.
+- **Scrollable descendants no longer fail the self-test layout check (`kotlin/utility-selftest/`):** `LayoutAudit` skips `OUTSIDE_WINDOW` for descendants of a `scrollable` box so off-screen items inside a scrolling list are not flagged.
 
 ## [0.31.2] - 2026-12-16
 
