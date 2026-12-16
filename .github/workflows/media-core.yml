@@ -5,7 +5,7 @@ name: Media core
 # FFmpeg: the probe oracle runs only in a separate test-only job (plan section 6).
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths: ["kotlin/media-core/**", ".github/workflows/media-core.yml"]
   pull_request:
     paths: ["kotlin/media-core/**", ".github/workflows/media-core.yml"]
@@ -24,7 +24,19 @@ defaults:
     working-directory: kotlin/media-core
 
 jobs:
+  # Only on a push: true when the pull request's run passed on this tree. Any other answer, or none, and the jobs run.
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: media-core.yml
+
   test:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: ${{ matrix.name }}, API and unit tests
     strategy:
       fail-fast: false
@@ -48,6 +60,6 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: Public API unchanged, unit tests and JAR
         run: ./gradlew apiCheck test assemble

@@ -133,7 +133,7 @@ test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
   assert.deepEqual(check(root, { tag: "v0.14.0", commit: sha }), []);
 });
 
-test("the shared workflows are called at @main; @dev only in a rehearsal", () => {
+test("the shared workflows are called at @main; at a feature branch only in a DEV build", () => {
   const root = goodApp();
   const call = (ref: string) => write(root, ".github/workflows/release.yml", `jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@${ref}\n`);
   call("main");
@@ -142,9 +142,15 @@ test("the shared workflows are called at @main; @dev only in a rehearsal", () =>
   const tag = check(root);
   assert.equal(tag.length, 1, tag.join(" | "));
   assert.match(tag[0], /release\.yml calls ks-utility's kotlin-app-release\.yml at @v0\.17\.0; use @main/);
-  call("dev");
-  assert.equal(check(root).length, 1, "a release never runs @dev");
-  assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), [], "a rehearsal may");
+  for (const branch of ["feat/mac-runner", "fix/seal"]) {
+    call(branch);
+    assert.equal(check(root).length, 1, "a release never runs an unmerged workflow");
+    assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), [], "a DEV build may");
+  }
+  for (const other of ["dev", "v0.17.0", "feat/"]) {
+    call(other);
+    assert.equal(suiteCheck(root, { langTool, allowDev: true }).length, 1, other);
+  }
 });
 
 test("the same rules hold under the suite's new owner", () => {
@@ -168,23 +174,23 @@ test("an app without an updater says so, with a reason", () => {
   assert.ok(check(root).some((p) => /not an exception the check knows/.test(p)));
 });
 
-test("a DEV build may pin ks-utility's dev head; a release may not", async () => {
+test("a DEV build may pin a commit of ks-utility's main; a release may not", async () => {
   const { execFileSync } = await import("node:child_process");
   const root = goodApp();
   const git = (...a: string[]) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8" });
   git("init", "-q");
   write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kslabs-apps/ks-utility.git\n');
-  const devHead = "1".repeat(40);
-  git("update-index", "--add", "--cacheinfo", `160000,${devHead},ks-utility`);
+  const mainCommit = "1".repeat(40);
+  git("update-index", "--add", "--cacheinfo", `160000,${mainCommit},ks-utility`);
   git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "pin");
   const newest = { tag: "v0.19.0", commit: "2".repeat(40) };
   assert.ok(suiteCheck(root, { newest, langTool }).some((p: string) => /pins ks-utility 1111111, not the newest tag v0\.19\.0/.test(p)), "a release needs the newest tag");
   assert.ok(suiteCheck(root, { newest, langTool, allowDev: true }).some((p: string) => /not the newest tag/.test(p)), "a rehearsal without --dev-commit too");
-  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: devHead }), [], "a DEV build on ks-utility dev passes");
-  assert.ok(suiteCheck(root, { newest, langTool, devCommit: devHead }).some((p: string) => /not the newest tag/.test(p)), "dev-commit counts only in a rehearsal");
+  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: mainCommit }), [], "a DEV build on ks-utility's main passes");
+  assert.ok(suiteCheck(root, { newest, langTool, devCommit: mainCommit }).some((p: string) => /not the newest tag/.test(p)), "dev-commit counts only in a rehearsal");
 });
 
-test("a Tauri app may pin a ks-utility dev commit in a DEV build only", () => {
+test("a Tauri app may pin a commit of ks-utility in a DEV build only", () => {
   const root = goodApp();
   const sha = "abcdef1234567890abcdef1234567890abcdef12";
   write(root, "shared/package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#${sha}"}}`);
@@ -194,7 +200,7 @@ test("a Tauri app may pin a ks-utility dev commit in a DEV build only", () => {
   const newest = { tag: "v0.19.0", commit: "2".repeat(40) };
   const release = suiteCheck(root, { newest, langTool });
   assert.equal(release.filter((p: string) => /pins ks-utility commit abcdef1/.test(p)).length, 2, release.join(" | "));
-  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }), [], "a DEV build on ks-utility dev passes");
+  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }), [], "a DEV build on ks-utility's main passes");
   write(root, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", branch = "dev" }\n');
   assert.ok(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }).some((p: string) => /branch dev/.test(p)), "never a branch");
 });

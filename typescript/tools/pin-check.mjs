@@ -13,9 +13,9 @@
 //
 // A pin is right when it is the newest tag. Not right: MISSING (nothing declared), CONFLICT (the
 // declarations or locks disagree), STALE (an older tag), a branch, a path or an untagged form, and a
-// commit. The one exception, only in a DEV build (`allowDev`, a manual run) and only for the dev
-// head the build was given (`devCommit`, ahead of the newest tag): a commit pin, in the submodule or
-// as `#<sha>` / `rev = "<sha>"`, with locks resolving to that same commit.
+// commit. The one exception, only in a DEV build (`allowDev`) and only for the commit of ks-utility's
+// main the build was given (`devCommit`, which the release workflow found on main; never a production
+// build): a commit pin, in the submodule or as `#<sha>` / `rev = "<sha>"`, with locks resolving to that same commit.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -132,7 +132,6 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
         const sha = m[2];
         const ok = sha === newest.commit || devOk(sha);
         if (!ok) problems.push(`${where} pins ks-utility ${short(sha)}, not the newest tag ${newest.tag}; move the pin first (the suite's release cycle, step 1)`);
-        else if (sha !== newest.commit) problems.push(...[]); // a DEV build on ks-utility's dev head: allowed
         const sub = join(root, "ks-utility");
         if (!existsSync(join(sub, ".git"))) {
           if (requireSubmodule) problems.push(`${where}: UNINITIALIZED, ks-utility is not checked out (the checkout needs submodules: true)`);
@@ -157,7 +156,7 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
       if (d.kind === "tag") {
         if (!isNewestTag(d.ref)) problems.push(`${at} pins ks-utility ${d.ref}, not the newest tag ${newest.tag} (STALE: ${stale(d.ref)}); move the pin first (the suite's release cycle, step 1)`);
       } else if (d.kind === "rev") {
-        if (!devOk(d.ref)) problems.push(`${at} pins ks-utility commit ${short(d.ref)}, not the newest tag ${newest.tag}; only a DEV build on ks-utility's dev head may pin a commit`);
+        if (!devOk(d.ref)) problems.push(`${at} pins ks-utility commit ${short(d.ref)}, not the newest tag ${newest.tag}; only a DEV build may pin a commit, and only one of ks-utility's main`);
       } else if (d.kind === "branch") {
         problems.push(`${at} pins ks-utility branch ${d.ref} (pin a tag, or in a DEV build a commit)`);
       } else {

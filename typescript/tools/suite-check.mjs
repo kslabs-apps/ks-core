@@ -8,8 +8,9 @@
 //
 // Prints one line per problem (with ::error:: for GitHub) and exits 1 when there is any.
 // `--newest` and `--newest-commit` are ks-utility's newest tag and its commit; without them the
-// pin is not checked. `--rehearsal` also accepts calls of ks-utility's shared workflows at @dev,
-// and with `--dev-commit <sha>` (ks-utility's dev head) a pin there. `--require-submodule` fails a
+// pin is not checked. `--rehearsal` is a DEV build: it also accepts calls of ks-utility's shared
+// workflows at a feature branch (@feat/..., @fix/...), and with `--dev-commit <sha>` (a commit the
+// caller found on ks-utility's main) a pin there. `--require-submodule` fails a
 // Kotlin app whose ks-utility submodule is not checked out (the pin rules: typescript/tools/pin-check.mjs).
 
 import { execFileSync } from "node:child_process";
@@ -411,14 +412,13 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // (typescript/tools/pin-check.mjs, AST-023).
   problems.push(...pinProblems(root, all, { newest, allowDev, devCommit, requireSubmodule }));
 
-  // 8. The app's workflows call ks-utility's shared workflows at @main, which is always the
-  //    newest release (ks-utility's main moves only with a tag), so there is nothing to bump and
-  //    no token that may change workflow files. A rehearsal may also call @dev, to try a change
-  //    to a shared workflow before it is tagged.
+  // 8. The app's workflows call ks-utility's shared workflows at @main, so there is nothing to bump
+  //    and no token that may change workflow files. A DEV build may also call them at a feature
+  //    branch of ks-utility, to try a change to a shared workflow before it is merged.
   for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
     for (const m of read(f).matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
-      if (m[2] === "main" || (allowDev && m[2] === "dev")) continue;
-      problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main, always the newest release${allowDev ? " (@dev only in a rehearsal)" : ""}`);
+      if (m[2] === "main" || (allowDev && /^(feat|fix)\/./.test(m[2]))) continue;
+      problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main${allowDev ? " (a feature branch, @feat/... or @fix/..., only in a DEV build)" : ""}`);
     }
   }
   return [...new Set(problems)];

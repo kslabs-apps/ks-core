@@ -1,6 +1,6 @@
 // The push logic and the test runner of ks-utility-bump.yml (typescript/tools/bump-push.mjs,
 // bump-test.sh, failure-class.mjs), run against disposable repositories that simulate what
-// happens on a runner: dev moving while the tests run, conflicts, identical updates.
+// happens on a runner: main moving while the tests run, conflicts, identical updates.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore: a plain JavaScript module
-import { bumpPush } from "../tools/bump-push.mjs";
+import { bumpPush, moveWaits } from "../tools/bump-push.mjs";
 // @ts-ignore: a plain JavaScript module
 import { classify } from "../tools/failure-class.mjs";
 import { fileURLToPath } from "node:url";
@@ -36,34 +36,36 @@ function put(dir: string, path: string, text: string) {
 }
 const pin = (v: string) => `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#${v}"}}\n`;
 
-/** A Tauri-style app: origin (bare) with dev, the runner's clone, and a second clone that plays the app's other work. */
+/** A Tauri-style app: origin (bare) with main, the runner's clone, and a second clone that plays the app's other work. */
 function tauriWorld() {
   const root = tmp();
   const origin = join(root, "origin.git");
-  git(root, "init", "-q", "--bare", "-b", "dev", origin);
+  git(root, "init", "-q", "--bare", "-b", "main", origin);
   const seed = join(root, "seed");
   git(root, "clone", "-q", origin, seed);
-  git(seed, "checkout", "-q", "-b", "dev");
+  git(seed, "checkout", "-q", "-B", "main");
   put(seed, "package.json", pin("v0.29.0"));
   put(seed, "package-lock.json", '{"resolved": "v0.29.0"}\n');
   put(seed, "src/app.txt", "one\n");
-  git(seed, "add", "."); git(seed, "commit", "-q", "-m", "init"); git(seed, "push", "-q", "origin", "dev");
+  git(seed, "add", "."); git(seed, "commit", "-q", "-m", "init"); git(seed, "push", "-q", "origin", "main");
   const runner = join(root, "runner");
-  git(root, "clone", "-q", "-b", "dev", origin, runner);
+  git(root, "clone", "-q", "-b", "main", origin, runner);
   const other = join(root, "other");
-  git(root, "clone", "-q", "-b", "dev", origin, other);
+  git(root, "clone", "-q", "-b", "main", origin, other);
   const record = join(root, "record.jsonl");
   const moveRunner = (v = "v0.30.0") => { put(runner, "package.json", pin(v)); put(runner, "package-lock.json", `{"resolved": "${v}"}\n`); };
-  /** The app's own work lands on dev meanwhile. */
+  /** The app's own work lands on main meanwhile. */
   const concurrent = (file: string, text: string, msg = "work") => {
-    git(other, "pull", "-q", "--rebase", "origin", "dev");
+    git(other, "pull", "-q", "--rebase", "origin", "main");
     put(other, file, text);
-    git(other, "add", "."); git(other, "commit", "-q", "-m", msg); git(other, "push", "-q", "origin", "dev");
+    git(other, "add", "."); git(other, "commit", "-q", "-m", msg); git(other, "push", "-q", "origin", "main");
   };
-  const tip = () => git(runner, "ls-remote", "origin", "dev").split("\t")[0];
+  const at = (branch: string) => git(runner, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0];
+  /** main and the branch of the move on the server: what a refused move must leave alone. */
+  const tip = () => `${at("main")} ${at("feat/ks-utility")}`;
   const treeOf = (rev: string) => git(runner, "rev-parse", `${rev}^{tree}`);
   const records = () => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { root, origin, runner, other, record, moveRunner, concurrent, tip, treeOf, records };
+  return { root, origin, runner, other, record, moveRunner, concurrent, at, tip, treeOf, records };
 }
 const quiet = () => {};
 
@@ -85,21 +87,22 @@ function push(w: ReturnType<typeof tauriWorld>, script: string | null, extra: Re
 }
 
 // issue: KU-047
-test("dev has not moved: the tested tree is pushed and nothing is retested", () => {
+test("main has not moved: the tested tree is pushed and nothing is retested", () => {
   const w = tauriWorld();
   w.moveRunner();
   const script = retestScript(w.root);
   const r = push(w, script);
   assert.equal(r.result, "pushed");
   assert.equal(retests(w.root).length, 0);
-  assert.equal(w.treeOf("origin/dev"), w.treeOf("HEAD"));
+  assert.equal(w.treeOf("origin/feat/ks-utility"), w.treeOf("HEAD"));
+  assert.equal(w.at("main"), git(w.runner, "rev-parse", "HEAD~1"), "main itself is never pushed to");
   const rec = w.records();
   assert.deepEqual(rec.map((e: any) => e.event), ["tested", "pushed"]);
   assert.equal(rec[0].tree, rec[1].tree);
 });
 
 // issue: KU-047
-test("dev moved while the tests ran: the rebased tree is tested again and that tree is pushed", () => {
+test("main moved while the tests ran: the rebased tree is tested again and that tree is pushed", () => {
   const w = tauriWorld();
   w.moveRunner();
   w.concurrent("src/app.txt", "two\n");
@@ -108,11 +111,11 @@ test("dev moved while the tests ran: the rebased tree is tested again and that t
   assert.equal(r.result, "pushed");
   const seen = retests(w.root);
   assert.equal(seen.length, 1, "the rebased tree ran the tests once");
-  const pushedTree = w.treeOf("origin/dev");
+  const pushedTree = w.treeOf("origin/feat/ks-utility");
   assert.equal(seen[0], pushedTree, "the pushed tree is the tree the retest saw");
-  assert.equal(git(w.runner, "show", "origin/dev:src/app.txt"), "two");
-  assert.match(git(w.runner, "show", "origin/dev:package.json"), /v0\.30\.0/);
-  assert.equal(git(w.runner, "rev-parse", "origin/dev~1"), git(w.other, "rev-parse", "HEAD"), "on top of the work that moved dev");
+  assert.equal(git(w.runner, "show", "origin/feat/ks-utility:src/app.txt"), "two");
+  assert.match(git(w.runner, "show", "origin/feat/ks-utility:package.json"), /v0\.30\.0/);
+  assert.equal(git(w.runner, "rev-parse", "origin/feat/ks-utility~1"), git(w.other, "rev-parse", "HEAD"), "on top of the work that moved main");
   // every pushed tree has a passing test record
   const rec = w.records();
   const tested = new Set(rec.filter((e: any) => e.event === "tested").map((e: any) => e.tree));
@@ -121,7 +124,7 @@ test("dev moved while the tests ran: the rebased tree is tested again and that t
 });
 
 // issue: KU-047
-test("dev moves again while the rebased tree is tested: it is rebased and tested again", () => {
+test("main moves again while the rebased tree is tested: it is rebased and tested again", () => {
   const w = tauriWorld();
   w.moveRunner();
   w.concurrent("src/a.txt", "a\n");
@@ -135,16 +138,15 @@ test("dev moves again while the rebased tree is tested: it is rebased and tested
   assert.equal(r.result, "pushed");
   const seen = retests(w.root);
   assert.equal(seen.length, 2);
-  assert.equal(seen[1], w.treeOf("origin/dev"), "the pushed tree is the last one tested");
-  assert.equal(git(w.runner, "show", "origin/dev:src/b.txt"), "b");
+  assert.equal(seen[1], w.treeOf("origin/feat/ks-utility"), "the pushed tree is the last one tested");
+  assert.equal(git(w.runner, "show", "origin/feat/ks-utility:src/b.txt"), "b");
 });
 
 // issue: KU-047
-test("dev that keeps moving is given up on: nothing is pushed", () => {
+test("main that keeps moving is given up on: nothing is pushed", () => {
   const w = tauriWorld();
   w.moveRunner();
   w.concurrent("src/a.txt", "a\n");
-  const before = () => w.tip();
   let n = 0;
   const script = retestScript(w.root);
   const run = (_c: string, cwd: string) => { w.concurrent(`src/m${++n}.txt`, "m\n", `work ${n}`); return spawnSync("bash", [script, cwd], { cwd, stdio: "inherit", env }).status ?? 1; };
@@ -152,17 +154,16 @@ test("dev that keeps moving is given up on: nothing is pushed", () => {
   assert.equal(r.result, "failed");
   assert.equal(r.reason, "exhausted");
   assert.equal(n, 2);
-  assert.notEqual(before(), "");
-  assert.doesNotMatch(git(w.runner, "show", "origin/dev:package.json"), /v0\.30\.0/, "the pin was never pushed");
+  assert.equal(w.at("feat/ks-utility"), "", "the pin was never pushed");
 });
 
 // issue: KU-047
-test("a conflict (dev moved the pin elsewhere) pushes nothing and leaves a clean tree", () => {
+test("a conflict (main moved the pin elsewhere) pushes nothing and leaves a clean tree", () => {
   const w = tauriWorld();
   w.moveRunner("v0.30.0");
-  git(w.other, "pull", "-q", "--rebase", "origin", "dev");
+  git(w.other, "pull", "-q", "--rebase", "origin", "main");
   put(w.other, "package.json", pin("v0.29.5"));
-  git(w.other, "add", "."); git(w.other, "commit", "-q", "-m", "someone moved the pin"); git(w.other, "push", "-q", "origin", "dev");
+  git(w.other, "add", "."); git(w.other, "commit", "-q", "-m", "someone moved the pin"); git(w.other, "push", "-q", "origin", "main");
   const before = w.tip();
   const script = retestScript(w.root);
   const r = push(w, script);
@@ -174,13 +175,13 @@ test("a conflict (dev moved the pin elsewhere) pushes nothing and leaves a clean
 });
 
 // issue: KU-047
-test("an identical update is a no-op: dev already has the pin, nothing is retested or pushed", () => {
+test("an identical update is a no-op: main already has the pin, nothing is retested or pushed", () => {
   const w = tauriWorld();
   w.moveRunner();
-  git(w.other, "pull", "-q", "--rebase", "origin", "dev");
+  git(w.other, "pull", "-q", "--rebase", "origin", "main");
   put(w.other, "package.json", pin("v0.30.0")); put(w.other, "package-lock.json", '{"resolved": "v0.30.0"}\n');
   put(w.other, "src/app.txt", "later work\n");
-  git(w.other, "add", "."); git(w.other, "commit", "-q", "-m", "the same move by hand, and work"); git(w.other, "push", "-q", "origin", "dev");
+  git(w.other, "add", "."); git(w.other, "commit", "-q", "-m", "the same move by hand, and work"); git(w.other, "push", "-q", "origin", "main");
   const before = w.tip();
   const script = retestScript(w.root);
   const r = push(w, script);
@@ -203,7 +204,7 @@ test("a rebased tree that fails the tests is never pushed", () => {
 });
 
 // issue: KU-047
-test("without a way to retest, a moved dev is not pushed to", () => {
+test("without a way to retest, a moved main gets no push", () => {
   const w = tauriWorld();
   w.moveRunner();
   w.concurrent("src/a.txt", "a\n");
@@ -222,14 +223,14 @@ test("lock files the retest rewrote are part of the tree that is pushed", () => 
   const script = retestScript(w.root, `echo '{"resolved": "relocked"}' > package-lock.json`);
   const r = push(w, script);
   assert.equal(r.result, "pushed");
-  assert.equal(git(w.runner, "show", "origin/dev:package-lock.json"), '{"resolved": "relocked"}');
+  assert.equal(git(w.runner, "show", "origin/feat/ks-utility:package-lock.json"), '{"resolved": "relocked"}');
   const rec = w.records();
   assert.equal(rec[rec.length - 1].tree, rec[rec.length - 2].tree, "pushed tree = last tested tree");
   assert.equal(git(w.runner, "status", "--porcelain"), "");
 });
 
 // issue: KU-047
-test("a push that the server refuses is tried again from a fresh look at dev", () => {
+test("a push that the server refuses is tried again from a fresh look", () => {
   const w = tauriWorld();
   w.moveRunner();
   const hook = join(w.origin, "hooks", "pre-receive");
@@ -237,7 +238,7 @@ test("a push that the server refuses is tried again from a fresh look at dev", (
   chmodSync(hook, 0o755);
   const r = push(w, retestScript(w.root));
   assert.equal(r.result, "pushed");
-  assert.match(git(w.runner, "show", "origin/dev:package.json"), /v0\.30\.0/);
+  assert.match(git(w.runner, "show", "origin/feat/ks-utility:package.json"), /v0\.30\.0/);
 });
 
 // issue: KU-047
@@ -249,7 +250,7 @@ test("nothing to commit is refused, not pushed", () => {
 });
 
 // issue: KU-047
-test("a Kotlin app: a moved dev is retested and the submodule pointer pushed", () => {
+test("a Kotlin app: a moved main is retested and the submodule pointer pushed", () => {
   const root = tmp();
   const lib = join(root, "lib");
   mkdirSync(lib);
@@ -259,26 +260,139 @@ test("a Kotlin app: a moved dev is retested and the submodule pointer pushed", (
   put(lib, "a.txt", "2\n"); git(lib, "commit", "-q", "-am", "v2");
   const v2 = git(lib, "rev-parse", "HEAD");
   const origin = join(root, "origin.git");
-  git(root, "init", "-q", "--bare", "-b", "dev", origin);
+  git(root, "init", "-q", "--bare", "-b", "main", origin);
   const seed = join(root, "seed");
   git(root, "clone", "-q", origin, seed);
-  git(seed, "checkout", "-q", "-b", "dev");
+  git(seed, "checkout", "-q", "-B", "main");
   git(seed, "submodule", "add", "-q", lib, "ks-utility");
   git(join(seed, "ks-utility"), "checkout", "-q", v1);
   put(seed, "src/app.txt", "one\n");
-  git(seed, "add", "."); git(seed, "commit", "-q", "-m", "init"); git(seed, "push", "-q", "origin", "dev");
+  git(seed, "add", "."); git(seed, "commit", "-q", "-m", "init"); git(seed, "push", "-q", "origin", "main");
   const runner = join(root, "runner");
-  git(root, "clone", "-q", "--recurse-submodules", "-b", "dev", origin, runner);
+  git(root, "clone", "-q", "--recurse-submodules", "-b", "main", origin, runner);
   const other = join(root, "other");
-  git(root, "clone", "-q", "-b", "dev", origin, other);
+  git(root, "clone", "-q", "-b", "main", origin, other);
   git(join(runner, "ks-utility"), "checkout", "-q", v2); // the move
-  put(other, "src/app.txt", "two\n"); git(other, "add", "."); git(other, "commit", "-q", "-m", "work"); git(other, "push", "-q", "origin", "dev");
+  put(other, "src/app.txt", "two\n"); git(other, "add", "."); git(other, "commit", "-q", "-m", "work"); git(other, "push", "-q", "origin", "main");
   const script = retestScript(root);
   const r = bumpPush({ cwd: runner, kind: "kotlin", message: "chore: move ks-utility to v2", retest: "x", log: quiet, run: runWith(script), record: join(root, "rec.jsonl") });
   assert.equal(r.result, "pushed");
   assert.equal(retests(root).length, 1);
-  assert.match(git(runner, "ls-tree", "origin/dev", "ks-utility"), new RegExp(v2));
-  assert.equal(git(runner, "show", "origin/dev:src/app.txt"), "two");
+  assert.match(git(runner, "ls-tree", "origin/feat/ks-utility", "ks-utility"), new RegExp(v2));
+  assert.equal(git(runner, "show", "origin/feat/ks-utility:src/app.txt"), "two");
+});
+
+test("a newer tag replaces the branch of the move; someone's own commits on it are never overwritten", () => {
+  const w = tauriWorld();
+  w.moveRunner();
+  assert.equal(push(w, retestScript(w.root)).result, "pushed");
+  git(w.runner, "reset", "-q", "--hard", "origin/main");
+  w.moveRunner("v0.31.0");
+  assert.equal(push(w, retestScript(w.root), { message: "chore: move ks-utility to v0.31.0" }).result, "pushed");
+  assert.match(git(w.runner, "show", "origin/feat/ks-utility:package.json"), /v0\.31\.0/);
+  assert.equal(git(w.runner, "rev-list", "--count", "origin/main..origin/feat/ks-utility"), "1", "one commit, not a pile");
+
+  git(w.other, "fetch", "-q", "origin"); git(w.other, "checkout", "-q", "feat/ks-utility");
+  put(w.other, "src/app.txt", "what the new tag needs\n");
+  git(w.other, "commit", "-q", "-am", "fix: use the new helper"); git(w.other, "push", "-q", "origin", "feat/ks-utility");
+  const before = w.tip();
+  git(w.runner, "reset", "-q", "--hard", "origin/main");
+  w.moveRunner("v0.32.0");
+  const r = push(w, retestScript(w.root), { message: "chore: move ks-utility to v0.32.0" });
+  assert.deepEqual([r.result, r.reason], ["failed", "edited"]);
+  assert.equal(w.tip(), before);
+});
+
+test("a move that already waits for its merge is not tested again, until main or the tag moves", () => {
+  const w = tauriWorld();
+  const waits = () => moveWaits({ cwd: w.runner, kind: "tauri", log: quiet });
+  w.moveRunner();
+  assert.equal(waits(), false, "no branch yet");
+  push(w, retestScript(w.root));
+  const again = (v?: string) => { git(w.runner, "fetch", "-q", "origin"); git(w.runner, "reset", "-q", "--hard", "origin/main"); w.moveRunner(v); };
+  again();
+  assert.equal(waits(), true);
+  again("v0.31.0");
+  assert.equal(waits(), false, "a newer tag");
+  w.concurrent("src/app.txt", "two\n");
+  again();
+  assert.equal(waits(), false, "main moved: the branch is made again on its tip");
+});
+
+test("the tests never see the credentials of the push", () => {
+  const w = tauriWorld();
+  w.moveRunner();
+  w.concurrent("src/a.txt", "a\n");
+  const tool = fileURLToPath(new URL("../tools/bump-push.mjs", import.meta.url));
+  const r = spawnSync(process.execPath, [tool, "push", "--kind", "tauri", "--message", "chore: move ks-utility to v0.30.0", "--retest", `env > "${w.root}/seen"`], { cwd: w.runner, encoding: "utf8", env: { ...env, PUSH_TOKEN: "secret-1", GH_TOKEN: "secret-2" } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const seen = readFileSync(join(w.root, "seen"), "utf8");
+  assert.match(seen, /^PATH=/m);
+  assert.doesNotMatch(seen, /secret-|GIT_CONFIG_/);
+});
+
+// --- the workflow around it -----------------------------------------------------------------
+
+const bump = readFileSync(new URL("../../.github/workflows/ks-utility-bump.yml", import.meta.url), "utf8");
+const part = (name: string) => bump.slice(bump.indexOf(`# ${name} script: begin`), bump.indexOf(`# ${name} script: end`));
+
+test("the move goes through a pull request into main, and asks for no permission the callers do not give", () => {
+  assert.match(bump, /ref: main\n/);
+  assert.match(bump, /persist-credentials: false/);
+  assert.match(bump, /\n    permissions:\n      contents: write\n      issues: write\n    env:\n/);
+  assert.match(bump, /KS_APPS_DISPATCH_TOKEN:\n        description: [^\n]*\n        required: false/);
+  // The owner's token is in the two steps that push and open the pull request, never where the app's code runs.
+  for (const s of bump.slice(bump.indexOf("\njobs:")).split("\n      - ").filter((s) => /secrets\./.test(s))) assert.match(s, /^name: (Commit and push the branch|Open or update the pull request)\n/);
+});
+
+test("the pull request is the owner's; without a token that may open it, an issue gives the link", { skip: process.platform === "win32" }, () => {
+  const run = (token: string, open = "", prFails = false) => {
+    const dir = tmp();
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$GH_TOKEN $*" >> "${dir}/log"\ncase "$1 $2" in "pr list") echo "${open}";; "pr create"|"pr edit") exit ${prFails ? 1 : 0};; esac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", part("pull-request")], { cwd: dir, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, OWNER_TOKEN: token, GH_TOKEN: "bot", KS_TAG: "v0.32.0", KS_RUN: "https://run", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/app" } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return readFileSync(join(dir, "log"), "utf8");
+  };
+  assert.match(run("owner"), /^owner pr create --base main --head feat\/ks-utility --title chore: move ks-utility to v0\.32\.0 /m);
+  assert.doesNotMatch(run("owner"), /issue/);
+  assert.match(run("owner", "7"), /^owner pr edit 7 /m);
+  assert.doesNotMatch(run("owner", "7"), /pr create|issue/);
+  const without = run("");
+  assert.doesNotMatch(without, / pr /, "never a pull request by github-actions[bot]");
+  assert.match(without, /^bot issue create [\s\S]*https:\/\/github\.com\/o\/app\/compare\/main\.\.\.feat\/ks-utility\?expand=1/m);
+  assert.match(run("owner", "", true), /^bot issue create /m, "a token without the permission");
+});
+
+test("a Tauri app's commit pin becomes the tag that holds it; one ahead of the tag stays", { skip: process.platform === "win32" }, () => {
+  const root = tmp();
+  const tools = join(root, "ks-utility-tools");
+  mkdirSync(tools);
+  git(tools, "init", "-q", "-b", "main");
+  const commit = (m: string) => { git(tools, "commit", "-q", "--allow-empty", "-m", m); return git(tools, "rev-parse", "HEAD"); };
+  const held = commit("between two tags"); commit("release"); git(tools, "tag", "v0.32.0"); const ahead = commit("after the tag");
+  mkdirSync(join(tools, "typescript/tools"), { recursive: true });
+  writeFileSync(join(tools, "typescript/tools/bump-push.mjs"), "process.exit(1);\n"); // nothing waits
+  const move = (npm: string, cargo: string) => {
+    const app = mkdtempSync(join(root, "app-"));
+    git(app, "init", "-q", "-b", "main");
+    put(app, "package.json", pin(npm));
+    put(app, "src-tauri/Cargo.toml", `[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", ${cargo} }\nserde = { git = "x", tag = "v1.0.0" }\n`);
+    git(app, "add", "."); git(app, "commit", "-q", "-m", "init");
+    const out = join(app, "../out"); writeFileSync(out, "");
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", part("move")], { cwd: app, encoding: "utf8", env: { ...env, KS_KIND: "tauri", KS_TAG: "v0.32.0", RUNNER_TEMP: root, GITHUB_OUTPUT: out } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return [readFileSync(out, "utf8").trim(), readFileSync(join(app, "package.json"), "utf8"), readFileSync(join(app, "src-tauri/Cargo.toml"), "utf8")];
+  };
+  for (const [npm, cargo] of [[held, `rev = "${held.slice(0, 7)}"`], ["v0.31.2", 'tag = "v0.31.2"']]) {
+    const [out, pkg, toml] = move(npm, cargo);
+    assert.equal(out, "changed=true");
+    assert.equal(pkg, pin("v0.32.0"));
+    assert.match(toml, /ks-utility = \{ git = "[^"]*", tag = "v0\.32\.0" \}\nserde = \{ git = "x", tag = "v1\.0\.0" \}/);
+  }
+  const [out, pkg] = move(ahead, `rev = "${ahead}"`);
+  assert.equal(out, "changed=false");
+  assert.equal(pkg, pin(ahead));
 });
 
 // --- the test runner and the classifier -----------------------------------------------------

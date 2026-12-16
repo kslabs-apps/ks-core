@@ -179,10 +179,11 @@ test("the files and updater commands on a release folder", async () => {
   assert.match((await command("files", o)).join(), /not a draft.*pre-release/);
 });
 
-test("a production rehearsal builds only a commit of dev or main, never publishes and makes no tag", () => {
+test("a production rehearsal builds only a commit of main, never publishes and makes no tag", () => {
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml"]) {
     const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
-    assert.match(text, /merge-base --is-ancestor "\$COMMIT" origin\/dev/, name);
+    assert.match(text, /merge-base --is-ancestor "\$COMMIT" origin\/main \|\| /, name);
+    assert.doesNotMatch(text, /origin\/dev/, name);
   }
   const kotlin = readFileSync(new URL("../../.github/workflows/kotlin-app-release.yml", import.meta.url), "utf8");
   assert.match(kotlin, /echo "draft_tag=ks-rehearsal-\$GITHUB_RUN_ID"/);

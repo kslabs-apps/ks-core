@@ -133,25 +133,22 @@ jobs:
         with:
           ref: ${{ inputs.production-commit }}
           persist-credentials: false
-      # A DEV build of an app pinned at a ks-utility dev commit (to try it before its tag) takes
-      # the verification tools from dev too; every other run takes the newest tag's.
+      # A DEV build of an app pinned at a commit of ks-utility's main (between two tags) takes the
+      # verification tools from main too; every other run, a production rehearsal among them, takes
+      # the newest tag's.
       - name: Which release tools
         id: tools
         env:
-          KS_REHEARSAL: ${{ inputs.rehearsal }}
+          KS_DEV: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' }}
         run: |
           ref=""
           # tools-ref script: begin
-          if [ "$KS_REHEARSAL" = true ] && git ls-files '*package.json' '*Cargo.toml' | xargs grep -hqE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null; then ref=dev; fi
+          if [ "$KS_DEV" = true ] && git ls-files '*package.json' '*Cargo.toml' | xargs grep -hqE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null; then ref=main; fi
           # tools-ref script: end
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
           [ ! -d "$tools/lang" ] || cp -R "$tools/lang" "$RUNNER_TEMP/ks-tools-bundle/"
@@ -345,7 +342,6 @@ jobs:
       KS_REPO: ${{ github.repository }}
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
-      KS_REHEARSAL: ${{ inputs.rehearsal }}
       KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -364,10 +360,6 @@ jobs:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Files and SHA256SUMS
         if: ${{ !cancelled() }}
@@ -425,7 +417,6 @@ jobs:
       KS_REPO: ${{ github.repository }}
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
-      KS_REHEARSAL: ${{ inputs.rehearsal }}
       KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
       KS_ONLY: macos-${{ matrix.arch }}
     steps:
@@ -450,10 +441,6 @@ jobs:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Any file for this Mac
         id: has
@@ -509,7 +496,6 @@ jobs:
       KS_REPO: ${{ github.repository }}
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
-      KS_REHEARSAL: ${{ inputs.rehearsal }}
       KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -528,10 +514,6 @@ jobs:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The previous release's files
         if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
@@ -621,7 +603,6 @@ jobs:
       KS_REPO: ${{ github.repository }}
       KS_TAG: ${{ inputs.tag }}
       KS_VERSION: ${{ inputs.version }}
-      KS_REHEARSAL: ${{ inputs.rehearsal }}
       KS_MODE: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' && '--report' || '' }}
       KS_PLATFORM: ${{ inputs.platform }}
     steps:
@@ -641,10 +622,6 @@ jobs:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$KS_REHEARSAL" = true ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The draft still holds the verified files
         if: ${{ success() }}
@@ -710,7 +687,7 @@ jobs:
     needs: [draft, verify-release, verify-mac, verify-windows]
     if: >-
       !cancelled() && inputs.rehearsal == 'true' && inputs.production-commit != '' &&
-      inputs.platform != 'chrome' && needs.draft.result == 'success'
+      github.ref == 'refs/heads/main' && inputs.platform != 'chrome' && needs.draft.result == 'success'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
@@ -738,10 +715,6 @@ jobs:
             exit 0
           fi
           tools="$RUNNER_TEMP/ks-utility-tools"
-          if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
-            rm -rf "$tools"
-            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
-          fi
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
 

@@ -1,0 +1,39 @@
+name: Tree already passed (this repository)
+
+# The first job of the engines' workflows on a push to main: true when the same workflow passed on
+# the same tree in the pull request, so the push does not repeat it (.github/tree-passed.sh).
+# ci.yml runs the script in its own first job.
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: "The calling workflow's file name."
+        type: string
+        required: true
+    outputs:
+      passed:
+        description: "true: nothing to run again. Anything else: run."
+        value: ${{ jobs.tree.outputs.passed }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tree:
+    name: Tree already passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      passed: ${{ steps.tree.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          WORKFLOW: ${{ inputs.workflow }}
+        run: bash .github/tree-passed.sh "$WORKFLOW"

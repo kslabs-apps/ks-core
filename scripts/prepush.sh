@@ -3,7 +3,7 @@
 # gaps"): runs here what CI runs, for the platforms this round touched, so CI only confirms on
 # clean machines. Push only when this passes, and say so in the round's report.
 #
-#   scripts/prepush.sh              the platforms touched since the upstream branch (or origin/dev)
+#   scripts/prepush.sh              the platforms touched since the upstream branch (or origin/main)
 #   scripts/prepush.sh --all        every platform
 #   scripts/prepush.sh --list       what would run, without running it
 #   scripts/prepush.sh <base-ref>   touched since that ref
@@ -52,7 +52,7 @@ for a in "$@"; do
 done
 if [ -z "$base" ]; then
   base="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-  [ -n "$base" ] || base="origin/dev"
+  [ -n "$base" ] || base="origin/main"
 fi
 
 # What this round touched: commits not yet on the base, staged and unstaged changes, new files.

@@ -28,7 +28,7 @@ runs:
         workspaces: ${{ inputs.workspaces }}
         cache-on-failure: ${{ inputs.cache-on-failure }}
         # One cache per workflow and job, written by runs on dev only.
-        save-if: ${{ github.ref == 'refs/heads/dev' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: WiX tools
       if: inputs.variant == 'dev' && runner.os == 'Windows'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

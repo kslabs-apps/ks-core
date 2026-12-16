@@ -24,7 +24,7 @@
 #   affected() { ... }                     optional: for one changed path, call `target mac phone
 #                                          tv windows` and `test_task <task>`
 #
-# Changes are counted from origin/dev (KS_BASE picks another commit), committed or not.
+# Changes are counted from where this branch left origin/main (KS_BASE picks another commit), committed or not.
 # Installs run side by side and never uninstall anything. Local Android builds need the DEV
 # signing key: KS_DEV_SIGNING, a properties file outside the repository (default
 # ~/.ks/<FILE_STEM>-dev-signing.properties, else ~/.ks/dev-signing.properties). Its values are
@@ -148,9 +148,9 @@ if ! declare -F affected > /dev/null; then
     }
 fi
 
-base="${KS_BASE:-origin/dev}"
+base="${KS_BASE:-origin/main}"
 git rev-parse --verify -q "$base^{commit}" > /dev/null || die "No commit $base to compare with (set KS_BASE)."
-changed="$( { git diff --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u)"
+changed="$( { git diff --name-only "$(git merge-base "$base" HEAD)" --; git ls-files --others --exclude-standard; } | sort -u)"
 while IFS= read -r file; do
     case "$file" in
         "" | *.md | specs/* | .github/* | .claude/* | scripts/*) ;;
@@ -282,7 +282,7 @@ gradle() { "${KS_GRADLEW:-./gradlew}" -q "$@"; }
 # ---- A CI DEV build -----------------------------------------------------------------------------
 if [[ -n "$ci" ]]; then
     if [[ -z "$ci_run" ]]; then
-        ci_run="$(gh run list --workflow release.yml --branch dev --event workflow_dispatch \
+        ci_run="$(gh run list --workflow release.yml --event workflow_dispatch \
             --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
         [[ -n "$ci_run" ]] || die "No CI DEV build of this commit."
     fi

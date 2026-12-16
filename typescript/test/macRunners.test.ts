@@ -12,7 +12,7 @@ function jobs(name: string): Map<string, string> {
   return new Map(parts.map((p) => [p.slice(0, p.indexOf(":")), p]));
 }
 
-test("this repository's checks run for dev and pull requests only, and a newer push cancels the older run", () => {
+test("this repository's checks run for pull requests and main only, and a newer push cancels the older run", () => {
   for (const [name, group] of [
     ["ci.yml", "ci"],
     ["playback-engine.yml", "playback-engine"],
@@ -23,13 +23,15 @@ test("this repository's checks run for dev and pull requests only, and a newer p
   ]) {
     const text = read(name);
     const on = text.slice(text.indexOf("\non:\n") + 1, text.indexOf("\npermissions:"));
-    assert.match(on, /  push:\n    branches: \[dev\]\n/, name);
-    assert.doesNotMatch(on, /tags|\bmain\b(?! \*\*)/, `${name}: no run for a tag or for main`);
+    assert.match(on, /  push:\n    branches: \[main\]\n/, name);
+    assert.match(on, /\n  pull_request:\n/, name);
+    assert.doesNotMatch(on, /tags/, `${name}: no run for a tag`);
+    assert.doesNotMatch(text, /refs\/heads\/dev\b/, name);
     if (name === "archive-engine.yml" || name === "file-engine.yml") {
       // Per job (KU-069): a newer push cancels the Linux, Windows and Android jobs, never a Mac job.
       assert.doesNotMatch(text, /^concurrency:/m, name);
       for (const [job, body] of jobs(name)) {
-        if (job === "macos-runner") continue;
+        if (job === "macos-runner" || job === "passed") continue;
         const cancel = job === "macos" ? "false" : "true";
         assert.ok(body.includes(`concurrency:\n      group: ${group}-\${{ github.ref }}-${job}\n      cancel-in-progress: ${cancel}\n`), `${name} ${job}`);
       }

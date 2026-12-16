@@ -5,7 +5,7 @@ name: App lock (Android)
 # compiled here and run on an emulator or phone, not in this workflow.
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
   pull_request:
     paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
@@ -24,7 +24,19 @@ defaults:
     working-directory: kotlin/utility-applock-android
 
 jobs:
+  # Only on a push: true when the pull request's run passed on this tree. Any other answer, or none, and the jobs run.
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: applock-android.yml
+
   android:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
     name: Library, lint and unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -40,6 +52,6 @@ jobs:
         with:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
-          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
       - name: Library, lint, unit tests and the device tests' APK
         run: ./gradlew assemble lint testDebugUnitTest assembleAndroidTest

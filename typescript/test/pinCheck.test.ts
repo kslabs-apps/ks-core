@@ -131,7 +131,7 @@ test("Tauri: a dev commit is accepted only in a DEV build given that commit, wit
   const dev = () => tauri({ npmRef: DEV, cargoDecl: `ks-utility = { git = "https://github.com/kslabs-apps/ks-utility", rev = "${DEV.slice(0, 7)}" }`, engineTag: DEV, sha: DEV, cargoLockTag: DEV.slice(0, 7) });
   const root = dev();
   write(root, "shared/src-tauri/engine/Cargo.toml", `[package]\nname = "e"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", rev = "${DEV.slice(0, 7)}" }\n`);
-  assert.match(pins(run(root)), /only a DEV build on ks-utility's dev head may pin a commit/);
+  assert.match(pins(run(root)), /only a DEV build may pin a commit, and only one of ks-utility's main/);
   assert.match(pins(run(root, NEW, { allowDev: true })), /only a DEV build/, "a rehearsal without the dev commit");
   assert.match(pins(run(root, NEW, { devCommit: DEV })), /only a DEV build/, "the dev commit counts only in a rehearsal");
   assert.deepEqual(run(root, NEW, { allowDev: true, devCommit: DEV }), []);
