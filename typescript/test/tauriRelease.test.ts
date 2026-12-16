@@ -266,6 +266,8 @@ test("the verify-installer action: no token where the app starts, and its output
   const steps = action.slice(action.indexOf("\n  steps:\n")).split("\n    - name: ").slice(1);
   assert.deepEqual(steps.map((s) => s.split("\n")[0]), ["The file to verify", "The previous release's files", "Version and identity", "Install and start", "Self-test of the DEV build", "The self-test's log and screenshots (a failure)", "What was verified"]);
   for (const s of steps) if (/release-verify\.mjs" (start|selftest)/.test(s)) assert.doesNotMatch(s, /TOKEN|inputs\.token/);
+  assert.match(action, /\n  renamed-from:\n[\s\S]{0,300}?default: ""\n/);
+  assert.match(steps[2], /KS_RENAMED_FROM: \$\{\{ inputs\.renamed-from \}\}[\s\S]*release-verify\.mjs" identity[^\n]*\$\{KS_RENAMED_FROM:\+--renamed-from "\$KS_RENAMED_FROM"\}/);
   assert.doesNotMatch(action, /continue-on-error|always\(\)/);
   assert.match(steps[1], /if: inputs\.variant != 'dev'/, "a DEV build downloads no published file");
   const block = (name: string) => action.slice(action.indexOf(`# ${name} script: begin`), action.indexOf(`# ${name} script: end`));

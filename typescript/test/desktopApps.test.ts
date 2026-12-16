@@ -48,6 +48,11 @@ test("desktop-apps is checked, with every reason it is wrong", () => {
   bad([server, { ...client, name: "KS App DEV" }], /adds " DEV" itself/);
   bad([server, { ...client, former: true }], /only one app can be "former"/);
   bad([server, { ...client, "renamed-from": "X" }], /belongs to the former app/);
+  for (const invalid of ["", "  ", "KS App, ", ", KS App", "KS App | Old", "KS App\nOld", "KS App DEV", "Old Debug"]) {
+    bad([{ ...server, "renamed-from": invalid }, client], /renamed-from/);
+  }
+  const multiRenamed = parseApps(JSON.stringify([{ ...server, "renamed-from": "KS App, Legacy App" }, client]));
+  assert.equal(multiRenamed[0]["renamed-from"], "KS App, Legacy App");
   bad([server, { ...client, "self-test": "yes" }], /"self-test" is true or false/);
   bad([server, { ...client, "self-test-app": "ks-client" }], /belongs to a self-tested app/);
   bad([server, { ...client, "self-test-required": "req.json" }], /belongs to a self-tested app/);
@@ -109,6 +114,7 @@ test("each file carries its app's name and bundle ID; only the stated rename pas
   assert.deepEqual(appIdentityProblems("f.msi", "msi", { name: "KS App" }, apps[1]), []);
   const before = { id: "com.ks.app", name: "KS App" };
   assert.deepEqual(identityProblems("f.dmg", now, before, "KS App"), []);
+  assert.deepEqual(identityProblems("f.dmg", now, { id: "com.ks.app", name: "Legacy App" }, "KS App, Legacy App"), []);
   assert.match(identityProblems("f.dmg", now, before).join(), /production identities never change/);
   assert.match(identityProblems("f.dmg", { ...now, id: "com.ks.other" }, before, "KS App").join(), /the ID is com\.ks\.other/);
 });

@@ -7,6 +7,7 @@
 //   node release-verify.mjs <command> --dir <release files> --repo <owner/name> --tag <tag>
 //       --version <X.Y.Z> [--report] [--only <kinds>] [--previous <dir>] [--cert <sha256>]
 //       [--apps <the desktop-apps JSON, when one release holds several desktop apps>]
+//       identity: [--renamed-from <comma-separated prior product names>]
 //       start: [--clean-exit]
 //       selftest: --app <id> --required <selftest-required.json> [--timeout s] [--shots dir] [--alias-env NAME]
 //
@@ -32,7 +33,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appRelease, infixOf, parseApps } from "./desktop-apps.mjs";
+import { appRelease, infixOf, parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
 
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
@@ -200,9 +201,10 @@ export function appIdentityProblems(file, kind, now, app, dev = false) {
 
 /**
  * Why an identity read from a production file is wrong, also against the previous release's file.
- * `renamedFrom`: the one earlier product name the app may have had.
+ * `renamedFrom`: prior product name(s) the app may have had (single string, comma-separated, or array).
  */
 export function identityProblems(file, now, before = null, renamedFrom = null) {
+  const priorNames = parseRenamedFrom(renamedFrom);
   const problems = [];
   if (now.id !== undefined) {
     if (!now.id || !now.id.startsWith("com.ks.")) problems.push(`${file}: the ID ${now.id || "(none)"} does not start with com.ks.`);
@@ -213,7 +215,7 @@ export function identityProblems(file, now, before = null, renamedFrom = null) {
   if (now.cert !== undefined && !now.cert) problems.push(`${file}: not signed, or the certificate cannot be read`);
   if (before) {
     for (const [k, what] of [["id", "ID"], ["name", "name"], ["cert", "signing certificate"], ["upgradeCode", "MSI UpgradeCode"]]) {
-      if (k === "name" && renamedFrom && before.name === renamedFrom) continue;
+      if (k === "name" && priorNames.includes(before.name)) continue;
       if (before[k] && now[k] !== before[k]) problems.push(`${file}: the ${what} is ${now[k] || "(none)"}; the previous release has ${before[k]} (production identities never change)`);
     }
     if (before.code && !(Number(now.code) > Number(before.code))) problems.push(`${file}: versionCode ${now.code} is not above the previous release's ${before.code}`);
@@ -288,7 +290,7 @@ export function readIdentity(file, kind) {
  * The version and identity problems of one release file. `cert`: the production key's, for
  * Android. `app`: the desktop app the file is for, when the release holds several.
  */
-function fileProblems(file, kind, version, previousFile, cert, app = null, dev = false) {
+function fileProblems(file, kind, version, previousFile, cert, app = null, dev = false, renamedFrom = null) {
   const name = basename(file);
   const problems = [];
   if (name.includes("-dev")) problems.push(`${name}: a DEV file name`);
@@ -301,7 +303,7 @@ function fileProblems(file, kind, version, previousFile, cert, app = null, dev =
   const before = previousFile ? readIdentity(previousFile, kind) : null;
   console.log(`${name}: ${JSON.stringify(now)}`);
   console.log(before ? `previous ${basename(previousFile)}: ${JSON.stringify(before)}` : `${name}: no previous release to compare with`);
-  problems.push(...identityProblems(name, now, before, app?.["renamed-from"]));
+  problems.push(...identityProblems(name, now, before, app ? app["renamed-from"] : renamedFrom));
   if (app) problems.push(...appIdentityProblems(name, kind, now, app, dev));
   if (cert && (kind === "apk" || kind === "aab") && now.cert !== colonless(cert)) problems.push(`${name}: signed with ${now.cert || "nothing"}, not the release key ${colonless(cert)}`);
   if (now.version !== undefined) {
@@ -719,10 +721,11 @@ export async function command(name, o) {
       });
     }
   } else if (name === "identity") {
+    const renamedFrom = o["renamed-from"] !== undefined ? parseRenamedFrom(o["renamed-from"]) : null;
     if (wanted().length === 0) problems.push("no file of this runner's kinds in the release");
     for (const { f, target } of wanted()) {
       const app = appFor(f, target, apps);
-      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report));
+      await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report, renamedFrom));
     }
   } else if (name === "start") {
     for (const { f, target } of wanted()) {
@@ -815,12 +818,24 @@ async function main(argv) {
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
     if (key === "report" || key === "clean-exit") o[key] = true;
-    else o[key] = rest[++i];
+    else {
+      if (i + 1 >= rest.length) {
+        console.error(`missing value for --${key}`);
+        return 2;
+      }
+      o[key] = rest[++i];
+    }
   }
   o.only = o.only?.split(",");
   if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
-    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--report]");
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--report]");
     return 2;
+  }
+  if (o["renamed-from"] !== undefined) {
+    try { parseRenamedFrom(o["renamed-from"]); } catch (e) {
+      console.error(`::error::release-verify ${name}: ${e.message}`);
+      return 2;
+    }
   }
   let problems;
   try { problems = await command(name, o); } catch (e) { problems = [`${name} could not run: ${e.message}`]; }

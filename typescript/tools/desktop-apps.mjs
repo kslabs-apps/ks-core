@@ -13,6 +13,28 @@ const KEYS = ["name", "file-infix", "mac-module", "windows-module", "bundle-id",
 const TAKEN = new Set(["macos", "windows", "android", "google", "googletv", "tv", "x64", "x86", "amd64", "intel", "arm64", "aarch64", "apple", "universal", "dev", "setup", "install"]);
 const MODULE = /^(:[A-Za-z0-9_.-]+)+$/;
 
+/** Parses and validates a single or comma-separated `renamed-from` product name list. */
+export function parseRenamedFrom(value) {
+  if (value === null || value === undefined) return [];
+  let raw;
+  if (Array.isArray(value)) {
+    if (value.length === 0) throw new Error("renamed-from cannot be empty");
+    raw = value;
+  } else {
+    if (typeof value !== "string" || /[|\r\n]/.test(value)) throw new Error("renamed-from is text without | or line breaks");
+    raw = value.split(",");
+  }
+  const names = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || /[|\r\n]/.test(item)) throw new Error("renamed-from is text without | or line breaks");
+    const name = item.trim();
+    if (!name) throw new Error("renamed-from cannot be empty or have an empty name");
+    if (/\b(DEV|debug)\b/i.test(name)) throw new Error(`renamed-from "${name}" is a DEV name; give the production name`);
+    names.push(name);
+  }
+  return names;
+}
+
 /** The apps of a `desktop-apps` value; throws with every reason it is not one. */
 export function parseApps(text) {
   let apps;
@@ -50,6 +72,9 @@ export function parseApps(text) {
     }
     if (app.former !== undefined && typeof app.former !== "boolean") problems.push(`${who}: "former" is true or false`);
     for (const k of ["renamed-from", "own-files-since"]) if (app[k] !== undefined && app.former !== true) problems.push(`${who}: "${k}" belongs to the former app only ("former": true)`);
+    if (app["renamed-from"] !== undefined) {
+      try { parseRenamedFrom(app["renamed-from"]); } catch (e) { problems.push(`${who}: ${e.message}`); }
+    }
     if (app["own-files-since"] !== undefined && !/^(mac-|windows-)?v\d+\.\d+\.\d+$/.test(app["own-files-since"])) problems.push(`${who}: own-files-since is the tag of the first release whose copies take only their own file`);
     if (app["self-test"] !== undefined && typeof app["self-test"] !== "boolean") problems.push(`${who}: "self-test" is true or false`);
     for (const k of ["self-test-app", "self-test-required"]) if (app[k] !== undefined && app["self-test"] !== true) problems.push(`${who}: "${k}" belongs to a self-tested app only ("self-test": true)`);

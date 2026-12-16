@@ -221,6 +221,10 @@ on:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
         default: true
+      renamed-from:
+        description: "Prior production product name(s), comma-separated (e.g. KS ZipExtractor), so a renamed single app passes the identity check against its previous release. Package/bundle ID, signing key and UpgradeCode still never change. Empty: none."
+        type: string
+        default: ""
     # The caller passes `secrets: inherit`: a job here that runs in the caller's environment
     # "production" then reads that environment's secrets. shared/release-secrets.json lists them all.
     secrets:
@@ -1783,9 +1787,10 @@ jobs:
           KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
           KS_APPS: ${{ needs.version.outputs.apps }}
           KS_ONLY: macos-${{ matrix.arch }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only "$KS_ONLY"
+          verify identity --previous previous --only "$KS_ONLY" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
@@ -2218,9 +2223,10 @@ jobs:
           KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
           KS_APPS: ${{ needs.version.outputs.apps }}
           KS_ONLY: windows-x64
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only "$KS_ONLY"
+          verify identity --previous previous --only "$KS_ONLY" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start
         if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
         env:
@@ -2892,9 +2898,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CERT: ${{ needs.android.outputs.cert }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only apk,aab --cert "$CERT"
+          verify identity --previous previous --only apk,aab --cert "$CERT" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
       - name: Install and start on an emulator
         if: ${{ !cancelled() }}
         run: |

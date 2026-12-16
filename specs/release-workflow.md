@@ -124,7 +124,7 @@ From `v0.22.0`. A repository that ships two desktop programs (`ks-streamflix`: i
 | `mac-module`, `windows-module` | The Gradle modules packaged; at least one |
 | `bundle-id` | The production macOS bundle ID (required with `mac-module`); a DEV build has `.dev` after it |
 | `former` | `true` for the one app that was released before the repository had several |
-| `renamed-from` | Former app only: its one earlier product name, so the rename passes the identity check. Its bundle ID and UpgradeCode still never change |
+| `renamed-from` | Former app only: prior production product name(s) (single or comma-separated), so the rename passes the identity check. Its bundle ID and UpgradeCode still never change |
 | `own-files-since` | Former app only: the tag of the first published release whose installed copies take only their own file |
 | `self-test` | `true` when this app has a built-in self-test (`self-test` gate) |
 | `self-test-app` | Optional app id of the `KS_SELFTEST` result line for this app (default: `self-test-app` or `app-name`) |
@@ -302,6 +302,7 @@ What **ks-forge** changes in `release.yml`:
           tag: ${{ needs.version.outputs.tag }}
           version: ${{ needs.version.outputs.version }}
           variant: ${{ needs.version.outputs.variant }}
+          # renamed-from: KS Download Manager   # comma-separated prior product name(s), if renamed
 
   windows:
     outputs:
