@@ -2,6 +2,12 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [Unreleased]
+
+### Fixed
+
+- **A release of a Tauri app with a Cargo workspace is no longer refused** (`KU-079`): ks-suite-check, started on the folder `.` as the release workflow does, did not find the lock file above a workspace member and called it missing.
+
 ## [0.32.0] - 2026-12-16
 
 ### Added
