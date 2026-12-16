@@ -153,7 +153,7 @@ Suite rule: a platform is released as **Beta** until the owner has tested the ap
 
 ## Tauri: release tools on a DEV pin
 
-From `v0.21.0`. The Tauri release checks (`release-version.mjs`, `release-verify.mjs`) read the version from the app inside the `.dmg` (`Contents/Info.plist` of the `.app`), not a `Contents/app` path. A Tauri DEV build whose `ks-utility` pin is a `dev` commit, with callers at `@dev`, runs the tools from `ks-utility`'s `dev` branch, so a tools fix can be tried in a DEV build before it is tagged. A production release always runs the tools of the pinned tag.
+From `v0.21.0`. The Tauri release checks (`release-version.mjs`, `release-verify.mjs`) read the version from the app inside the `.dmg` (`Contents/Info.plist` of the `.app`), not a `Contents/app` path. A Tauri DEV build whose `ks-utility` pin is a commit instead of a tag runs the tools from `ks-utility`'s `main`, so a tools fix can be tried in a DEV build before it is tagged. A production release always runs the tools of the pinned tag.
 
 ## Gradle properties
 From `v0.22.0`, for DEV builds only. `gradle-properties` holds `name=value` words, separated by spaces or line breaks; each becomes `-Pname=value` on every Gradle call (tests and builds, every system). A release and a production rehearsal refuse a value that is not empty, so no flag reaches production this way. A value holds letters, digits and `_ . , : + / -`.
