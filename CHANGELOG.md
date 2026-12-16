@@ -25,6 +25,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 - **Production secrets live only in the environment `production`** (`shared/release-secrets.json`). **Apps must change:** `secrets: inherit` in every release caller, and the environment on an own job that reads such a secret; a Tauri app also calls the new `tauri-app-release-approve.yml`.
   - A release is approved twice: once before it is built and signed, once before it is published.
   - A release or production rehearsal stops at its start when the environment `production` is missing, has no required reviewer, or allows more than `main` and the release tags.
+  - Hands-free releases (D53) stay off. The check knows their conditions (the variable `KS_HANDS_FREE_RELEASE` and rules on `main` that nobody may bypass) and stops while it cannot read them all.
   - A missing production secret stops the run by name. A release with desktop files no longer goes out without its update signature.
   - ks-suite-check refuses a production secret outside the environment, and `pull_request_target`.
   - The job `publish` tells the site about a release. **Apps remove** their own `notify-site` job.

@@ -278,6 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          KS_HANDS_FREE_RELEASE: ${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable
         run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs

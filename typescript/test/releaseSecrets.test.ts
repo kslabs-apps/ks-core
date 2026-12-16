@@ -133,7 +133,7 @@ test("no job passes a production secret on: later jobs get the certificate's dig
 test("every production run, Kotlin and Tauri, checks the environment before any job can wait for it", () => {
   for (const [name, job, condition] of [["kotlin-app-release.yml", "version", "prod == 'true'"], ["tauri-app-release-check.yml", "check", "variant == 'prod'"]]) {
     const text = jobs(name).get(job)!;
-    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
+    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
     assert.ok(text.indexOf('fetch_at "$from"') < text.indexOf("environment-check.mjs"), `${name}: the tool is there by then`);
     assert.doesNotMatch(text, /\n    (environment|needs):|continue-on-error/, name);
     // Nothing starts beside it: every other job comes after it.
@@ -207,6 +207,77 @@ test("suite-check: a production secret outside the environment, and pull_request
   assert.match(one(job(`${call}    secrets:\n      KEY_ALIAS: \${{ secrets.KEY_ALIAS }}\n`)).join(), /names KEY_ALIAS for a called workflow; pass `secrets: inherit`/);
   assert.deepEqual(one(job(`${call}    secrets: inherit\n`)), []);
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:\n    branches: [main]", "on: [push, pull_request_target]"]) assert.match(one(`${on}\njobs:\n  a:\n    steps: []\n`).join(), /pull_request_target/);
+});
+
+test("a production run without a reviewer passes only as a hands-free release with a guarded main", shell, () => {
+  const tool = fileURLToPath(new URL("../tools/environment-check.mjs", import.meta.url));
+  const environment = (reviewer: boolean) => ({ protection_rules: reviewer ? [{ type: "required_reviewers", reviewers: [{ type: "User" }] }] : [], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } });
+  const pull = { type: "pull_request", ruleset_id: 1, parameters: { required_approving_review_count: 0 } };
+  const status = { type: "required_status_checks", ruleset_id: 1, parameters: { required_status_checks: [{ context: "ci" }] } };
+  const closed = { id: 1, bypass_actors: [] }, open = { id: 1, bypass_actors: [{ actor_type: "RepositoryRole", bypass_mode: "pull_request" }] }, hidden = { id: 1 };
+  /** Each answer is GitHub's, or (text) gh's error; one that is left out is never asked for. */
+  const check = (o: { on?: string; reviewer?: boolean; policies?: object[]; rules?: object | string; rulesets?: Record<number, object | string>; environment?: object }) => {
+    const answers: Record<string, object | string | undefined> = {
+      "environments/production": o.environment ?? environment(o.reviewer ?? false),
+      "environments/production/deployment-branch-policies?per_page=100": { total_count: o.policies?.length ?? 1, branch_policies: o.policies ?? [{ name: "main", type: "branch" }] },
+      "rules/branches/main?per_page=100": o.rules,
+      ...Object.fromEntries(Object.entries(o.rulesets ?? {}).map(([id, a]) => [`rulesets/${id}`, a])),
+    };
+    const dir = temp();
+    const cases = Object.entries(answers).filter(([, a]) => a !== undefined).map(([path, a], i) => {
+      writeFileSync(join(dir, `a${i}`), typeof a === "string" ? a : JSON.stringify(a));
+      return `"api repos/o/r/${path}") cat "${dir}/a${i}"${typeof a === "string" ? " >&2; exit 1" : ""};;\n`;
+    });
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\ncase "$*" in\n${cases.join("")}*) echo "unexpected: $*" >&2; exit 1;;\nesac\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = spawnSync(process.execPath, [tool], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: "o/r", ...(o.on === undefined ? {} : { KS_HANDS_FREE_RELEASE: o.on }) } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const guarded = { rules: [pull, status], rulesets: { 1: closed } };
+  const passes = (o: Parameters<typeof check>[0]) => {
+    const r = check(o);
+    assert.equal(r.status, 0, r.out);
+    return r.out;
+  };
+  const stops = (why: RegExp, o: Parameters<typeof check>[0]) => {
+    const r = check(o);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, why);
+    assert.doesNotMatch(r.out, /is the gate/, r.out);
+  };
+
+  assert.match(passes({ on: "true", ...guarded }), /::notice::This release has no manual approval because main is the gate/);
+  // Two rulesets may share the work, and one that can be bypassed beside a closed one takes nothing away.
+  passes({ on: "true", rules: [pull, { ...status, ruleset_id: 2 }], rulesets: { 1: closed, 2: { id: 2, bypass_actors: [] } } });
+  passes({ on: "true", rules: [{ ...pull, ruleset_id: 2 }, pull, status], rulesets: { 1: closed, 2: open } });
+
+  // The variable must be exactly `true`; main is not even looked at.
+  for (const on of [undefined, "", "false", "True", "TRUE", "1", "true "]) stops(/it has no required reviewer, so nothing waits/, { on, ...guarded });
+  // With a reviewer nothing changes, whatever the variable says and whatever main is.
+  for (const on of [undefined, "true"]) assert.doesNotMatch(passes({ on, reviewer: true }), /::/);
+
+  stops(/but main does not require a pull request\./, { on: "true", rules: [status], rulesets: { 1: closed } });
+  stops(/but main does not require a status check\./, { on: "true", rules: [pull], rulesets: { 1: closed } });
+  stops(/but main does not require a status check\./, { on: "true", rules: [pull, { ...status, parameters: { required_status_checks: [] } }], rulesets: { 1: closed } });
+  stops(/does not require a pull request[\s\S]*does not require a status check/, { on: "true", rules: [] });
+  stops(/requires a pull request, but someone may bypass it \(ruleset 1\)/, { on: "true", rules: [pull, status], rulesets: { 1: open } });
+  stops(/requires a status check, but someone may bypass it \(ruleset 2\)/, { on: "true", rules: [pull, { ...status, ruleset_id: 2 }], rulesets: { 1: closed, 2: open } });
+  stops(/who may bypass it \(ruleset 1\) cannot be read \(GitHub does not show it to this token\)/, { on: "true", rules: [pull, status], rulesets: { 1: hidden } });
+  stops(/who may bypass it \(ruleset 1\) cannot be read \(gh: HTTP 404\)/, { on: "true", rules: [pull, status], rulesets: { 1: "gh: HTTP 404\n" } });
+  stops(/the rules of main cannot be read \(gh: HTTP 403\)/, { on: "true", rules: "gh: HTTP 403\n" });
+  stops(/the rules of main cannot be read \(an incomplete list\)/, { on: "true", rules: { message: "x" } });
+  stops(/the rules of main cannot be read \(an incomplete list\)/, { on: "true", rules: [...Array(98).fill({ type: "deletion", ruleset_id: 1 }), pull, status], rulesets: { 1: closed } });
+
+  // The branch and tag policy is checked in every case.
+  for (const o of [{ on: "true", ...guarded }, { on: "true", reviewer: true }, { reviewer: true }]) {
+    const r = check({ ...o, policies: [{ name: "feat/*", type: "branch" }] });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /the branch pattern "feat\/\*"/);
+  }
+  const every = check({ on: "true", ...guarded, environment: { protection_rules: [], deployment_branch_policy: null } });
+  assert.equal(every.status, 1, every.out);
+  assert.match(every.out, /it allows every branch and tag/);
+  assert.doesNotMatch(every.out, /is the gate/, "said only by a run that goes on");
 });
 
 test("publish tells the site last, for a release only, and nothing there can fail the release", shell, () => {
