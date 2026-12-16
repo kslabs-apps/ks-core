@@ -7,7 +7,7 @@ tags: [release, ci, github-actions, android, google-tv, macos, windows, chrome-e
 
 # Shared release workflow
 
-The five Kotlin apps (`ks-tv-launcher`, `ks-jaiplayer`, `ks-streamflix`, `ks-vault`, `ks-expense-manager`) release through one reusable workflow in this repository, `.github/workflows/kotlin-app-release.yml`. Each app keeps only a short `.github/workflows/release.yml` that calls it at `@main` ([which version an app calls](#which-version-an-app-calls)) and names its platforms. A fix to the release process is made once, here, and reaches every app's next release.
+The five Kotlin apps (`ks-tv-launcher`, `ks-jaiplayer`, `ks-streamflix`, `ks-vault`, `ks-expense-manager`) release through one reusable workflow in this repository, `.github/workflows/kotlin-app-release.yml`. Each app keeps only a short `.github/workflows/release.yml` that calls it at `@release` ([which version an app calls](#which-version-an-app-calls)) and names its platforms. A fix to the release process is made once, here, and reaches every app's next release.
 
 The two Tauri apps (`ks-download-manager`, `ks-forge`) build differently from the Kotlin apps and from each other (bundled programs, Developer ID signing, the Chrome extension, self-tests), so their build jobs stay in their own `release.yml`. What is the same in both, the checks before the build and the attesting and publishing after it, is in two reusable workflows here ([Tauri apps](#tauri-apps)). Their release files follow the same names, so the [app-update](app-update.md) rules hold for them too.
 
@@ -29,7 +29,7 @@ permissions:
   contents: read
 jobs:
   release:
-    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@release
     permissions:           # only the draft, publish and discard jobs use the write permissions
       contents: write
       id-token: write
@@ -45,7 +45,7 @@ jobs:
       mac-module: ":desktop:mac"          # empty: no macOS
       windows-module: ":desktop:windows"  # empty: no Windows
       test-tasks: ":shared:desktopTest"
-    secrets: inherit
+    secrets: inherit       # the environment "production" of this app's repository; see "Secrets"
 ```
 
 | Input | Meaning | Default |
@@ -73,12 +73,12 @@ jobs:
 | `node` | Set up Node, which the language-file tools need | `true` |
 | `require-main` | A tag release must point at a commit on `main` ([release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md)) | `true` |
 
-Secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` ([versioning and signing](https://github.com/kumasumit/ks-suite/blob/main/specs/versioning-signing.md)), passed with `secrets: inherit`.
+Secrets: [Secrets](#secrets), passed with `secrets: inherit`.
 
 ## What it does
 
 1. **Version.** A tag `vMAJOR.MINOR.PATCH` (no suffix) on `main`, or from `v0.10.0` a platform tag `<platform>-vMAJOR.MINOR.PATCH` (`android`, `google-tv`, `mac`, `windows`; [platform tags](app-update.md)), gives `versionName` and `versionCode = MAJOR×10000 + MINOR×100 + PATCH` (MINOR and PATCH below 100); both are passed to every Gradle build as `-PversionName` and `-PversionCode`. A manual run is the **rehearsal** of the [release cycle](https://github.com/kumasumit/ks-suite/blob/main/specs/release-cycle.md): it builds the version given as input exactly as a tag would, and never attests, drafts or publishes.
-2. **Android and Google TV** (Ubuntu). A tag release stops at once if a signing secret is missing. The keystore is decoded into the runner's temporary folder and opened once to check the password and alias. Tests, then `assembleRelease` (with `build-aab`, the bundle task too) for the phone module and, if set, the TV module; a DEV build [tests after its upload](#faster-dev-builds). The signing check embedded in the workflow proves each APK (and AAB) is signed by the keystore's certificate, or, for a manual run without secrets, that they carry no signature and are named `-UNSIGNED`. The keystore is deleted when the job ends.
+2. **Android and Google TV** (Ubuntu). A production build waits for the first approval and stops at once, by name, if a signing secret is missing. The keystore is decoded into the runner's temporary folder and opened once to check the password and alias. Tests, then `assembleRelease` (with `build-aab`, the bundle task too) for the phone module and, if set, the TV module; a DEV build [tests after its upload](#faster-dev-builds). The signing check embedded in the workflow proves each APK (and AAB) is signed by the keystore's certificate, or, for a manual run without secrets, that they carry no signature and are named `-UNSIGNED`. The keystore is deleted when the job ends.
 3. **macOS** (`macos-15`, Apple silicon): `packageReleaseDmg`. Not yet signed with a Developer ID or notarised: the first open needs System Settings › Privacy & Security › Open Anyway.
 4. **Windows** (`windows-2025`, x64): `packageReleaseMsi`. Not yet Authenticode-signed: SmartScreen asks once (More info › Run anyway).
 5. **Draft, verify, publish** (from `v0.20.0`, [details](#draft-verify-publish)). Only when every platform the app names built, and for a tag only with a verified signed APK. The draft job receives exactly the expected files, gives each a build-provenance attestation (`gh attestation verify <file> -R kslabs-apps/<slug> --signer-workflow kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml`; the signer is this shared workflow, not the app's own `release.yml`) and creates a draft release with generated notes, titled "<display name> X.Y.Z" (a platform tag builds and expects only that platform's files and is titled "<display name> for macOS X.Y.Z", Android, Google TV, Windows). After the verification and the owner's approval it is published; a plain tag's release is marked latest, a platform tag's is not.
@@ -169,10 +169,7 @@ From `v0.22.0`. An optional secret an app's build reads from the environment:
 |---|---|
 | `TMDB_API_KEY` | `TMDB_API_KEY` (`ks-streamflix`, which ships its own TMDB key) |
 
-```yaml
-    secrets:
-      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-```
+It reaches the workflow with `secrets: inherit`.
 
 - Set only in the steps that build the APKs, AABs, dmgs and msis, and only for a tag push or a manual run: never in tests, verification or a pull request. The workflow never prints it.
 - A build that holds it runs with `--no-build-cache --no-configuration-cache`, so no cache that a later run or a pull request reads holds it. Such a DEV build is slower.
@@ -180,7 +177,7 @@ From `v0.22.0`. An optional secret an app's build reads from the environment:
 - A key the app ships can be read out of the installer by anyone who has it.
 
 ## Tauri apps
-From `v0.14.0`. An app's `release.yml` calls `tauri-app-release-check.yml` first, then runs its own build jobs, each uploading its release files as artifacts, then calls `tauri-app-release-publish.yml`:
+From `v0.14.0`. An app's `release.yml` calls `tauri-app-release-check.yml` first, then, side by side, `tauri-app-release-approve.yml` and its own build jobs, each uploading its release files as artifacts, then calls `tauri-app-release-publish.yml`:
 
 ```yaml
 on:
@@ -196,26 +193,39 @@ permissions: {}
 jobs:
   version:
     permissions: { contents: read }
-    uses: kslabs-apps/ks-utility/.github/workflows/tauri-app-release-check.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/tauri-app-release-check.yml@release
     with:
       version: ${{ inputs.version }}
       platform: ${{ inputs.platform }}
       platforms: "mac windows"
       set-version: node scripts/set-version.mjs "$KS_TAG"
 
-  mac:            # the app's own build: needs version, uploads its .dmg as an artifact
+  approve:        # the first approval of a production run; passes at once in a DEV build
+    needs: version
+    permissions: { contents: read }
+    uses: kslabs-apps/ks-utility/.github/workflows/tauri-app-release-approve.yml@release
+    with:
+      variant: ${{ needs.version.outputs.variant }}
+      platform: ${{ needs.version.outputs.platform }}
+    secrets: inherit
+
+  mac:            # reads a signing secret: waits for the environment itself, beside approve
     needs: version
     if: needs.version.outputs.platform == 'all' || needs.version.outputs.platform == 'mac'
-    # ...
+    environment: ${{ needs.version.outputs.rehearsal != 'true' && 'production' || '' }}
+    # ... uploads its .dmg as an artifact
 
-  windows:        # the same for the installer
+  windows:        # reads no production secret: waits for approve
+    needs: [version, approve]
+    if: ${{ !cancelled() && needs.approve.result == 'success' && needs.version.outputs.platform != 'mac' }}
     # ...
 
   publish:
-    needs: [version, mac, windows]
+    needs: [version, approve, mac, windows]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions: { contents: write, id-token: write, attestations: write }
-    uses: kslabs-apps/ks-utility/.github/workflows/tauri-app-release-publish.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/tauri-app-release-publish.yml@release
+    secrets: inherit
     with:
       tag: ${{ needs.version.outputs.tag }}
       version: ${{ needs.version.outputs.version }}
@@ -257,7 +267,7 @@ A tag is `vX.Y.Z` (every platform) or `<platform>-vX.Y.Z`; it must be higher tha
 | `require-self-test` | `true`: nothing is drafted unless `verified` shows the DEV build's self-test passed on every desktop system in `files` ([Self-test gate](#self-test-gate)). Default `false` |
 | `mac-runner` | The runner label of `verify-mac`, for an app without `verified`. Default `macos-15` |
 
-From `v0.20.0` it releases in the steps of [Draft, verify, publish](#draft-verify-publish). The notes command runs before the draft is created, and the checkout it runs in gets no other change. A rehearsal attests, drafts and publishes nothing and keeps the files and notes as artifacts. Verify a file with `gh attestation verify <file> -R kslabs-apps/<slug> --signer-workflow kslabs-apps/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`; it needs no secrets.
+From `v0.20.0` it releases in the steps of [Draft, verify, publish](#draft-verify-publish). The notes command runs before the draft is created, and the checkout it runs in gets no other change. A rehearsal attests, drafts and publishes nothing and keeps the files and notes as artifacts. Verify a file with `gh attestation verify <file> -R kslabs-apps/<slug> --signer-workflow kslabs-apps/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`, and passes `secrets: inherit`.
 
 ### One job per system in a Tauri release
 From `v0.32.0` (D62). Before, a Tauri release asked for two Mac runners: one to build the dmg, one (`verify-mac`) to download the draft's dmg and check it. Now the app's own `mac` job runs the same checks on the file it has just built, with the composite action `verify-installer`, and hands the result on; the publish workflow then starts no Mac job and proves on Linux that the draft holds the same bytes. The `windows` job does the same.
@@ -283,7 +293,7 @@ What **ks-forge** changes in `release.yml`:
       # ... unchanged, up to and including actions/upload-artifact; then, as the last step:
       - name: Verify the disk image
         id: verify
-        uses: kslabs-apps/ks-utility/.github/actions/verify-installer@main
+        uses: kslabs-apps/ks-utility/.github/actions/verify-installer@release
         with:
           file: release/${{ env.KSF_DMG }}
           tag: ${{ needs.version.outputs.tag }}
@@ -333,7 +343,7 @@ From `v0.32.0` (D61). Off until an app asks for it. A release can require that t
 ```yaml
       - name: Verify the disk image
         id: verify
-        uses: kslabs-apps/ks-utility/.github/actions/verify-installer@main
+        uses: kslabs-apps/ks-utility/.github/actions/verify-installer@release
         with:
           # ... as above, and:
           self-test-app: ks-forge
@@ -354,7 +364,7 @@ From `v0.19.0`, following the suite's [release cycle](https://github.com/kumasum
   - **Android signing:** with a separate DEV key from the secrets `DEV_KEYSTORE_BASE64`, `DEV_KEYSTORE_PASSWORD`, `DEV_KEY_ALIAS` and `DEV_KEY_PASSWORD` (passed by the caller like the production ones), never the production `ks-release` key; without them the DEV build fails and says which are missing. A release never falls back to the DEV key. The signature is verified as for a release.
   - **Trying ks-utility before its tag:** an app can pin any commit on ks-utility's `main`: a Kotlin app its submodule, a Tauri app `ks-utility.git#<commit>` in `package.json` and `rev = "<commit>"` in `Cargo.toml`, and run its DEV build, so unreleased ks-utility work is tested in the app before the tag. [ks-suite-check](suite-check.md) accepts that pin in a DEV build only; before the app's next release it moves to the new tag. A change to a shared workflow is tried from its feature branch ([which version an app calls](#which-version-an-app-calls)).
   - **Updates:** a DEV build never offers production files: its version is not a release version, so the automatic check never runs and a check by hand never offers an update ([app updates](app-update.md)); `isDevBuild` names the rule for an app that hides its update section.
-- **The owner's approval gates production.** The `publish` job of both workflows runs in the environment `production`. Once the owner sets it up in an app's repository (Settings, Environments, `production`, with the owner as required reviewer), every verified release waits there for that click, before it is published. Until then GitHub creates the environment unprotected and nothing waits. From `v0.20.0` the files are attested and the draft is created before the approval, so that they can be verified first; an attestation is a permanent public record. No workflow changes a repository's settings.
+- **The owner's approval gates production, twice** (from `v0.32.0`; before, a release asked only at the end). A release and a production rehearsal wait in the environment `production` of the app's repository (Settings, Environments, with the owner as required reviewer): first before anything is built or signed for production, once for all waiting jobs (`approve` and the job that signs); then, a release only, at `publish`, when the files are verified. The files are attested and the draft is created before the second approval; an attestation is a permanent public record. Without a required reviewer, or open to other branches, both stop at once ([Secrets](#secrets)). No workflow changes a repository's settings. A DEV build never enters the environment.
 - **Every production release** attaches `SHA256SUMS` (the SHA-256 of every release file) and its notes say: "Built on ks-utility vX.Y.Z (commit)", taken from the submodule's commit or the Tauri app's git tag; each platform's signing (Android: signed with the suite's key and verified, which blocks a release that fails; macOS and Windows: not signed unless the app says otherwise); and that every file has a build-provenance attestation.
 - Kept as before: the Android signature check, attestations, "the tag is on main", and [ks-suite-check](suite-check.md). No paid signing.
 
@@ -373,6 +383,39 @@ From `v0.20.0`, what is published must report the tag's version.
   In a desktop app, every `-D…version=` property in the launcher configuration (`*.cfg`) must be the tag's version, and `X.Y.Z-dev+` may be written nowhere in its jars or configuration files (a version compiled in). The installers' own numbers of a `0.x` app are `1.0.0`, which jpackage needs. A DEV build prints what its files report. From `v0.23.0` it **fails on the same check as a release**, allowing only for its own DEV version (the workflow names it in `KS_DEV_VERSION`; as a version a file reports, in a DEV file name and written inside the app): a file that cannot be read, reports no version or another one, or an msi with no app image fails the DEV build, so a release meets no check for the first time. A DEV build of an app pinned at an older ks-utility, whose tool does not read the variable, still only reports. The downstream checks of [Draft, verify, publish](#draft-verify-publish) still only report in a DEV build.
 - **Tauri:** the publish workflow fails a release with a file name containing `-dev` or a `-vX.Y.Z` other than the tag's; the files are read inside by the verification below.
 
+## Secrets
+From `v0.32.0`. Automated workers push feature branches, and a branch can carry any workflow. So every production secret is a secret of the environment `production` and of nothing else: never of the repository or the organization, where any branch could read it. The environment has the owner as required reviewer and allows only the branch `main` and the tags `v*`, `android-v*`, `google-tv-v*`, `mac-v*`, `windows-v*` and `chrome-v*`. The list for scripts is [`shared/release-secrets.json`](../shared/release-secrets.json); a test holds it, this table and the workflows together.
+
+| Secret | App kinds | Needed | Environment | Read by the job |
+|---|---|---|---|---|
+| `KEYSTORE_BASE64` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
+| `KEYSTORE_PASSWORD` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
+| `KEY_ALIAS` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
+| `KEY_PASSWORD` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
+| `KS_UPDATE_KEY` | kotlin, tauri | when the app has a macOS or Windows release | `production` | Kotlin: `approve` and `publish` of `kotlin-app-release.yml`. Tauri: `approve` of `tauri-app-release-approve.yml`, `publish` of `tauri-app-release-publish.yml` |
+| `KS_MAC_CERT_P12_BASE64` | tauri | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
+| `KS_MAC_CERT_PASSWORD` | tauri | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
+| `APPLE_CERTIFICATE` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `APPLE_CERTIFICATE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `APPLE_SIGNING_IDENTITY` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `APPLE_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `APPLE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `APPLE_TEAM_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `KS_APPS_DISPATCH_TOKEN` | ks-utility | when the apps should move to a new ks-utility tag at once, not on their daily run | `production` | `notify` of `notify-apps.yml`, in this repository |
+| `DEV_KEYSTORE_BASE64` | kotlin | required | none (the repository) | `android` (a DEV build). In a production rehearsal also `android`, `draft`, `verify-release` and `verify-android`, for the key that encrypts the files between them |
+| `DEV_KEYSTORE_PASSWORD` | kotlin | required | none (the repository) | `android` (a DEV build) |
+| `DEV_KEY_ALIAS` | kotlin | required | none (the repository) | `android` (a DEV build) |
+| `DEV_KEY_PASSWORD` | kotlin | required | none (the repository) | `android` (a DEV build) |
+| `TMDB_API_KEY` | kotlin | when the app's build reads it | none (the repository) | `android`, `mac` and `windows` |
+
+- **The caller passes `secrets: inherit`,** and names no production secret. GitHub lets only a job inside the called workflow declare the environment, not the job that calls; the environment is the one of the caller's repository, and its secret reaches the called job only when the caller passes secrets on. `inherit` works because the apps and ks-utility are in one organization.
+- **Only a production run enters the environment.** A job that a DEV build also runs has `environment: ${{ <production run> && 'production' || '' }}`; with the empty name it waits for no approval and sees no production secret.
+- **A missing secret stops a production run by name,** before it builds (Android: before the build; the update key: right after the first approval). It is never replaced by a DEV key or left out.
+- **Nothing is handed on.** The jobs after the build get what they need to know about the key from the Android job's outputs: that the files are signed and verified, and the certificate's SHA-256. The check against that certificate is unchanged.
+- **An unprotected environment stops every production run,** a release and a rehearsal, Kotlin and Tauri, before anything waits for an approval or reads a secret (`typescript/tools/environment-check.mjs`, in the first job). The environment must exist, have a required reviewer, and be limited to chosen branches and tags, each of them one of `main` and the tag patterns above; "all branches" and "protected branches only" both fail, and so do rules that cannot be read. The error says what is wrong. `scripts/sync-prod-secrets.sh` of KS-Suite repairs it. The check reads with the job's own token; on a public repository anyone may read these rules. Not yet run on GitHub with a workflow's token.
+- [ks-suite-check](suite-check.md) refuses a production secret in a job without the environment, and `pull_request_target`.
+- **Moving an app:** set the secrets in the environment, then delete the repository's secrets of the same names. Until they are deleted, any branch can still read them.
+
 ## Draft, verify, publish
 From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pre-release mark again). Every production release goes through these jobs; none rebuilds a file.
 
@@ -381,9 +424,9 @@ From `v0.20.0` (the owner's decision, 2026-11-29: a release must never need a pr
 | builds | The files, from the tagged commit. From `v0.23.0` the Kotlin `mac` job, and on `dev` (2026-12-13) the Kotlin `windows` job, also run their platform checks below on the installer they built ([macOS and Windows runners](#macos-runners)) | no |
 | `draft` | Exactly the expected files, `SHA256SUMS`, build-provenance attestations, a **draft** release (a draft of an earlier run is replaced; a published release stops the run). Uploads `release-files` (`compression-level: 0`) and a tiny metadata-only `release-meta` artifact (`SHA256SUMS`, `release.json`, `releases.json`). The draft is **never downloaded**: the files as built are verified, and GitHub's digest of every draft file must be theirs | the release |
 | `verify-release` (Tauri: also `verify-mac`, `verify-windows`, for an app [without `verified`](#one-job-per-system-in-a-tauri-release)) | The release-file checks below (files and `SHA256SUMS`, attestations, the updater), by `typescript/tools/release-verify.mjs` | no |
-| `verify-android` (Kotlin, on `dev` 2026-12-14) | Android identity and signing against the previous release, and an install and start on an API 34 emulator, from the Android job's own artifact: it starts when the Android build is done, not after the slowest desktop build, and the emulator boots while the files download (D45). It records the SHA-256 of every file it tested; `publish` stops if one is not in `SHA256SUMS`. Its emulator image is cached, read everywhere and written only by a DEV build on `dev` or `main` | no |
+| `verify-android` (Kotlin, on `dev` 2026-12-14) | Android identity and signing against the previous release, and an install and start on an API 34 emulator, from the Android job's own artifact: it starts when the Android build is done, not after the slowest desktop build, and the emulator boots while the files download (D45). It records the SHA-256 of every file it tested; `publish` stops if one is not in `SHA256SUMS`. Its emulator image is cached, read everywhere and written only by a DEV build on `main` | no |
 | `ready` (Kotlin, on `dev` 2026-12-14) | The [ready-for-approval summary](#ready-for-approval), for every run; `publish` waits for it (whatever its result) | no |
-| `publish` | Environment `production` (the owner's approval). Downloads only `release-meta` (never the installers). The draft must still hold exactly the verified files; with `KS_UPDATE_KEY`, `SHA256SUMS.sig` is signed and attached ([update signature](#update-signature)); it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain; immediately afterwards it runs `verify baseline` to attach `download-baseline.json` ([download counts](#download-counts)) | the release |
+| `publish` | Environment `production` (the owner's approval). Downloads only `release-meta` (never the installers). The draft must still hold exactly the verified files; for a release with desktop files `SHA256SUMS.sig` is signed with `KS_UPDATE_KEY` and attached ([update signature](#update-signature)); it is published (a plain tag as the latest release, a platform tag not); then the releases API must show it published, not a draft or pre-release, and the latest if the tag is plain; immediately afterwards it runs `verify baseline` to attach `download-baseline.json` ([download counts](#download-counts)) | the release |
 | `discard` | A failed or cancelled draft or verification deletes the draft. The tag stays | the release |
 
 The checks, each against the previous release (the newest published, non-pre-release one below this version with a file of the same kind and platform):
@@ -420,9 +463,9 @@ A manual run that tries the draft and verify path before a real release. Given `
 
 - Give a version above the latest release, or the updater and `versionCode` checks fail as they would for a real release.
 - The draft is named `ks-rehearsal-<run id>`, never a release tag, and its title and notes say not to publish it. It names no target commit (GitHub shows the default branch): GitHub refuses a workflow token a release on a commit whose workflow files differ from the default branch's. The checks read it as `vX.Y.Z` (a platform rehearsal as `<platform>-vX.Y.Z`).
-- **Approval first.** Before anything is built or signed with a production key, the run waits in the environment `production` for the owner's approval; an environment with no required reviewer fails the run. (A release waits there before publishing, after its files are built and signed.) Where that environment allows only release tags, the owner also allows `main` for it, and removes it afterwards.
-- **No production-signed file is kept as an artifact.** The signed files stay in the draft, which is deleted at the end. Between jobs every APK and AAB is encrypted (`typescript/tools/release-seal.mjs`, AES-256-GCM, a key made from the repository's keystore secret and the run's id), so an artifact holds only ciphertext, for one day. The unsigned or ad hoc macOS and Windows files are ordinary artifacts, also kept one day.
-- **Tauri:** a production rehearsal builds without any production signing secret (no Apple Developer ID): the shared workflow does not upload the app's files, so it cannot seal them.
+- **Approval first.** Before anything is built or signed with a production key, the run waits in the environment `production` for the owner's approval; an unprotected environment stops the run before that. The environment allows `main` besides the release tags for it ([Secrets](#secrets)).
+- **No production-signed file is kept as an artifact.** The signed files stay in the draft, which is deleted at the end. Between jobs every APK and AAB is encrypted (`typescript/tools/release-seal.mjs`, AES-256-GCM, a key made from the repository's `DEV_KEYSTORE_BASE64` and the run's id), so an artifact holds only ciphertext, for one day. Before `v0.32.0` the key was made from the production keystore; that would need the environment, and an approval, in three more jobs. What changes: whoever may push a branch to the repository could write a workflow that opens a rehearsal's signed files. They get a signed build of a commit on `main`, never the key. The unsigned or ad hoc macOS and Windows files are ordinary artifacts, also kept one day.
+- **Tauri:** a production rehearsal builds without any production signing secret (no Apple Developer ID): the shared workflow does not upload the app's files, so it cannot seal them. The app's signing job is therefore in the environment only for a release (`rehearsal != 'true'`).
 - **Attestation:** kept only because the verification needs it: the attestation check of the verify job cannot run without one, and the rehearsal is where it is tried before a release. It is a permanent public record of the files' hashes. It names the branch the run was started from, so it never satisfies a release's check, which requires the release tag. If `production-commit` is not that branch's head, it records the head, not the commit built.
 
 A Kotlin app adds to its caller:
@@ -443,21 +486,21 @@ A Tauri app passes the same input to the check, checks out its `production-commi
 A DEV build (a manual run without `production-commit`) runs the same verify jobs on its own files; every problem is a warning, so a DEV build's expected differences (its ID, name and version) show there. Nothing is attested, drafted or published. Publishing itself first runs on a real tag.
 
 ## Update signature
-For [signed updates](app-update.md#signed-updates). The secret `KS_UPDATE_KEY` (Ed25519, PKCS#8 PEM, unencrypted) is a secret of the app repository's environment `production`, and the caller passes it: `KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}`.
+For [signed updates](app-update.md#signed-updates). The secret `KS_UPDATE_KEY` (Ed25519, PKCS#8 PEM, unencrypted) is a secret of the app repository's environment `production`, and the caller passes `secrets: inherit` ([Secrets](#secrets)).
 
 - `publish`, after the approval and after the draft is checked unchanged, signs the verified `SHA256SUMS` (`typescript/tools/update-sign.mjs`) when the release has desktop files, attaches `SHA256SUMS.sig` to the draft and publishes. It is the one file publishing adds.
-- Without the secret, or when the app's ks-utility pin is from before signing, the release is published unsigned, with a warning and a line in the run's summary; apps then hand it to the system (drag install).
+- From `v0.32.0` a release never goes out unsigned: without the secret a run with desktop files stops right after the first approval, and `publish` checks again.
 - A key that does not belong to the suite's public keys (or to `update-public-keys`, only for an app with keys of its own) stops the run before anything is published: the apps would refuse that release.
-- A production rehearsal tries the key the same way on a stand-in file, right after its approval.
+- Every production run tries the key the same way on a stand-in file, right after the first approval.
 - The step that holds the key holds no token. The key is never printed or written to a file. A DEV build never reads it.
 
 **Keys** (owner, 2026-12-01): made by the owner with `ks-suite-private/scripts/make-update-keys.sh`, which set `KS_UPDATE_KEY` in the `production` environment of ks-streamflix and ks-jaiplayer and keeps both private keys encrypted on the owner's Mac (to be copied to an offline backup). A new Mac app repository needs the secret set the same way. The keys exist; the owner has nothing to make.
 
 **Formats.** The private key: unencrypted PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it. A public key: base64 of its X.509 `SubjectPublicKeyInfo` DER (44 bytes), as `openssl pkey -pubout -outform DER | base64` prints it. An app passes nothing for the suite's keys (`DesktopInstaller.Trust(bundleId, currentVersion)`); one with keys of its own passes them as such strings (`Trust(listOf(current, spare), bundleId, currentVersion)`) and the same two, separated by a space, as the workflow's `update-public-keys`. For a rotation, `update-sign.mjs keygen <new file>` makes a key in the same two forms. To use the spare: set it as the secret; installed apps accept it.
 
-**Tauri apps** (from the `dev` commit of 2026-12-04, untagged): `tauri-app-release-publish.yml` signs the same way, with the same rules: its `publish` job signs after the approval and attaches `SHA256SUMS.sig` for a release with mac or windows files (not a Chrome extension), the key's step holds no token, `update-public-keys` and the secret `KS_UPDATE_KEY` are inputs of the caller (`secrets: inherit` or named), and a missing secret or an old pin releases unsigned with a warning. A production rehearsal tries the key in the job `try-update-key`, behind the environment's approval (the owner), on a stand-in file; a DEV build and the rehearsal's draft never read the key. The owner sets `KS_UPDATE_KEY` in each Tauri app's `production` environment (`make-update-keys.sh`).
+**Tauri apps** (from the `dev` commit of 2026-12-04, untagged): `tauri-app-release-publish.yml` signs the same way, with the same rules: its `publish` job signs after the approval and attaches `SHA256SUMS.sig` for a release with mac or windows files (not a Chrome extension), the key's step holds no token, `update-public-keys` and the secret `KS_UPDATE_KEY` come from the caller (`secrets: inherit`), and without the secret nothing is published. `tauri-app-release-approve.yml` tries the key on a stand-in file right after the first approval; a DEV build and the draft never read the key. The owner sets `KS_UPDATE_KEY` in each Tauri app's `production` environment (`make-update-keys.sh`).
 
-Tested with throwaway keys and with the secret missing (the publishing step's script, run in the tests, for both workflows). Not yet run on GitHub: whether the environment's secret reaches the shared workflow's job (GitHub documents that the environment's secret is used); the first production rehearsal or release shows it.
+Tested with throwaway keys and with the secret missing (the publishing step's script, run in the tests, for both workflows). Not yet run on GitHub: whether the environment's secret reaches the shared workflow's job (GitHub documents that it does when the caller passes the secret); the first production rehearsal or release shows it.
 
 ## Faster Tauri DEV builds
 On `dev`, untagged (the owner, 2026-12-05; the suite's [dev loop](https://github.com/kumasumit/ks-suite/blob/main/specs/dev-loop.md), "Closing the waiting gaps"). Target: a Tauri DEV build within 5 minutes with warm caches. Like the Kotlin workflow's shortcuts, only a DEV build uses them; a release and a production rehearsal build from clean sources and test again.
@@ -465,7 +508,7 @@ On `dev`, untagged (the owner, 2026-12-05; the suite's [dev loop](https://github
 | What | DEV build | Release, production rehearsal |
 |---|---|---|
 | `ci-tested`: tests the app's CI passed for the same commit | `tauri-app-release-check.yml` takes the input `ci-workflow` (e.g. `ci.yml`) and gives the output `ci-passed` (`true` when a successful push or manual run of it exists for this commit); the app's build jobs skip the tests that CI runs in full on the same system when `ci-passed == 'true'`. Any doubt means `false`: the DEV build tests. From `v0.32.0`: the output `ci-passed-mac` is `true` only when a macOS job of that CI run passed too; the app's `mac` job reads that one, because CI runs no Mac on a push any more (the Kotlin workflow does this by itself). | `ci-passed` is always `false` |
-| Cargo registry and target folder (`Swatinem/rust-cache`) | Kept by the composite action `kslabs-apps/ks-utility/.github/actions/tauri-dev-cache@main` (pass `variant: ${{ needs.check.outputs.variant }}`), saved by runs on `main` | No cache |
+| Cargo registry and target folder (`Swatinem/rust-cache`) | Kept by the composite action `kslabs-apps/ks-utility/.github/actions/tauri-dev-cache@release` (pass `variant: ${{ needs.check.outputs.variant }}`), saved by runs on `main` | No cache |
 | WiX tools for the `.msi` (Windows) | The same action keeps Tauri's download folder | No cache |
 
 An app calls the action in each build job after checkout and its Rust toolchain; its build jobs start the DEV build right after the push, in parallel with CI, and a docs-only push starts neither (see below).
@@ -513,7 +556,7 @@ What an app does:
 The Tauri apps build in their own jobs: the same `concurrency` applies, and each build job may use ks-utility's cache action after its checkout and toolchain, before building:
 
 ```yaml
-      - uses: kslabs-apps/ks-utility/.github/actions/tauri-dev-cache@main
+      - uses: kslabs-apps/ks-utility/.github/actions/tauri-dev-cache@release
         with:
           variant: ${{ needs.check.outputs.variant }}
           workspaces: "desktop/windows/src-tauri -> target"
@@ -610,20 +653,29 @@ From `v0.21.0`, the owner's rule for every KS-Suite app, DEV builds and releases
 - An Intel Mac is never offered an Apple silicon file: it sees no newer version ([App updates](app-update.md)). Earlier releases keep their Intel files.
 
 ## Which version an app calls
-From `v0.18.0`, an app calls every shared workflow at `@main` (`kslabs-apps/ks-utility/.github/workflows/<name>.yml@main`), not at a tag, and [ks-suite-check](suite-check.md) fails a release that calls one at anything else. Moving `@vX.Y.Z` refs by machine would need a token with "Workflows: write" in every app, which could also add a workflow that reads the signing secrets; `@main` needs none.
+From `v0.32.0` (D53), an app calls every shared workflow and action at **`@release`** (`kslabs-apps/ks-utility/.github/workflows/<name>.yml@release`). `release` is a protected branch that only fast-forwards, and only together with a new `v*` tag ([cutting a release](#cutting-a-ks-utility-release)), so it is always the newest tag. From `v0.18.0` to `v0.31.2` this was `@main`; on trunk `main` holds merged work that has no tag yet. A `@vX.Y.Z` in every app would have to be moved by a token that may change workflows, which could also add one that reads the signing secrets; `@release` needs none.
 
-**`@main` is not a release any more** (from `v0.32.0`, D53). Until then `main` moved only with a tag. Now a merged change to a shared workflow is live at once for every app, before any tag:
+| Ref | Where | [ks-suite-check](suite-check.md) |
+|---|---|---|
+| `@release` | Every workflow of an app, `ks-utility-bump.yml` included | accepted |
+| `@main`, or a full commit SHA (of a feature branch, too) | An app's pilot branch, in a DEV build, to try a change before its tag | accepted with `--rehearsal` (a DEV build) only; refused in a pull request's check, a release and a production rehearsal |
+| anything else | | refused |
 
-- A fault in it reaches every app's next DEV build, pin move and release at the same time. It shows before anything is public: a release is drafted, verified and approved first, and a fault there stops it.
-- The workflow may be newer than the tools it runs. **A production run (a release or a production rehearsal) takes ks-utility's tools from the newest tag, never from `main`,** and its pin must be that tag. So a workflow change that needs a new tool or option works in production only after the next tag: keep the old call working until then. A DEV build whose pin is an untagged commit takes the tools from the tip of `main`, and any DEV build takes a tool the newest tag does not have from there.
-- A production run whose release workflow (for Tauri, also the shared actions) differs from the newest tag's **says so**, as a warning and in the run's summary, before the owner approves. It does not stop.
-- The production half of a change (signing, draft, verify) can be rehearsed only after it is merged, because a production rehearsal runs from `main`.
+- **One ref for everything.** The shared actions find their tools in their own checkout, at the ref the app called (`GITHUB_ACTION_PATH`). The shared workflows call no other workflow of this repository by name and ref. A workflow finds its own commit in `job.workflow_sha`: the pin move takes its tools from it, and a DEV build that calls a release workflow at another commit than the newest tag's takes the release tools from that commit.
+- **Production takes the newest tag's tools,** never an untagged one. With `@release` that is the workflow's own commit. Should the two ever differ, the run says so in a warning and its summary before the first approval.
+- **What a DEV build may pin:** any commit on ks-utility's `main` (checked against `main`, so never an unmerged one), in the submodule or as `#<sha>` and `rev = "<sha>"`. With the workflows at `@release`, the tools then come from the tip of `main`. A release needs the newest tag ([moving to the newest ks-utility](#moving-to-the-newest-ks-utility)).
+- **The production half of a change** (signing, draft, verify) cannot be rehearsed in an app before the tag, because a production rehearsal runs from the app's `main` at `@release`. After a tag that changes it, run one app's production rehearsal before the first release.
+- **The first time:** `release` is made by the tag `v0.32.0`. Until then no app can call `@release`: an app's pilot branch calls `@main` or a commit, and goes to `@release` before its pull request is merged.
 
-So a change to a shared workflow is tried before it is merged: push it to a feature branch of ks-utility, then start one app's DEV build from a feature branch whose caller names it (`@feat/...` or `@fix/...`). ks-suite-check accepts that in a DEV build only, so the caller goes back to `@main` before the app's pull request is merged. After the merge, run a production rehearsal of one app before the next release, then tag.
+### Cutting a ks-utility release
+`scripts/cut-release.mjs`, on `main`, after the owner approved it:
 
-**What a DEV build may pin:** any commit on ks-utility's `main` (checked against `main`, so never an unmerged one), in the submodule or as `#<sha>` and `rev = "<sha>"`. A release needs the newest tag ([moving to the newest ks-utility](#moving-to-the-newest-ks-utility)).
+```sh
+node scripts/cut-release.mjs v0.32.0          # checks, and says what it would push
+node scripts/cut-release.mjs v0.32.0 --push   # tags, and pushes the tag and release in one atomic push
+```
 
-**A feature branch and the production secrets.** A DEV build from any branch is signed with the `DEV_*` keys; the workflows hand a production key only to a run that is a tag on `main` or an approved production rehearsal of `main`. The workflows cannot stop a changed workflow file: anyone who can push a branch to an app's repository can write one that reads the **repository's** secrets. Only secrets of an environment that allows `main` and the release tags are out of a branch's reach, as `KS_UPDATE_KEY` is.
+It refuses unless the checked-out commit is the tip of `main` on GitHub; every workflow's newest run on that commit is green and `ci.yml` is among them (a push of documents only starts none: run it by hand); `CHANGELOG.md` there has the line `## [X.Y.Z] - YYYY-MM-DD`; the tag is new and higher than every other; and `release` is an ancestor of the commit. The rules that protect `release` must let the owner push to it.
 
 ## Moving to the newest ks-utility
 From `v0.15.0`. Every app uses ks-utility's newest tag. `ks-utility-bump.yml` moves it there by itself; an app's own `.github/workflows/ks-utility-bump.yml` calls it:
@@ -642,13 +694,11 @@ permissions: {}
 jobs:
   bump:
     permissions: { contents: write, issues: write }
-    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@release
     with:
       kind: kotlin                       # or tauri
       java: true
       test: ./gradlew testDebugUnitTest   # the app's own tests
-    secrets:
-      KS_APPS_DISPATCH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}   # optional, see below
 ```
 
 | Input | Meaning | Default |
@@ -660,18 +710,15 @@ jobs:
 | `node-version` | Node; empty: none | `24` |
 | `linux-packages` | apt packages the tests need | `""` |
 
-It checks out `main`, moves the pin to the newest tag and runs the tests. It moves only the pin: the app calls the shared workflows at `@main`, which needs no move. It never moves a pin backwards: a submodule already ahead of the newest tag (an app using ks-utility's `main` between two tags) stays where it is; a Tauri app's commit pin becomes the tag once the tag holds that commit. Gradle's cache is restored read-only for the Kotlin apps. Every Gradle job of the release workflow and the move first writes patient network settings to the runner's `gradle.properties` (2-minute connection and read timeouts, 6 retries from a 2 s backoff): after one network error Gradle stops asking that repository for the rest of the build, so a lost request made the Kotlin plugin "not found" in Maven Central, the plugin portal and the mirror at once. A test failure that is a download (Maven Central, the Gradle plugin portal, npm or crates.io not answering: "could not resolve plugin artifact", "Could not GET", a timeout or a 429/5xx) is retried up to twice, after 30 s and 90 s; from the second run Gradle prints stack traces, so the cause behind the bare "could not resolve plugin artifact" is in the log. What counts as a download is decided in one place, `typescript/tools/failure-class.mjs`, shared with the release workflows: a compile error, a failing test, an assertion, a signing or verification error, or an artifact that plainly does not exist (404) is never retried, even when the log also mentions a timeout. If the downloads fail on every run, the issue it opens says the downloads failed, not the tests, so the move is simply run again. (The cache stays read-only because the release builds read the same scope. ks-zipextractor run 49313746892 failed twice with `org.jetbrains.kotlin.jvm 2.4.21` not resolved, with no cause in the plain Gradle message; the repositories and the Kotlin version in the app's and ks-utility's settings are correct, as the DEV build on the same pin resolved it. The stack traces of a repeat will show the cause.) Only a tree the tests passed on is pushed (AST-024, `KU-047`; `typescript/tools/bump-push.mjs`): when `main` moved while the tests ran (the app's own work), the move puts its one commit, which changes only the pin and its lock files, on top of the new `main`, runs the tests again on that rebased tree, and pushes only that tree; if `main` moves again meanwhile, it repeats, up to three retests, then gives up with nothing pushed. It does nothing when `main` already has the same pin, and fails when `main` moved the pin elsewhere (a conflict) or the rebased tree fails the tests; the issue it opens says which. Lock files the retest rewrote are part of the pushed commit. When the tests passed but the commit or push failed, the issue says that instead.
+It checks out `main`, moves the pin to the newest tag and runs the tests. It moves only the pin: the app calls the shared workflows at `@release`, which needs no move. It never moves a pin backwards: a submodule already ahead of the newest tag (an app using ks-utility's `main` between two tags) stays where it is; a Tauri app's commit pin becomes the tag once the tag holds that commit. Gradle's cache is restored read-only for the Kotlin apps. Every Gradle job of the release workflow and the move first writes patient network settings to the runner's `gradle.properties` (2-minute connection and read timeouts, 6 retries from a 2 s backoff): after one network error Gradle stops asking that repository for the rest of the build, so a lost request made the Kotlin plugin "not found" in Maven Central, the plugin portal and the mirror at once. A test failure that is a download (Maven Central, the Gradle plugin portal, npm or crates.io not answering: "could not resolve plugin artifact", "Could not GET", a timeout or a 429/5xx) is retried up to twice, after 30 s and 90 s; from the second run Gradle prints stack traces, so the cause behind the bare "could not resolve plugin artifact" is in the log. What counts as a download is decided in one place, `typescript/tools/failure-class.mjs`, shared with the release workflows: a compile error, a failing test, an assertion, a signing or verification error, or an artifact that plainly does not exist (404) is never retried, even when the log also mentions a timeout. If the downloads fail on every run, the issue it opens says the downloads failed, not the tests, so the move is simply run again. (The cache stays read-only because the release builds read the same scope. ks-zipextractor run 49313746892 failed twice with `org.jetbrains.kotlin.jvm 2.4.21` not resolved, with no cause in the plain Gradle message; the repositories and the Kotlin version in the app's and ks-utility's settings are correct, as the DEV build on the same pin resolved it. The stack traces of a repeat will show the cause.) Only a tree the tests passed on is pushed (AST-024, `KU-047`; `typescript/tools/bump-push.mjs`): when `main` moved while the tests ran (the app's own work), the move puts its one commit, which changes only the pin and its lock files, on top of the new `main`, runs the tests again on that rebased tree, and pushes only that tree; if `main` moves again meanwhile, it repeats, up to three retests, then gives up with nothing pushed. It does nothing when `main` already has the same pin, and fails when `main` moved the pin elsewhere (a conflict) or the rebased tree fails the tests; the issue it opens says which. Lock files the retest rewrote are part of the pushed commit. When the tests passed but the commit or push failed, the issue says that instead.
 
 **A pull request, never a push to `main`** (from `v0.32.0`, D53). The commit `chore: move ks-utility to vX.Y.Z`, as the owner (Kumar Sumit, D60), goes to the branch `feat/ks-utility`, the same one for every move, for a pull request into `main`. A newer tag, or a `main` that moved, replaces the commit, so the branch is always one tested commit on `main`'s tip. A branch on which someone added a commit of their own is never overwritten. A move that already waits is not tested again every day. The app's tests run without any token in their checkout or environment.
 
-| `KS_APPS_DISPATCH_TOKEN` passed by the caller | What happens |
-|---|---|
-| The owner's fine-grained token with "Contents" and "Pull requests": read and write on the app's repository | The branch is pushed and the pull request opened, or its title and text updated, as the owner. The app's pull request checks run by themselves |
-| None, or one without "Pull requests" | The branch is pushed all the same, and an issue gives the link that opens the pull request in one click. A pull request by `github-actions[bot]` would start no checks, and its squash would name a bot as the author. An update of a pull request that is already open starts no checks either: close and reopen it |
+The run is scheduled, so it waits for no approval and has no secret: only GitHub's own token. A pull request opened with that token would start no checks, and its squash would name a bot as the author. So the branch is pushed and an issue gives the link with which the owner opens the pull request in one click; the checks then run. An update of a pull request that is already open starts no checks: close and reopen it.
 
 The owner merges the pull request. Delete merged branches automatically (the repository setting), so that an old one is not in the way.
 
-The apps are told one after the other, a minute apart (`KU-077`): moves that start together share Maven Central's rate limit and queue for the same macOS runners. When ks-utility pushes a tag, `notify-apps.yml` runs `typescript/tools/affected-apps.mjs` against the changed files since the previous tag (on `dev`, 2026-12-13) and sends `ks-utility-released` only to the affected apps (e.g., playback-only changes notify `ks-jaiplayer` and `ks-streamflix`; Kotlin-only changes notify Kotlin apps; Rust/TS/Tauri changes notify Tauri apps; docs-only changes notify none; shared `lang/`, tools, or unknown paths notify all), with the owner's secret `KS_APPS_DISPATCH_TOKEN` (a fine-grained token for the app repositories with "Contents: read and write", which `repository_dispatch` requires; the pull requests above need "Pull requests: read and write" too). The apps of a standalone module include the ones that take it through another module (AST-026, `KU-048`): the dependencies between the modules are read from their build files (`includeBuild("../x")` in `settings.gradle.kts`, `"com.ks:x"` in `build.gradle.kts`), so an archive-engine-only change notifies `ks-zipextractor` and also `ks-streamflix`, whose file-engine includes it, and a media-core change notifies the playback apps; only which app includes which module (`MODULE_APPS`) is written down. The edges are read by kind (`typescript/tools/module-graph.mjs`, AST-044, `KU-051`): a change reaches an app through production and build-tool edges; a module another needs only for its tests, or that only a `sample-host` uses, carries nothing to the apps. A change to a module no app includes, to the shared toolchain or to anything unnamed notifies every Kotlin app (or every app), never fewer. The tag, the release it is compared with and the apps come from `typescript/tools/notify-plan.mjs` (AST-028, `KU-049`): stable `vMAJOR.MINOR.PATCH` tags only, in version order; a tag is compared with the highest stable tag below it (not "the highest tag that is not this one", which for a retry of an old tag was a newer release); the first tag tells every app; the build files of that tag decide the transitive consumers. A tag that is not the newest is announced as `historical` (`client_payload[historical]=true`, with `client_payload[newest]`): the apps are chosen by that old release's own changes, and the apps still move to the newest tag, because `ks-utility-bump.yml` asks for it and never takes a tag from the payload. Manual `workflow_dispatch` supports `all: true` to force notifying every app; an empty tag means the newest. Without the secret nothing is sent, and the daily run moves the apps.
+The apps are told one after the other, a minute apart (`KU-077`): moves that start together share Maven Central's rate limit and queue for the same macOS runners. When ks-utility pushes a tag, `notify-apps.yml` runs `typescript/tools/affected-apps.mjs` against the changed files since the previous tag (on `dev`, 2026-12-13) and sends `ks-utility-released` only to the affected apps (e.g., playback-only changes notify `ks-jaiplayer` and `ks-streamflix`; Kotlin-only changes notify Kotlin apps; Rust/TS/Tauri changes notify Tauri apps; docs-only changes notify none; shared `lang/`, tools, or unknown paths notify all), with the owner's secret `KS_APPS_DISPATCH_TOKEN` (a fine-grained token for the app repositories with "Contents: read and write", which `repository_dispatch` requires), a secret of this repository's environment `production`: one job tells all the apps, so it waits for one approval. The apps of a standalone module include the ones that take it through another module (AST-026, `KU-048`): the dependencies between the modules are read from their build files (`includeBuild("../x")` in `settings.gradle.kts`, `"com.ks:x"` in `build.gradle.kts`), so an archive-engine-only change notifies `ks-zipextractor` and also `ks-streamflix`, whose file-engine includes it, and a media-core change notifies the playback apps; only which app includes which module (`MODULE_APPS`) is written down. The edges are read by kind (`typescript/tools/module-graph.mjs`, AST-044, `KU-051`): a change reaches an app through production and build-tool edges; a module another needs only for its tests, or that only a `sample-host` uses, carries nothing to the apps. A change to a module no app includes, to the shared toolchain or to anything unnamed notifies every Kotlin app (or every app), never fewer. The tag, the release it is compared with and the apps come from `typescript/tools/notify-plan.mjs` (AST-028, `KU-049`): stable `vMAJOR.MINOR.PATCH` tags only, in version order; a tag is compared with the highest stable tag below it (not "the highest tag that is not this one", which for a retry of an old tag was a newer release); the first tag tells every app; the build files of that tag decide the transitive consumers. A tag that is not the newest is announced as `historical` (`client_payload[historical]=true`, with `client_payload[newest]`): the apps are chosen by that old release's own changes, and the apps still move to the newest tag, because `ks-utility-bump.yml` asks for it and never takes a tag from the payload. Manual `workflow_dispatch` supports `all: true` to force notifying every app; an empty tag means the newest. Without the secret nothing is sent, and the daily run moves the apps.
 
 ## Commit identity
 From `v0.32.0` (D60, D53). `typescript/tools/identity-check.mjs <base>..<head>` fails when a new commit has an author or committer other than Kumar Sumit, or an AI attribution line. `ci.yml` runs it for the commits of a push or pull request only, never for older history. GitHub's merge button commits as `GitHub <noreply@github.com>`: that exact committer is allowed, the author must still be Kumar Sumit.
@@ -680,7 +727,7 @@ From `v0.32.0` (D60, D53). `typescript/tools/identity-check.mjs <base>..<head>` 
 The owner plans to move the repositories to an organisation. From `v0.32.0`: the release workflows, `ks-utility-bump.yml` and the tools name ks-utility's owner once each, in `KS_UTILITY_REPO` at the top of the workflow; the attestation check asks GitHub which repository the workflow runs from; `notify-apps.yml` tells the apps of the owner ks-utility itself is under; [ks-suite-check](suite-check.md) applies its rules to the old and the new owner. Left to edit on the day:
 
 - here: `KS_UTILITY_REPO` in `kotlin-app-release.yml`, `tauri-app-release-check.yml`, `tauri-app-release-publish.yml` and `ks-utility-bump.yml`; the fallback names in `release-verify.mjs` and `affected-apps.mjs`, and its `APP_OWNERS`;
-- in each app: every `uses: kslabs-apps/ks-utility/...@main`, the submodule's address or the git addresses in `package.json`, `Cargo.toml` and their lock files, and the app's own repository name in its updater;
+- in each app: every `uses: kslabs-apps/ks-utility/...@release`, the submodule's address or the git addresses in `package.json`, `Cargo.toml` and their lock files, and the app's own repository name in its updater;
 - installed apps keep asking the old address for updates, so a moved app's old address must keep leading to the new one: never make a new repository with the old name.
 
 ## Later

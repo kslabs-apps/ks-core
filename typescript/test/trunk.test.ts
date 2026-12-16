@@ -82,7 +82,7 @@ test("a DEV build, from any branch, gets no production secret and publishes noth
   const PROD_JOBS: Record<string, RegExp> = {
     approve: /needs\.version\.outputs\.prod == 'true'/,
     publish: /needs\.version\.outputs\.release == 'true'|github\.event_name == 'push' && github\.ref_type == 'tag'/,
-    "try-update-key": /inputs\.production-commit != '' &&\s+github\.ref == 'refs\/heads\/main'/,
+    android: /environment: \$\{\{ needs\.version\.outputs\.prod == 'true' && 'production' \|\| '' \}\}/,
   };
   let uses = 0;
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml", "tauri-app-release-check.yml"]) {
@@ -93,14 +93,14 @@ test("a DEV build, from any branch, gets no production secret and publishes noth
         for (const line of step.split("\n").filter((l) => /secrets\.(KEY|KS_UPDATE_KEY)/.test(l))) {
           uses++;
           const tied = /needs\.version\.outputs\.prod == 'true' && secrets\.KEY\w+ \|\| \(needs\.version\.outputs\.prod != 'true' && secrets\.DEV_/.test(line) ||
-            /if: needs\.version\.outputs\.prefix == 'rehearsal-'/.test(step) || (id in PROD_JOBS && PROD_JOBS[id].test(head));
+            (id !== "android" && id in PROD_JOBS && PROD_JOBS[id].test(head));
           assert.ok(tied, `${name} ${id}: ${line.trim()}`);
         }
       }
-      if (/\n    environment: production/.test(head)) assert.ok(id in PROD_JOBS && (PROD_JOBS[id].test(head) || /production_commit != ''/.test(head)), `${name} ${id}: the environment production`);
+      if (/\n    environment: production/.test(head)) assert.ok(id in PROD_JOBS && (PROD_JOBS[id].test(head)), `${name} ${id}: the environment production`);
     }
   }
-  assert.ok(uses >= 14, `${uses} uses seen`);
+  assert.ok(uses >= 12, `${uses} uses seen`);
 });
 
 test("a DEV build may pin any commit of ks-utility's main; a production run takes the newest tag, its tools too", shell, () => {
@@ -142,6 +142,9 @@ test("a DEV build may pin any commit of ks-utility's main; a production run take
     for (const pin of [between, tip, older]) assert.deepEqual(run(pin, true).seen, ["main", ...newest, "--rehearsal", "--dev-commit", pin], `${name}: a DEV build`);
     assert.deepEqual(run(tagged, true).seen, ["tag", ...newest, "--rehearsal"], name);
     assert.deepEqual(run(unmerged, true).seen, ["tag", ...newest, "--rehearsal"], `${name}: a commit that is not on main is not accepted`);
+    // A pilot branch that calls the workflow at @main or a commit gets that commit's tools; production never does.
+    assert.deepEqual(run(tagged, true, unmerged).seen, ["feature", ...newest, "--rehearsal"], `${name}: the same commit as the workflow`);
+    assert.deepEqual(run(tagged, false, unmerged).seen, ["tag", ...newest], name);
     // Production: never a commit, never main's tools, and a word when the workflow itself has no tag yet.
     const production = run(tip, false);
     assert.deepEqual(production.seen, ["tag", ...newest], name);

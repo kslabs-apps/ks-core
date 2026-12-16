@@ -3,7 +3,7 @@ description: >-
   The checks of a Tauri app's .dmg or Windows installer, in the app's own build job, so a release
   needs no second macOS or Windows runner (specs/release-workflow.md, "One job per system in a
   Tauri release"). Called after the installer is made, at
-  kslabs-apps/ks-utility/.github/actions/verify-installer@main: version and identity (against the
+  kslabs-apps/ks-utility/.github/actions/verify-installer@release: version and identity (against the
   previous release), install, start, uninstall, and, when asked, the built-in self-test of the DEV
   build of the same commit. Pass the output `verified` to tauri-app-release-publish.yml, which then
   skips its own job for this system and proves that the drafted file has the same SHA-256.

@@ -95,7 +95,7 @@ export function remaining({ mode, results, runUrl }) {
   if (results.macOS === "no runner") return mode === "dev" ? `Re-run the macOS job when hosted Mac runners are free (no runner took it; nothing failed). The other platforms passed${runUrl ? ` (${runUrl})` : ""}.` : "Re-run the macOS job when hosted Mac runners are free: a release needs every platform.";
   if (mode === "release") return `Owner: approve the environment "production" for the Publish job${runUrl ? ` (${runUrl})` : ""}. Nothing else is needed; the files are verified.`;
   if (mode === "production") return "None: the production rehearsal passed; its draft is deleted and nothing was published.";
-  return "Owner: accept this DEV build for release (the release pull request dev → main records the approval).";
+  return "Owner: accept this DEV build for release (the release tag on main, or its pull request, records the approval).";
 }
 
 export function summary(o) {

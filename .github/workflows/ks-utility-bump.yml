@@ -10,17 +10,17 @@ name: Move to the newest ks-utility (shared)
 #      (Tauri apps);
 #   2. runs the app's tests (`test`);
 #   3. only when they pass, commits "chore: move ks-utility to vX.Y.Z" to the branch
-#      feat/ks-utility and opens a pull request into main, or updates the open one. It never pushes
+#      feat/ks-utility and opens an issue with the link to its pull request into main. It never pushes
 #      to main. When the tests fail, nothing is pushed and an issue is opened (or the open one gets
 #      a comment). Only a tree the tests passed on is pushed (AST-024, KU-047): when main moved
 #      while they ran, the commit is rebased and tested again first. The logic is
 #      typescript/tools/bump-push.mjs (tested against disposable repositories), the test runner
 #      with its download retries typescript/tools/bump-test.sh.
 #
-# With the owner's token (the secret KS_APPS_DISPATCH_TOKEN, "Contents" and "Pull requests": read
-# and write) the pull request is the owner's and the app's checks run on it. Without it the branch
-# is pushed all the same, and an issue gives the link with which the owner opens the pull request:
-# one opened with GitHub's own token would start no checks and credit a bot.
+# The run holds GitHub's own token only: it is scheduled and runs the app's tests, so it never waits
+# for an approval and never sees a secret of the environment "production". A pull request opened with
+# that token would start no checks and credit a bot, so an issue gives the link with which the owner
+# opens it.
 # See specs/release-workflow.md, "Moving to the newest ks-utility".
 
 on:
@@ -50,10 +50,6 @@ on:
         description: "apt packages the tests need on Linux (e.g. the WebKitGTK ones for Tauri). Empty: none."
         type: string
         default: ""
-    secrets:
-      KS_APPS_DISPATCH_TOKEN:
-        description: "The owner's token, to push the branch and open the pull request. Without it: an issue with the link."
-        required: false
 
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
@@ -99,12 +95,15 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Newest ks-utility: $tag"
 
-      # The push logic and the test runner come from ks-utility itself, as this workflow does: from
-      # main (the workflow runs in the app's repository, whose pin is still the old one).
+      # The push logic and the test runner come from ks-utility itself, at the same commit as this
+      # workflow (which runs in the app's repository, whose pin is still the old one).
       - name: ks-utility's bump tools
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           git clone -q --branch main "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          [ -z "$WORKFLOW_SHA" ] || git -C "$tools" -c advice.detachedHead=false checkout -q "$WORKFLOW_SHA"
           [ -f "$tools/typescript/tools/bump-push.mjs" ] || { echo "::error::ks-utility has no typescript/tools/bump-push.mjs"; exit 1; }
 
       - name: Move the pin
@@ -245,8 +244,7 @@ jobs:
         env:
           KS_TAG: ${{ steps.newest.outputs.tag }}
           KS_TEST: ${{ inputs.test }}
-          # The owner's token when there is one: a push with GitHub's own starts no checks.
-          PUSH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN || github.token }}
+          PUSH_TOKEN: ${{ github.token }}
         run: |
           # The owner's identity, as on every commit of the suite (D60).
           git config user.name "Kumar Sumit"
@@ -262,31 +260,20 @@ jobs:
             --record "$RUNNER_TEMP/bump-record.jsonl"
           cat "$RUNNER_TEMP/bump-record.jsonl"
 
-      # The pull request, as the owner; or, without a token that may open one, an issue with the link.
-      - name: Open or update the pull request
+      - name: Give the link to the pull request
         if: steps.push.outputs.result == 'pushed'
         env:
           KS_TAG: ${{ steps.newest.outputs.tag }}
           KS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          OWNER_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # pull-request script: begin
-          branch=feat/ks-utility
-          title="chore: move ks-utility to $KS_TAG"
-          body="Moves the ks-utility pin and its lock files to $KS_TAG. The app's tests passed on this tree: $KS_RUN"
-          if [ -n "$OWNER_TOKEN" ]; then
-            n="$(GH_TOKEN="$OWNER_TOKEN" gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number // empty' || true)"
-            if [ -n "$n" ] && GH_TOKEN="$OWNER_TOKEN" gh pr edit "$n" --title "$title" --body "$body"; then exit 0; fi
-            if [ -z "$n" ] && GH_TOKEN="$OWNER_TOKEN" gh pr create --base main --head "$branch" --title "$title" --body "$body"; then exit 0; fi
-            echo "::warning::KS_APPS_DISPATCH_TOKEN could not open or update the pull request (it needs \"Pull requests: read and write\" on this repository)."
-          fi
-          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...feat/ks-utility?expand=1"
           echo "::notice::Open the pull request: $link"
-          issue="Moving to ks-utility $KS_TAG: open the pull request"
-          text="$body. The branch \`$branch\` is ready; open its pull request into main: $link. If one is open already, close and reopen it, so that the checks run on the new commit. With the secret KS_APPS_DISPATCH_TOKEN (Contents and Pull requests: read and write) this happens by itself."
-          n="$(gh issue list --state open --search "\"$issue\" in:title" --json number --jq '.[0].number // empty')"
-          if [ -n "$n" ]; then gh issue comment "$n" --body "$text"; else gh issue create --title "$issue" --body "$text"; fi
+          title="Moving to ks-utility $KS_TAG: open the pull request"
+          body="The branch \`feat/ks-utility\` moves the ks-utility pin and its lock files to $KS_TAG, and the app's tests passed on it: $KS_RUN. Open its pull request into main: $link. If one is open already, close and reopen it, so that the checks run on the new commit."
+          n="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
           # pull-request script: end
 
       - name: Open an issue when the tests fail
@@ -310,7 +297,7 @@ jobs:
             body="The move to ks-utility $KS_TAG passed the app's tests, but the branch feat/ks-utility holds commits that are not such a move, so it was left as it is: $KS_RUN. Merge it or delete it, then run the move again."
           elif [ "$KS_TESTS" = success ]; then
             title="Moving to ks-utility $KS_TAG: the tests passed, the commit or push failed"
-            body="The automatic move to ks-utility $KS_TAG passed the app's tests, but committing or pushing it to the branch feat/ks-utility, or telling about it, failed: $KS_RUN. Check that the caller gives \`contents: write\` and \`issues: write\` and that KS_APPS_DISPATCH_TOKEN, when set, has not expired, then run the move again."
+            body="The automatic move to ks-utility $KS_TAG passed the app's tests, but committing or pushing it to the branch feat/ks-utility, or telling about it, failed: $KS_RUN. Check that the caller gives \`contents: write\` and \`issues: write\`, then run the move again."
           elif [ "$KS_DOWNLOAD" = true ]; then
             title="Moving to ks-utility $KS_TAG: downloads failed"
             body="The automatic move to ks-utility $KS_TAG could not download what the tests need, twice (a slow or rate-limited server, not the new tag), so nothing was pushed: $KS_RUN. Run the move again (Actions, \"Move to the newest ks-utility\", Run workflow), or wait for the daily run."

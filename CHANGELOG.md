@@ -18,10 +18,16 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 - **One branch, `main` (decision D53).** The shared workflows, tools and this repository's own checks need no `dev` branch any more.
   - A production rehearsal runs from `main`, on a commit of `main`. A manual run on any other branch is always a DEV build.
   - A DEV build may pin any commit on ks-utility's `main`. A release or production rehearsal needs the newest tag and takes every release tool from it.
-  - A production run says so when the shared release workflow is newer than the newest tag.
-  - The automatic move to a new tag opens or updates a pull request into `main` (branch `feat/ks-utility`) instead of pushing, as the owner when the caller passes `KS_APPS_DISPATCH_TOKEN`; without it, an issue gives the link. A Tauri app's commit pin becomes the tag that holds it.
-  - ks-suite-check accepts a shared workflow at `@feat/...` or `@fix/...` in a DEV build, no longer at `@dev`.
+  - A production run says so when the shared release workflow is not the newest tag's.
+  - The automatic move to a new tag pushes the branch `feat/ks-utility` instead of `main`, and an issue gives the link that opens its pull request. A Tauri app's commit pin becomes the tag that holds it.
   - DEV build caches are written from `main` only. A push to `main` here is not tested again when the pull request passed on the same tree.
+- **Apps call the shared workflows and actions at `@release`,** a branch that moves only together with a new tag (`scripts/cut-release.mjs`, a dry run by default). ks-suite-check refuses `@main` in a release; a DEV build may use `@main` or a full commit SHA. **Apps must change** every `@main` to `@release`.
+- **Production secrets live only in the environment `production`** (`shared/release-secrets.json`). **Apps must change:** `secrets: inherit` in every release caller, and the environment on an own job that reads such a secret; a Tauri app also calls the new `tauri-app-release-approve.yml`.
+  - A release is approved twice: once before it is built and signed, once before it is published.
+  - A release or production rehearsal stops at its start when the environment `production` is missing, has no required reviewer, or allows more than `main` and the release tags.
+  - A missing production secret stops the run by name. A release with desktop files no longer goes out without its update signature.
+  - ks-suite-check refuses a production secret outside the environment, and `pull_request_target`.
+  - A new tag is announced to the apps from one job.
 - The automatic move to a new ks-utility tag commits with the owner's identity.
 
 ### Fixed

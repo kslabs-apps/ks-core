@@ -8,8 +8,8 @@
 //
 // Prints one line per problem (with ::error:: for GitHub) and exits 1 when there is any.
 // `--newest` and `--newest-commit` are ks-utility's newest tag and its commit; without them the
-// pin is not checked. `--rehearsal` is a DEV build: it also accepts calls of ks-utility's shared
-// workflows at a feature branch (@feat/..., @fix/...), and with `--dev-commit <sha>` (a commit the
+// pin is not checked. `--rehearsal` is a DEV build (never a production rehearsal): it also
+// accepts calls of ks-utility's shared workflows at @main or a full commit SHA, and with `--dev-commit <sha>` (a commit the
 // caller found on ks-utility's main) a pin there. `--require-submodule` fails a
 // Kotlin app whose ks-utility submodule is not checked out (the pin rules: typescript/tools/pin-check.mjs).
 
@@ -250,11 +250,47 @@ export function artifactProblems(paths) {
 /** Whether `root` is ks-utility itself. */
 const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
 
+const isWorkflow = (f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(f.replaceAll("\\", "/"));
+
+/** The secrets that exist only in the environment "production" (shared/release-secrets.json). */
+export const PRODUCTION_SECRETS = JSON.parse(readFileSync(new URL("../../shared/release-secrets.json", import.meta.url), "utf8")).secrets.filter((s) => s.environment === "production").map((s) => s.name);
+
+/** What a workflow may not do with the production secrets: anyone who can push a branch can run it. */
+export function workflowSecretProblems(name, text) {
+  const problems = [];
+  const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
+  if (code.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
+  // Each job's own lines, and as "" what is before and between them.
+  const start = code.findIndex((l) => /^jobs:\s*$/.test(l));
+  const indent = /^\s*/.exec(code.slice(start + 1).find((l) => l.trim()) ?? "")[0];
+  const jobs = new Map([["", []]]);
+  let job = "";
+  code.forEach((l, i) => {
+    const key = start >= 0 && i > start && l.startsWith(indent) ? /^["']?([\w-]+)["']?:/.exec(l.slice(indent.length)) : null;
+    if (key) jobs.set(job = key[1], []);
+    else if (/^\S/.test(l)) job = "";
+    jobs.get(job).push(l);
+  });
+  for (const [id, lines] of jobs) {
+    const body = lines.join("\n");
+    const at = lines.findIndex((l) => id && new RegExp(`^${indent}${indent}environment:`).test(l));
+    const environment = at < 0 ? "" : /environment:\s*$/.test(lines[at]) ? lines.slice(at + 1).find((l) => /^\s+name:/.test(l)) ?? "" : lines[at];
+    if (/(:\s*|["'])production\b(["'\s]|$)/.test(environment)) continue;
+    const used = PRODUCTION_SECRETS.filter((s) => new RegExp(`\\bsecrets(\\.${s}\\b|\\[\\s*["']${s}["'])`, "i").test(body));
+    const where = id ? `the job ${id}` : "a place outside the jobs";
+    const call = /^\s+uses:\s*\S+\.ya?ml(@|\s|$)/m.test(body) && !/^\s+steps:/m.test(body);
+    if (used.length) problems.push(`${name}: ${where} names ${used.join(", ")} ${call ? "for a called workflow; pass `secrets: inherit` instead, and the called job reads it from the environment" : 'without `environment: production`; a production secret is read only by a job in that environment'}`);
+    if (/\btoJSON\(\s*secrets\s*\)/i.test(body)) problems.push(`${name}: ${where} reads every secret at once (toJSON(secrets))`);
+  }
+  return problems;
+}
+
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
   if (isUtility(root)) {
+    const workflows = files(root).filter(isWorkflow).flatMap((f) => workflowSecretProblems(relative(root, f), read(f)));
     const kotlin = files(root).map((f) => relative(root, f).replaceAll("\\", "/")).filter((f) => f.startsWith("kotlin/"));
-    return [...utilityProblems(root), ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
+    return [...utilityProblems(root), ...workflows, ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
   }
   const problems = [];
   const all = files(root);
@@ -412,14 +448,18 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // (typescript/tools/pin-check.mjs, AST-023).
   problems.push(...pinProblems(root, all, { newest, allowDev, devCommit, requireSubmodule }));
 
-  // 8. The app's workflows call ks-utility's shared workflows at @main, so there is nothing to bump
-  //    and no token that may change workflow files. A DEV build may also call them at a feature
-  //    branch of ks-utility, to try a change to a shared workflow before it is merged.
-  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
-    for (const m of read(f).matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
-      if (m[2] === "main" || (allowDev && /^(feat|fix)\/./.test(m[2]))) continue;
-      problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main${allowDev ? " (a feature branch, @feat/... or @fix/..., only in a DEV build)" : ""}`);
+  // 8. The app's workflows call ks-utility's shared workflows and actions at @release, the branch that
+  //    moves only with a ks-utility tag: nothing to bump, and nothing untagged. A DEV build may call
+  //    them at @main or a full commit SHA, to try a change on an app's pilot branch. And they keep the
+  //    production secrets in the environment "production".
+  for (const f of all.filter((f) => isWorkflow(rel(f)))) {
+    const text = read(f);
+    for (const m of text.matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
+      const pilot = m[2] === "main" || /^[0-9a-f]{40}$/.test(m[2]);
+      if (m[2] === "release" || (allowDev && pilot)) continue;
+      problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @release${allowDev || pilot ? " (@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main)" : ""}`);
     }
+    problems.push(...workflowSecretProblems(rel(f), text));
   }
   return [...new Set(problems)];
 }

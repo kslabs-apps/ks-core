@@ -78,7 +78,7 @@ on:
         type: string
         default: "26"
       update-public-keys:
-        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret it is released unsigned and says so."
+        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret nothing is published."
         type: string
         default: ""
       verified:
@@ -93,6 +93,7 @@ on:
         description: "The runner label of the macOS job (Apple silicon)."
         type: string
         default: "macos-15"
+    # The caller passes `secrets: inherit` (see tauri-app-release-approve.yml).
     secrets:
       # The private key of in-app updates: a secret of the environment "production" only
       # (specs/release-workflow.md, "Update signature").
@@ -134,12 +135,14 @@ jobs:
           ref: ${{ inputs.production-commit }}
           persist-credentials: false
       # A DEV build of an app pinned at a commit of ks-utility's main (between two tags) takes the
-      # verification tools from main too; every other run, a production rehearsal among them, takes
-      # the newest tag's.
+      # verification tools from main too, and one that calls this workflow at another ref than the
+      # release takes that commit's; every other run, a production rehearsal among them, takes the
+      # newest tag's.
       - name: Which release tools
         id: tools
         env:
           KS_DEV: ${{ inputs.rehearsal == 'true' && inputs.production-commit == '' }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           ref=""
           # tools-ref script: begin
@@ -147,8 +150,12 @@ jobs:
           # tools-ref script: end
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
+          if [ "$KS_DEV" = true ] && [ -n "$WORKFLOW_SHA" ] && [ "$WORKFLOW_SHA" != "$newest_commit" ]; then ref="$WORKFLOW_SHA"; fi
           tools="$RUNNER_TEMP/ks-utility-tools"
-          git clone -q --depth 1 --branch "${ref:-$newest}" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          git init -q "$tools"
+          git -C "$tools" fetch -q --depth 1 "https://github.com/$KS_UTILITY_REPO.git" "${ref:-$newest}"
+          git -C "$tools" -c advice.detachedHead=false checkout -q FETCH_HEAD
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
           [ ! -d "$tools/lang" ] || cp -R "$tools/lang" "$RUNNER_TEMP/ks-tools-bundle/"
@@ -632,22 +639,16 @@ jobs:
           verify unchanged
       # The in-app update signature (specs/app-update.md, "Signed updates"): made only here,
       # after the approval, over the verified SHA256SUMS. The key and the token that uploads are
-      # in different steps. Without the key, or on a ks-utility pin from before signing, the
-      # release goes out unsigned and the apps hand it to the system.
+      # in different steps. Without the key nothing is published: a release never goes out unsigned.
       - name: Sign SHA256SUMS
         if: inputs.platform != 'chrome'
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
         run: |
-          unsigned() {
-            echo "::warning::SHA256SUMS is not signed ($1): the apps hand this update to the system, as a drag install."
-            echo "SHA256SUMS is not signed: $1. The apps hand this update to the system, as a drag install." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          }
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/update-sign.mjs"
-          [ -n "$KS_UPDATE_KEY" ] || unsigned "no KS_UPDATE_KEY in the environment production"
-          [ -f "$tool" ] || unsigned "the app's ks-utility pin cannot sign"
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."; exit 1; }
+          [ -f "$tool" ] || { echo "::error::this ks-utility cannot sign updates: nothing was published."; exit 1; }
           node "$tool" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
       - name: Attach the signature
         if: inputs.platform != 'chrome'
@@ -678,45 +679,6 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
           verify baseline
-
-  # A production rehearsal tries the update key as publishing would, on a stand-in file, after the
-  # owner's approval (the environment "production"), so a key the apps would refuse shows before a
-  # release. A release and a DEV build skip it; nothing here is published or written.
-  try-update-key:
-    name: Try the update key (production rehearsal)
-    needs: [draft, verify-release, verify-mac, verify-windows]
-    if: >-
-      !cancelled() && inputs.rehearsal == 'true' && inputs.production-commit != '' &&
-      github.ref == 'refs/heads/main' && inputs.platform != 'chrome' && needs.draft.result == 'success'
-    runs-on: ubuntu-24.04
-    environment: production
-    timeout-minutes: 5
-    steps:
-      # An environment without a required reviewer would let everyone through: refuse that.
-      - name: The environment asks for an approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
-          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
-          path: ${{ runner.temp }}/ks-utility-tools
-      - name: The update key signs for the apps' public keys
-        env:
-          KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
-          KEYS: ${{ inputs.update-public-keys }}
-          TOOLS_REF: ${{ needs.draft.outputs.tools_ref }}
-        run: |
-          if [ -z "$KS_UPDATE_KEY" ]; then
-            echo "::notice::No KS_UPDATE_KEY in the environment production: releases are not signed for in-app updates."
-            exit 0
-          fi
-          tools="$RUNNER_TEMP/ks-utility-tools"
-          echo "rehearsal" > "$RUNNER_TEMP/stand-in"
-          node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
 
   discard:
     name: Delete the draft

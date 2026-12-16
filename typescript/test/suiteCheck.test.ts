@@ -133,21 +133,22 @@ test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
   assert.deepEqual(check(root, { tag: "v0.14.0", commit: sha }), []);
 });
 
-test("the shared workflows are called at @main; at a feature branch only in a DEV build", () => {
+test("the shared workflows are called at @release; at @main or a commit only in a DEV build", () => {
   const root = goodApp();
   const call = (ref: string) => write(root, ".github/workflows/release.yml", `jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@${ref}\n`);
-  call("main");
+  call("release");
   assert.deepEqual(check(root), []);
+  assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), []);
   call("v0.17.0");
   const tag = check(root);
   assert.equal(tag.length, 1, tag.join(" | "));
-  assert.match(tag[0], /release\.yml calls ks-utility's kotlin-app-release\.yml at @v0\.17\.0; use @main/);
-  for (const branch of ["feat/mac-runner", "fix/seal"]) {
-    call(branch);
-    assert.equal(check(root).length, 1, "a release never runs an unmerged workflow");
+  assert.match(tag[0], /release\.yml calls ks-utility's kotlin-app-release\.yml at @v0\.17\.0; use @release/);
+  for (const pilot of ["main", "a".repeat(40)]) {
+    call(pilot);
+    assert.match(check(root).join(" | "), /use @release \(@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main\)/);
     assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), [], "a DEV build may");
   }
-  for (const other of ["dev", "v0.17.0", "feat/"]) {
+  for (const other of ["dev", "v0.17.0", "feat/x", "a".repeat(7), "release-old"]) {
     call(other);
     assert.equal(suiteCheck(root, { langTool, allowDev: true }).length, 1, other);
   }
@@ -156,8 +157,8 @@ test("the shared workflows are called at @main; at a feature branch only in a DE
 test("the same rules hold under the suite's new owner", () => {
   const root = goodApp();
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@v0.17.0\n");
-  assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.17\.0; use @main/);
-  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main\n");
+  assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.17\.0; use @release/);
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@release\n");
   assert.deepEqual(check(root), []);
   write(root, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://github.com/kslabs-apps/ks-jaiplayer.git\n');
   assert.match(check(root).join(" | "), /jaiplayer is another app's repository/);
