@@ -32,7 +32,7 @@ test("the list of secrets is the workflows' own, and well formed", () => {
   assert.equal(new Set(listed).size, listed.length);
   for (const s of list.secrets) {
     assert.match(s.name, /^[A-Z][A-Z0-9_]+$/);
-    assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "ks-utility"].includes(k)), s.name);
+    assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "rust-native", "ks-utility"].includes(k)), s.name);
     assert.equal(typeof s.required, "boolean", s.name);
     assert.equal(s.required, s.when === undefined, `${s.name}: an optional one says when it is needed`);
     assert.ok(s.environment === "production" || s.environment === "", s.name);
@@ -44,7 +44,14 @@ test("the list of secrets is the workflows' own, and well formed", () => {
   // Ordinary: the DEV keys and what a build reads. Everything else is a production secret.
   for (const s of list.secrets) assert.equal(s.environment, /^(DEV_|TMDB_)/.test(s.name) ? "" : "production", s.name);
   const spec = readFileSync(new URL("../../specs/release-workflow.md", import.meta.url), "utf8");
-  for (const n of listed) assert.match(spec, new RegExp(`^\\| .*\`${n}\``, "m"), `${n} is in the table of specs/release-workflow.md`);
+  for (const s of list.secrets) {
+    const row = `| \`${s.name}\` | ${s.kinds.join(", ")} | ${s.required ? "required" : `when ${s.when}`} | ${s.environment ? "`production`" : "none (the repository)"} | `;
+    assert.ok(spec.includes(`\n${row}`), `the table of specs/release-workflow.md has: ${row}`);
+  }
+  // Every app kind may use these two: KS-Suite's templates read the token in an app's own jobs.
+  const kinds = (name: string) => list.secrets.find((s: { name: string }) => s.name === name).kinds;
+  assert.deepEqual(kinds("KS_UPDATE_KEY"), ["kotlin", "tauri", "rust-native"]);
+  assert.deepEqual(kinds("KS_APPS_DISPATCH_TOKEN"), ["ks-utility", "kotlin", "tauri", "rust-native"]);
 });
 
 test("only a job in the environment production reads a production secret, and a DEV build never enters it", () => {
@@ -185,6 +192,11 @@ test("suite-check: a production secret outside the environment, and pull_request
   assert.match(one(job(reads)).join(), /w\.yml: the job mac names KS_MAC_CERT_PASSWORD without `environment: production`/);
   for (const environment of ["production", '"production"', "${{ needs.v.outputs.variant == 'prod' && 'production' || '' }}", "\n      name: production"]) assert.deepEqual(one(job(`    environment: ${environment}\n${reads}`)), [], environment);
   for (const environment of ["staging", "production-old", "${{ inputs.where }}", "\n      name: test\n      url: https://production"]) assert.equal(one(job(`    environment: ${environment}\n${reads}`)).length, 1, environment);
+  for (const s of list.secrets) {
+    const read = reads.replace("KS_MAC_CERT_PASSWORD", s.name);
+    assert.equal(one(job(read)).length, s.environment ? 1 : 0, `${s.name} outside the environment`);
+    assert.deepEqual(one(job(`    environment: production\n${read}`)), [], s.name);
+  }
   assert.equal(one(job("    environment: production\n    steps: []\n  other:\n" + reads)).length, 1, "each job on its own");
   assert.equal(one(job(reads.replace("secrets.KS_MAC_CERT_PASSWORD", "secrets['KS_MAC_CERT_PASSWORD']"))).length, 1);
   assert.equal(one(job(reads.replace("secrets.KS_MAC_CERT_PASSWORD", "toJSON(secrets)"))).length, 1);
