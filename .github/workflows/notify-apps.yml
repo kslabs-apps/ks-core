@@ -7,7 +7,8 @@ name: Tell the apps about a new tag
 # every app's daily cron remains a safety net, and workflow_dispatch can notify all apps anytime.
 # A tag is compared with the stable tag just below it, and a tag that is not the newest is announced
 # as historical: the apps still move to the newest tag, never to the announced one.
-# It needs the secret KS_APPS_DISPATCH_TOKEN (Contents: read and write on the app repositories).
+# It needs the secret KS_APPS_DISPATCH_TOKEN (Contents: read and write on the app repositories) of this
+# repository's environment "production".
 
 on:
   push:
@@ -59,47 +60,47 @@ jobs:
           KS_ALL: ${{ inputs.all }}
         run: node typescript/tools/notify-plan.mjs
 
+  # One job for all apps, so the environment "production" (which holds the token) asks once.
   notify:
-    name: Notify ${{ matrix.app }}
+    name: Notify the apps
     needs: plan
     if: needs.plan.outputs.apps != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    environment: production
+    timeout-minutes: 30
     permissions: {}
-    strategy:
-      fail-fast: false
-      # One app a minute: told all at once, nine moves start together, share Maven Central's rate
-      # limit (429) and queue for the same few macOS runners (KU-077).
-      max-parallel: 1
-      matrix:
-        app: ${{ fromJSON(needs.plan.outputs.apps) }}
     steps:
       - name: repository_dispatch
         env:
           GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
-          KS_APP: ${{ matrix.app }}
-          KS_REPO: ${{ fromJSON(needs.plan.outputs.repos)[matrix.app] }}
+          KS_APPS: ${{ needs.plan.outputs.apps }}
+          KS_REPOS: ${{ needs.plan.outputs.repos }}
           KS_TAG: ${{ needs.plan.outputs.tag }}
           KS_NEWEST: ${{ needs.plan.outputs.newest }}
           KS_MODE: ${{ needs.plan.outputs.mode }}
-          KS_INDEX: ${{ strategy.job-index }}
-          KS_TOTAL: ${{ strategy.job-total }}
         run: |
-          repo="${KS_REPO:-$GITHUB_REPOSITORY_OWNER/$KS_APP}"
+          # notify script: begin
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $repo moves to $KS_TAG on its daily run."
+            echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: the apps move to $KS_TAG on their daily run."
             exit 0
           fi
           # `historical` is true when the tag is not the newest: an announcement of an old release.
           # The app's move always goes to the newest tag (ks-utility-bump.yml never reads the tag from here).
-          historical=false; [ "$KS_MODE" = historical ] && historical=true
-          if ! out=$(gh api "repos/$repo/dispatches" -f event_type=ks-utility-released -f "client_payload[tag]=$KS_TAG" -f "client_payload[newest]=$KS_NEWEST" -f "client_payload[historical]=$historical" 2>&1); then
-            if [ "${repo%%/*}" != "$GITHUB_REPOSITORY_OWNER" ] && printf '%s' "$out" | grep -qiE '403|404|Resource not accessible|Not Found'; then
+          historical=false; [ "$KS_MODE" != historical ] || historical=true
+          failed=0; first=true
+          while IFS= read -r repo; do
+            # One app a minute: told all at once, nine moves start together, share Maven Central's rate
+            # limit (429) and queue for the same few macOS runners (KU-077).
+            [ "$first" = true ] || sleep 60
+            first=false
+            if out=$(gh api "repos/$repo/dispatches" -f event_type=ks-utility-released -f "client_payload[tag]=$KS_TAG" -f "client_payload[newest]=$KS_NEWEST" -f "client_payload[historical]=$historical" 2>&1); then
+              echo "Told $repo about $KS_TAG (newest: $KS_NEWEST, historical: $historical)."
+            elif [ "${repo%%/*}" != "$GITHUB_REPOSITORY_OWNER" ] && grep -qiE '403|404|Resource not accessible|Not Found' <<< "$out"; then
               echo "::warning::Cannot dispatch to external owner repository $repo ($out); it moves to $KS_TAG on its daily run."
-              exit 0
+            else
+              echo "::error::Failed to notify $repo: $out"
+              failed=1
             fi
-            echo "::error::Failed to notify $repo: $out"
-            exit 1
-          fi
-          echo "Told $repo about $KS_TAG (newest: $KS_NEWEST, historical: $historical)."
-          [ "$((KS_INDEX + 1))" -ge "$KS_TOTAL" ] || sleep 60
+          done < <(jq -r --argjson repos "$KS_REPOS" --arg owner "$GITHUB_REPOSITORY_OWNER" '.[] | $repos[.] // "\($owner)/\(.)"' <<< "$KS_APPS")
+          exit "$failed"
+          # notify script: end

@@ -84,19 +84,19 @@ function signingStep(env: Record<string, string>, tools = true, workflowFile = "
 }
 
 for (const file of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
-test(`${file}: the publishing step signs with the key, and releases unsigned without it`, { skip: process.platform === "win32" }, () => {
+test(`${file}: the publishing step signs with the key, and publishes nothing without it`, { skip: process.platform === "win32" }, () => {
   const keys = publicKeyText(throwaway);
   const done = signingStep({ KS_UPDATE_KEY: throwaway, KEYS: keys }, true, file);
   assert.equal(done.status, 0, done.out);
   assert.ok(accepted(data, done.signature!, keys));
   assert.ok(!done.out.includes("PRIVATE"));
   const missing = signingStep({}, true, file);
-  assert.equal(missing.status, 0, missing.out);
+  assert.equal(missing.status, 1, missing.out);
   assert.equal(missing.signature, null);
-  assert.match(missing.summary, /not signed: no KS_UPDATE_KEY/);
+  assert.match(missing.out, /::error::Missing secret KS_UPDATE_KEY .*nothing was published/);
   const old = signingStep({ KS_UPDATE_KEY: throwaway }, false, file);
-  assert.equal(old.status, 0, old.out);
-  assert.match(old.summary, /pin cannot sign/);
+  assert.equal(old.status, 1, old.out);
+  assert.match(old.out, /cannot sign updates: nothing was published/);
   // A key the apps do not carry stops the publishing: here the suite's keys, by default.
   const foreign = signingStep({ KS_UPDATE_KEY: throwaway }, true, file);
   assert.notEqual(foreign.status, 0);
@@ -107,7 +107,7 @@ test(`${file}: the publishing step signs with the key, and releases unsigned wit
 
 test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {
   const w = readFileSync(join(root, ".github/workflows/tauri-app-release-publish.yml"), "utf8");
-  const publish = w.slice(w.indexOf("\n  publish:\n"), w.indexOf("\n  try-update-key:\n"));
+  const publish = w.slice(w.indexOf("\n  publish:\n"), w.indexOf("\n  discard:\n"));
   assert.match(publish, /environment: production/);
   const sign = publish.slice(publish.indexOf("- name: Sign SHA256SUMS"), publish.indexOf("- name: Attach the signature"));
   assert.match(sign, /KS_UPDATE_KEY: \$\{\{ secrets\.KS_UPDATE_KEY \}\}/);
@@ -118,11 +118,11 @@ test("the Tauri workflow signs only after the approval, holds the key apart from
   const at = (t: string) => publish.indexOf(t);
   assert.ok(at("verify unchanged") < at("- name: Sign SHA256SUMS") && at("- name: Attach the signature") < at("gh release edit"));
   // The key is read only there: a DEV build and a rehearsal's draft never reach it.
-  assert.equal(w.split("secrets.KS_UPDATE_KEY").length - 1, 2, "read in the publishing step and in the production rehearsal only");
-  const rehearsal = w.slice(w.indexOf("\n  try-update-key:\n"), w.indexOf("\n  discard:\n"));
-  assert.match(rehearsal, /production-commit != ''/);
-  assert.match(rehearsal, /environment: production/);
-  assert.match(rehearsal, /required_reviewers/);
+  assert.equal(w.split("secrets.KS_UPDATE_KEY").length - 1, 1, "read in the publishing step only");
+  // Every production run, a rehearsal too, tries it right after the first approval.
+  const approve = readFileSync(join(root, ".github/workflows/tauri-app-release-approve.yml"), "utf8");
+  assert.match(approve, /environment: \$\{\{ inputs\.variant == 'prod' && 'production' \|\| '' \}\}/);
+  assert.match(approve, /if: inputs\.variant == 'prod' && inputs\.platform != 'chrome'\n        env:\n          KS_UPDATE_KEY/);
   assert.match(w, /update-public-keys:/);
 });
 

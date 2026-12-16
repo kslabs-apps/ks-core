@@ -2,9 +2,9 @@ name: Tauri app release, check (shared)
 
 # The first half of the KS-Suite Tauri apps' release (ks-download-manager, ks-forge): which
 # version a run releases, and the checks before anything is built. Each app's own
-# .github/workflows/release.yml calls it as its first job, at @main (specs/release-workflow.md, "Which version an app calls"), then runs
-# its own build jobs (they differ too much to share: signing, bundled programs, the extension,
-# self-tests), then calls tauri-app-release-publish.yml.
+# .github/workflows/release.yml calls it as its first job, at @release (specs/release-workflow.md, "Which version an app calls"), then runs
+# tauri-app-release-approve.yml and, beside it, its own build jobs (they differ too much to share:
+# signing, bundled programs, the extension, self-tests), then calls tauri-app-release-publish.yml.
 #
 # Two ways in, as for the Kotlin apps (specs/release-workflow.md):
 #   Tag push     vX.Y.Z (every platform) or <platform>-vX.Y.Z (mac, windows, chrome: one).
@@ -219,7 +219,12 @@ jobs:
           # The check and the release tools come from ks-utility's newest tag: for a production build
           # always. A DEV build may pin any commit of ks-utility's main, to use its work between two
           # tags: the tools then come from the tip of main, and that commit is accepted as the pin.
+          # A DEV build that calls this workflow at another ref than the release (@main or a commit, on
+          # an app's pilot branch) takes them from that same commit.
           from="$newest"; extra=()
+          fetch_at() { # <tag, branch or commit> <folder>
+            git init -q "$2" && git -C "$2" fetch -q --depth 1 "https://github.com/$KS_UTILITY_REPO.git" "$1" && git -C "$2" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          }
           newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
           if [ "$KS_DEV" = true ]; then
             extra+=(--rehearsal)
@@ -233,15 +238,17 @@ jobs:
                 echo "::notice::DEV build on ks-utility ${app_pin:0:7} of main, not the newest tag $newest: a release needs that tag."
               fi
             fi
+            [ -z "$WORKFLOW_SHA" ] || [ "$WORKFLOW_SHA" = "$newest_commit" ] || from="$WORKFLOW_SHA"
           fi
-          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
-          # Apps call this workflow at @main, which may hold changes no tag has yet: say so before a
-          # production build is approved (specs/release-workflow.md, "Which version an app calls").
+          fetch_at "$from" "$RUNNER_TEMP/ks-utility-newest"
+          # Production calls this workflow at @release, which is the newest tag (ks-suite-check). Should
+          # it ever differ, say so before a production build is approved (specs/release-workflow.md,
+          # "Which version an app calls").
           if [ "$KS_DEV" != true ] && [ -n "$WORKFLOW_SHA" ] && [ "$WORKFLOW_SHA" != "$newest_commit" ]; then
-            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 origin "$WORKFLOW_SHA" ||
+            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 "https://github.com/$KS_UTILITY_REPO.git" "$WORKFLOW_SHA" ||
                ! git -C "$RUNNER_TEMP/ks-utility-newest" diff --quiet HEAD FETCH_HEAD -- '.github/workflows/tauri-app-release-*.yml' .github/actions; then
-              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (main at ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
-              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is newer than ks-utility $newest** (main at ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (commit ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is not ks-utility $newest's** (commit ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
@@ -262,6 +269,25 @@ jobs:
             echo "variant=prod"; echo "dev_version="
             if [ "$KS_REHEARSAL" = true ]; then echo "production_commit=$KS_COMMIT"; else echo "production_commit="; fi
           fi >> "$GITHUB_OUTPUT"
+
+      # The production secrets live only in the environment "production" (specs/release-workflow.md,
+      # "Secrets"). A production rehearsal needs a required reviewer there; a release without one is
+      # not held for anyone, and an environment open to every branch protects nothing: both are said.
+      - name: The environment production
+        if: steps.variant.outputs.variant == 'prod'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ github.ref_type == 'tag' }}
+        run: |
+          # environment script: begin
+          read -r reviewers limited <<< "$(gh api "repos/$GH_REPO/environments/production" --jq '"\([.protection_rules[]? | select(.type == "required_reviewers")] | length) \(.deployment_branch_policy != null)"' 2> /dev/null || true)"
+          if ! [[ "${reviewers:-}" =~ ^[1-9][0-9]*$ ]]; then
+            [ "$RELEASE" = true ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
+            echo "::warning::the environment production has no required reviewer (or does not exist): this release is held for no approval."
+          fi
+          [ "${limited:-}" = true ] || echo "::warning::the environment production is open to every branch: limit it to main and the release tags, or a feature branch can read the signing secrets."
+          # environment script: end
 
       # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
       # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,
@@ -350,22 +376,3 @@ jobs:
           KS_TAG: ${{ steps.v.outputs.tag }}
           KS_SET_VERSION: ${{ inputs.set-version }}
         run: eval "$KS_SET_VERSION"
-
-  # A production rehearsal waits here for the owner's approval (the environment "production", as a
-  # release waits before publishing) before the app builds its production variant: the app's build
-  # jobs need this workflow, so they start only after it. Every other run skips it.
-  approve:
-    name: Approve the production rehearsal
-    needs: check
-    if: needs.check.outputs.production_commit != ''
-    runs-on: ubuntu-24.04
-    environment: production
-    timeout-minutes: 5
-    steps:
-      - name: The environment asks for an approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
-          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }

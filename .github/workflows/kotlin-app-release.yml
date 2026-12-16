@@ -2,7 +2,7 @@ name: Kotlin app release (shared)
 
 # The one release workflow of the KS-Suite Kotlin apps (ks-tv-launcher, ks-jaiplayer,
 # ks-streamflix, ks-vault, ks-expense-manager). Each app calls it from its own
-# .github/workflows/release.yml, at @main (specs/release-workflow.md, "Which version an app calls"), and says which platforms it has:
+# .github/workflows/release.yml, at @release (specs/release-workflow.md, "Which version an app calls"), and says which platforms it has:
 #
 #   Android                 the phone APK from `android-module`. A TV-only app
 #                           (ks-tv-launcher) builds its TV app here and sets nothing else.
@@ -26,8 +26,10 @@ name: Kotlin app release (shared)
 # red test still fails the job and the run. A release tests first and builds only if they pass.
 #
 # Two ways in:
-#   Tag push (vMAJOR.MINOR.PATCH)  A release. The Android build must be signed with the four
-#                                  KEYSTORE secrets and is verified before anything is published.
+#   Tag push (vMAJOR.MINOR.PATCH)  A release. The owner approves it twice: before it is signed
+#                                  (the jobs that hold a production secret run in the environment
+#                                  "production") and before it is published. The Android build must
+#                                  be signed with the four KEYSTORE secrets and is verified.
 #                                  When every platform built, the files become a draft release,
 #                                  are verified, and only then, with the owner's approval,
 #                                  published (specs/release-workflow.md, "Draft, verify, publish").
@@ -210,13 +212,15 @@ on:
         type: boolean
         default: true
       update-public-keys:
-        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret it is released unsigned and says so."
+        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret the run stops before it builds."
         type: string
         default: ""
       require-main:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
         default: true
+    # The caller passes `secrets: inherit`: a job here that runs in the caller's environment
+    # "production" then reads that environment's secrets. shared/release-secrets.json lists them all.
     secrets:
       KEYSTORE_BASE64:
         required: false
@@ -563,6 +567,25 @@ jobs:
           fi
           # ci-passed script: end
 
+      # The production secrets live only in the environment "production" (specs/release-workflow.md,
+      # "Secrets"). A production rehearsal needs a required reviewer there; a release without one is
+      # not held for anyone, and an environment open to every branch protects nothing: both are said.
+      - name: The environment production
+        if: steps.variant.outputs.prod == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ github.ref_type == 'tag' }}
+        run: |
+          # environment script: begin
+          read -r reviewers limited <<< "$(gh api "repos/$GH_REPO/environments/production" --jq '"\([.protection_rules[]? | select(.type == "required_reviewers")] | length) \(.deployment_branch_policy != null)"' 2> /dev/null || true)"
+          if ! [[ "${reviewers:-}" =~ ^[1-9][0-9]*$ ]]; then
+            [ "$RELEASE" = true ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
+            echo "::warning::the environment production has no required reviewer (or does not exist): this release is held for no approval."
+          fi
+          [ "${limited:-}" = true ] || echo "::warning::the environment production is open to every branch: limit it to main and the release tags, or a feature branch can read the signing secrets."
+          # environment script: end
+
       # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
       # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
       # and the rehearsal alike.
@@ -598,7 +621,12 @@ jobs:
           # The check and the release tools come from ks-utility's newest tag: for a production build
           # always. A DEV build may pin any commit of ks-utility's main, to use its work between two
           # tags: the tools then come from the tip of main, and that commit is accepted as the pin.
+          # A DEV build that calls this workflow at another ref than the release (@main or a commit, on
+          # an app's pilot branch) takes them from that same commit.
           from="$newest"; extra=()
+          fetch_at() { # <tag, branch or commit> <folder>
+            git init -q "$2" && git -C "$2" fetch -q --depth 1 "https://github.com/$KS_UTILITY_REPO.git" "$1" && git -C "$2" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          }
           newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
           if [ "$KS_DEV" = true ]; then
             extra+=(--rehearsal)
@@ -612,15 +640,17 @@ jobs:
                 echo "::notice::DEV build on ks-utility ${app_pin:0:7} of main, not the newest tag $newest: a release needs that tag."
               fi
             fi
+            [ -z "$WORKFLOW_SHA" ] || [ "$WORKFLOW_SHA" = "$newest_commit" ] || from="$WORKFLOW_SHA"
           fi
-          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
-          # Apps call this workflow at @main, which may hold changes no tag has yet: say so before a
-          # production build is approved (specs/release-workflow.md, "Which version an app calls").
+          fetch_at "$from" "$RUNNER_TEMP/ks-utility-newest"
+          # Production calls this workflow at @release, which is the newest tag (ks-suite-check). Should
+          # it ever differ, say so before a production build is approved (specs/release-workflow.md,
+          # "Which version an app calls").
           if [ "$KS_DEV" != true ] && [ -n "$WORKFLOW_SHA" ] && [ "$WORKFLOW_SHA" != "$newest_commit" ]; then
-            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 origin "$WORKFLOW_SHA" ||
+            if ! git -C "$RUNNER_TEMP/ks-utility-newest" fetch -q --depth 1 "https://github.com/$KS_UTILITY_REPO.git" "$WORKFLOW_SHA" ||
                ! git -C "$RUNNER_TEMP/ks-utility-newest" diff --quiet HEAD FETCH_HEAD -- .github/workflows/kotlin-app-release.yml; then
-              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (main at ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
-              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is newer than ks-utility $newest** (main at ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::This production run uses a release workflow that is not in ks-utility $newest (commit ${WORKFLOW_SHA:0:7}). Its tools are $newest's."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "**The release workflow is not ks-utility $newest's** (commit ${WORKFLOW_SHA:0:7}); the release tools are $newest's." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           echo "ref=$from" >> "$GITHUB_OUTPUT"
@@ -632,6 +662,7 @@ jobs:
           # Package the verified release tools once so downstream jobs download ~150 KB instead of cloning ks-utility repeatedly.
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$RUNNER_TEMP/ks-utility-newest/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
+          [ ! -d "$RUNNER_TEMP/ks-utility-newest/shared" ] || cp -R "$RUNNER_TEMP/ks-utility-newest/shared" "$RUNNER_TEMP/ks-tools-bundle/"
           [ ! -d "$RUNNER_TEMP/ks-utility-newest/lang" ] || cp -R "$RUNNER_TEMP/ks-utility-newest/lang" "$RUNNER_TEMP/ks-tools-bundle/"
           # The tools this workflow calls: when the newest ks-utility tag is from before one of them,
           # a DEV build takes it from main; a production build never uses an untagged tool.
@@ -749,53 +780,42 @@ jobs:
         id: queued
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-  # A production rehearsal waits here for the owner's approval (the environment "production", as a
-  # release waits before publishing) before anything is signed with the production key. A release
-  # and a DEV build skip it.
+  # Every production run, a release too, waits here for the owner's approval (the environment
+  # "production") before anything is built for it. The Android job, which signs, waits for the same
+  # environment at the same time, so one click releases both. A DEV build skips this job.
   approve:
-    name: Approve the production rehearsal
+    name: Approve the production build
     needs: version
-    if: needs.version.outputs.prod == 'true' && needs.version.outputs.release != 'true'
+    if: needs.version.outputs.prod == 'true'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
     steps:
-      # An environment without a required reviewer would let everyone through: refuse that.
-      - name: The environment asks for an approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
-          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
-      # The rehearsal tries the update key as publishing would, on a stand-in file, so a key the
-      # apps would refuse shows before a release.
+      # The update key is tried as publishing will use it, on a stand-in file: a missing key, or one
+      # the apps would refuse, shows before anything is built.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.version.outputs.prefix }}ks-tools
           path: ${{ runner.temp }}/ks-utility-tools
       - name: The update key signs for the apps' public keys
+        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
-          if [ -z "$KS_UPDATE_KEY" ]; then
-            echo "::notice::No KS_UPDATE_KEY in the environment production: releases are not signed for in-app updates."
-            exit 0
-          fi
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: a release with desktop files is signed for in-app updates. Nothing was built."; exit 1; }
           tools="$RUNNER_TEMP/ks-utility-tools"
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
 
   android:
     name: Android and Google TV
-    needs: [version, approve]
-    if: >-
-      !cancelled() && needs.version.result == 'success' &&
-      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
-      (needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true')
+    needs: version
+    if: needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true'
     runs-on: ubuntu-24.04
+    # The production key is a secret of this environment. Empty in a DEV build: no approval, no key.
+    environment: ${{ needs.version.outputs.prod == 'true' && 'production' || '' }}
     timeout-minutes: 40
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
@@ -812,7 +832,10 @@ jobs:
           KEY_ALIAS: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '') }}
           KEY_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '') }}
           RELEASE: ${{ needs.version.outputs.prod }}
+          REHEARSAL: ${{ needs.version.outputs.prefix == 'rehearsal-' }}
+          SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: |
+          # signing-secrets script: begin
           # A release uses the production key; a DEV build (manual run) uses DEV_KEYSTORE_* only.
           p=""; [ "$RELEASE" = "true" ] || p="DEV_"
           missing=()
@@ -820,17 +843,20 @@ jobs:
           [ -n "$KEYSTORE_PASSWORD" ] || missing+=("${p}KEYSTORE_PASSWORD")
           [ -n "$KEY_ALIAS" ] || missing+=("${p}KEY_ALIAS")
           [ -n "$KEY_PASSWORD" ] || missing+=("${p}KEY_PASSWORD")
+          # A production rehearsal's files are encrypted between its jobs with a key made from it.
+          [ "$REHEARSAL" != true ] || [ -n "$SEAL" ] || missing+=("DEV_KEYSTORE_BASE64")
           if [ "${#missing[@]}" -eq 0 ]; then
             echo "signed=true" >> "$GITHUB_OUTPUT"
           elif [ "$RELEASE" = "true" ]; then
-            echo "::error::Missing signing secrets: ${missing[*]}. A tag release must be signed, so nothing was built or published."
-            echo "Missing signing secrets: \`${missing[*]}\`. Add them under Settings › Secrets and variables › Actions, then push a new tag." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing signing secrets: ${missing[*]}. A production build must be signed, so nothing was built or published."
+            echo "Missing signing secrets: \`${missing[*]}\`. Add them to the environment \`production\` (DEV_KEYSTORE_BASE64: a secret of the repository), then run it again." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
             echo "::error::Missing DEV signing secrets: ${missing[*]}. A DEV build is signed with its own key, never the production one, so nothing was built."
             echo "Missing DEV signing secrets: \`${missing[*]}\`. Add them under Settings › Secrets and variables › Actions (a keystore made for DEV builds only), then run the DEV build again." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          # signing-secrets script: end
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1288,11 +1314,12 @@ jobs:
           node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
 
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
-      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      # that leaves a job is encrypted, with a key only this repository's jobs can make. That key is
+      # made from an ordinary secret, so no other job needs a production one.
       - name: Seal the signed files
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
-          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" seal dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1465,7 +1492,7 @@ jobs:
     needs: [version, approve]
     if: >-
       !cancelled() && needs.version.result == 'success' &&
-      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
+      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.version.outputs.prod != 'true')) &&
       needs.version.outputs.mac == 'true'
     strategy:
       fail-fast: true
@@ -1891,7 +1918,7 @@ jobs:
     needs: [version, approve]
     if: >-
       !cancelled() && needs.version.result == 'success' &&
-      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
+      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.version.outputs.prod != 'true')) &&
       needs.version.outputs.windows == 'true'
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
@@ -2419,11 +2446,12 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           [ -f "$tools/typescript/tools/release-seal.mjs" ] || { echo "::error::ks-utility $TOOLS_REF cannot seal files."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
-      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      # that leaves a job is encrypted, with a key only this repository's jobs can make. That key is
+      # made from an ordinary secret, so no other job needs a production one.
       - name: Open the sealed files
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
-          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open dist
 
       - name: Exactly the expected files
@@ -2572,11 +2600,12 @@ jobs:
           gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
 
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
-      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      # that leaves a job is encrypted, with a key only this repository's jobs can make. That key is
+      # made from an ordinary secret, so no other job needs a production one.
       - name: Seal the signed files again
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
-          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" seal release/files
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2676,11 +2705,12 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
-      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      # that leaves a job is encrypted, with a key only this repository's jobs can make. That key is
+      # made from an ordinary secret, so no other job needs a production one.
       - name: Open the sealed files
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
-          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open release/files
       - name: Files and SHA256SUMS
         if: ${{ !cancelled() }}
@@ -2735,7 +2765,7 @@ jobs:
       - name: Android emulator system image path
         id: emu-path
         run: echo "dir=${ANDROID_HOME:?}/system-images/android-34/google_apis/x86_64" >> "$GITHUB_OUTPUT"
-      # Read everywhere; written only by a DEV build on dev or main, never by a release (D45).
+      # Read everywhere; written only by a DEV build on main, never by a release (D45).
       - name: Cache Android emulator system image
         id: emu-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2780,11 +2810,12 @@ jobs:
           tools="$RUNNER_TEMP/ks-utility-tools"
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
       # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
-      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      # that leaves a job is encrypted, with a key only this repository's jobs can make. That key is
+      # made from an ordinary secret, so no other job needs a production one.
       - name: Open the sealed files
         if: needs.version.outputs.prefix == 'rehearsal-'
         env:
-          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_SEAL: ${{ secrets.DEV_KEYSTORE_BASE64 }}
         run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open release/files
       - name: The files tested here
         id: tested
@@ -2999,22 +3030,16 @@ jobs:
           verify unchanged
       # The in-app update signature (specs/app-update.md, "Signed updates"): made only here,
       # after the approval, over the verified SHA256SUMS. The key and the token that uploads are
-      # in different steps. Without the key, or on a ks-utility pin from before signing, the
-      # release goes out unsigned and the apps hand it to the system.
+      # in different steps. Without the key nothing is published: a release never goes out unsigned.
       - name: Sign SHA256SUMS
         if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
         run: |
-          unsigned() {
-            echo "::warning::SHA256SUMS is not signed ($1): the apps hand this update to the system, as a drag install."
-            echo "SHA256SUMS is not signed: $1. The apps hand this update to the system, as a drag install." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          }
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/update-sign.mjs"
-          [ -n "$KS_UPDATE_KEY" ] || unsigned "no KS_UPDATE_KEY in the environment production"
-          [ -f "$tool" ] || unsigned "the app's ks-utility pin cannot sign"
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."; exit 1; }
+          [ -f "$tool" ] || { echo "::error::this ks-utility cannot sign updates: nothing was published."; exit 1; }
           node "$tool" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
       - name: Attach the signature
         if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'

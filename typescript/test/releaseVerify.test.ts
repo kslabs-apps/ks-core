@@ -192,7 +192,7 @@ test("a production rehearsal builds only a commit of main, never publishes and m
 });
 
 test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
-  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
     const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
     assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-utility"], name);
   }
@@ -205,10 +205,8 @@ test("the shared repository is named once per workflow, and the signer is the re
 
 test("a production rehearsal is approved before signing, and keeps no signed file as an artifact", () => {
   const kotlin = jobs("kotlin-app-release.yml");
-  for (const build of ["android", "mac", "windows"]) {
-    assert.match(kotlin.get(build)!, /needs: \[version, approve\]/);
-    assert.match(kotlin.get(build)!, /needs\.approve\.result == 'success' \|\| \(needs\.approve\.result == 'skipped' && \(needs\.version\.outputs\.release == 'true' \|\| needs\.version\.outputs\.prod != 'true'\)\)/);
-  }
+  // Which job waits for which approval: releaseSecrets.test.ts.
+  assert.match(kotlin.get("android")!, /\n    environment: \$\{\{ needs\.version\.outputs\.prod == 'true' && 'production' \|\| '' \}\}\n/);
   // Every job that uploads signed Android files seals them first.
   for (const [job, dir] of [["android", "dist"], ["draft", "release/files"]]) {
     const text = kotlin.get(job)!;
@@ -217,7 +215,6 @@ test("a production rehearsal is approved before signing, and keeps no signed fil
   }
   assert.match(kotlin.get("draft")!, /release-seal\.mjs" open dist/);
   assert.match(kotlin.get("verify-release")!, /release-seal\.mjs" open release\/files[\s\S]*verify files/);
-  assert.match(jobs("tauri-app-release-check.yml").get("approve")!, /environment: production[\s\S]*required_reviewers/);
 });
 
 test("sealing hides a signed file and opening gives it back", () => {
@@ -248,7 +245,7 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
     assert.match(all.get("draft")!, /gh release create .*--draft /, name);
     for (const [job, text] of all) {
       assert.equal(/gh release create/.test(text), job === "draft", `${name} ${job}: only the draft job creates a release`);
-      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve" || job === "try-update-key", `${name} ${job}: approval at publish, and before a rehearsal`);
+      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve", `${name} ${job}: approval before the build and at publish`);
       if (job.startsWith("verify-")) {
         assert.doesNotMatch(text, /: write\b/, `${name} ${job} is read-only`);
         assert.match(all.get("publish")!, new RegExp(`needs\\.${job}\\.result == 'success'`), `${name}: publish waits for ${job}`);
@@ -265,11 +262,11 @@ test("both release workflows: draft, verify read-only, approve, publish", () => 
       for (const step of text.split("\n      - ")) {
         if (!step.includes("secrets.KS_UPDATE_KEY")) continue;
         held++;
-        assert.ok(job === "approve" || job === "publish" || job === "try-update-key", `${name} ${job} reads the update key`);
+        assert.ok(job === "approve" || job === "publish", `${name} ${job} reads the update key`);
         assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only signs`);
       }
     }
-    assert.equal(held, 2, `${name}: the rehearsal and the publishing step hold the key`);
+    assert.equal(held, name.startsWith("kotlin") ? 2 : 1, `${name}: the approval (Tauri: its own workflow) and the publishing step hold the key`);
     assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
     assert.match(all.get("publish")!, /release-meta/, `${name}: publish downloads only tiny release-meta`);
     assert.doesNotMatch(all.get("publish")!, /release-files/, `${name}: publish never downloads full release-files`);

@@ -19,6 +19,7 @@
   "files": [
     "typescript/src",
     "typescript/tools",
+    "shared/release-secrets.json",
     "lang"
   ],
   "scripts": {

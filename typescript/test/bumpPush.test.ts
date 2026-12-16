@@ -340,28 +340,25 @@ test("the move goes through a pull request into main, and asks for no permission
   assert.match(bump, /ref: main\n/);
   assert.match(bump, /persist-credentials: false/);
   assert.match(bump, /\n    permissions:\n      contents: write\n      issues: write\n    env:\n/);
-  assert.match(bump, /KS_APPS_DISPATCH_TOKEN:\n        description: [^\n]*\n        required: false/);
-  // The owner's token is in the two steps that push and open the pull request, never where the app's code runs.
-  for (const s of bump.slice(bump.indexOf("\njobs:")).split("\n      - ").filter((s) => /secrets\./.test(s))) assert.match(s, /^name: (Commit and push the branch|Open or update the pull request)\n/);
+  // Scheduled, and it runs the app's tests: no secret at all, and GitHub's token only in the steps that write.
+  assert.doesNotMatch(bump, /secrets\.|secrets:/);
+  for (const s of bump.slice(bump.indexOf("\njobs:")).split("\n      - ").filter((s) => /github\.token/.test(s))) assert.match(s, /^name: (Commit and push the branch|Give the link to the pull request|Open an issue when the tests fail)\n/);
+  // Its tools come from the commit the app called it at.
+  assert.match(bump, /WORKFLOW_SHA: \$\{\{ job\.workflow_sha \}\}\n[\s\S]*?checkout -q "\$WORKFLOW_SHA"\n/);
 });
 
-test("the pull request is the owner's; without a token that may open it, an issue gives the link", { skip: process.platform === "win32" }, () => {
-  const run = (token: string, open = "", prFails = false) => {
+test("an issue gives the link with which the owner opens the pull request", { skip: process.platform === "win32" }, () => {
+  const run = (open = "") => {
     const dir = tmp();
-    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$GH_TOKEN $*" >> "${dir}/log"\ncase "$1 $2" in "pr list") echo "${open}";; "pr create"|"pr edit") exit ${prFails ? 1 : 0};; esac\n`);
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" >> "${dir}/log"\n[ "$1 $2" != "issue list" ] || echo "${open}"\n`);
     chmodSync(join(dir, "gh"), 0o755);
-    const r = spawnSync("bash", ["-eo", "pipefail", "-c", part("pull-request")], { cwd: dir, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, OWNER_TOKEN: token, GH_TOKEN: "bot", KS_TAG: "v0.32.0", KS_RUN: "https://run", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/app" } });
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", part("pull-request")], { cwd: dir, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: "bot", KS_TAG: "v0.32.0", KS_RUN: "https://run", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/app" } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return readFileSync(join(dir, "log"), "utf8");
   };
-  assert.match(run("owner"), /^owner pr create --base main --head feat\/ks-utility --title chore: move ks-utility to v0\.32\.0 /m);
-  assert.doesNotMatch(run("owner"), /issue/);
-  assert.match(run("owner", "7"), /^owner pr edit 7 /m);
-  assert.doesNotMatch(run("owner", "7"), /pr create|issue/);
-  const without = run("");
-  assert.doesNotMatch(without, / pr /, "never a pull request by github-actions[bot]");
-  assert.match(without, /^bot issue create [\s\S]*https:\/\/github\.com\/o\/app\/compare\/main\.\.\.feat\/ks-utility\?expand=1/m);
-  assert.match(run("owner", "", true), /^bot issue create /m, "a token without the permission");
+  assert.match(run(), /^issue create [\s\S]*https:\/\/github\.com\/o\/app\/compare\/main\.\.\.feat\/ks-utility\?expand=1/m);
+  assert.match(run("7"), /^issue comment 7 /m);
+  assert.doesNotMatch(run(), /^pr /m, "never a pull request by a bot");
 });
 
 test("a Tauri app's commit pin becomes the tag that holds it; one ahead of the tag stays", { skip: process.platform === "win32" }, () => {
