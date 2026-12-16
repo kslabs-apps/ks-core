@@ -1,0 +1,869 @@
+public final class com/ks/utility/archive/AbsolutePathPolicy : java/lang/Enum {
+	public static final field REJECT Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public static final field STRIP_ROOT Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public static fun values ()[Lcom/ks/utility/archive/AbsolutePathPolicy;
+}
+
+public final class com/ks/utility/archive/ArchiveCapabilities {
+	public fun <init> (Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Lcom/ks/utility/archive/ArchiveCapabilities;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveCapabilities;Ljava/util/Map;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveCapabilities;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFormats ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveDetection {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;ZZ)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;ZZ)Lcom/ks/utility/archive/ArchiveDetection;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveDetection;Lcom/ks/utility/archive/ArchiveFormat;ZZILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveDetection;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetectedByMagic ()Z
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public fun hashCode ()I
+	public final fun isMultiVolume ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveDetector {
+	public static final field INSTANCE Lcom/ks/utility/archive/ArchiveDetector;
+	public final fun detect (Lcom/ks/utility/archive/ArchiveSource;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detect (Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detect ([BLjava/lang/String;)Lcom/ks/utility/archive/ArchiveDetection;
+	public static synthetic fun detect$default (Lcom/ks/utility/archive/ArchiveDetector;[BLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detectByExtension (Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun discoverVolumes (Ljava/nio/file/Path;)Ljava/util/List;
+	public final fun isArchiveFileName (Ljava/lang/String;)Z
+	public final fun stripArchiveExtension (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveEngine {
+	public static final field INSTANCE Lcom/ks/utility/archive/ArchiveEngine;
+	public final fun capabilities ()Lcom/ks/utility/archive/ArchiveCapabilities;
+	public final fun create (Ljava/nio/file/Path;Ljava/util/List;Lcom/ks/utility/archive/CreateOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun detect (Lcom/ks/utility/archive/ArchiveSource;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detect (Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detect ([BLjava/lang/String;)Lcom/ks/utility/archive/ArchiveDetection;
+	public static synthetic fun detect$default (Lcom/ks/utility/archive/ArchiveEngine;[BLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun discoverVolumes (Ljava/nio/file/Path;)Ljava/util/List;
+	public final fun extract (Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun extract$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun list (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun list$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun planSmartExtract (Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;Z)Lcom/ks/utility/archive/SmartExtractPlan;
+	public static synthetic fun planSmartExtract$default (Lcom/ks/utility/archive/ArchiveEngine;Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;ZILjava/lang/Object;)Lcom/ks/utility/archive/SmartExtractPlan;
+	public final fun test (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun test$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/archive/ArchiveEntry {
+	public fun <init> (Ljava/lang/String;ZJJLjava/lang/Long;Ljava/lang/Long;ZLcom/ks/utility/archive/EncryptionMethod;Ljava/lang/String;ZZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ZJJLjava/lang/Long;Ljava/lang/Long;ZLcom/ks/utility/archive/EncryptionMethod;Ljava/lang/String;ZZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Z
+	public final fun component11 ()Z
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/lang/Long;
+	public final fun component7 ()Z
+	public final fun component8 ()Lcom/ks/utility/archive/EncryptionMethod;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;ZJJLjava/lang/Long;Ljava/lang/Long;ZLcom/ks/utility/archive/EncryptionMethod;Ljava/lang/String;ZZLjava/lang/String;)Lcom/ks/utility/archive/ArchiveEntry;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveEntry;Ljava/lang/String;ZJJLjava/lang/Long;Ljava/lang/Long;ZLcom/ks/utility/archive/EncryptionMethod;Ljava/lang/String;ZZLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompressedSize ()J
+	public final fun getCompressionMethod ()Ljava/lang/String;
+	public final fun getCrc32 ()Ljava/lang/Long;
+	public final fun getEncryptionMethod ()Lcom/ks/utility/archive/EncryptionMethod;
+	public final fun getLastModifiedEpochMs ()Ljava/lang/Long;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getSymlinkTarget ()Ljava/lang/String;
+	public final fun getUncompressedSize ()J
+	public fun hashCode ()I
+	public final fun isDirectory ()Z
+	public final fun isEncrypted ()Z
+	public final fun isSpecialEntry ()Z
+	public final fun isSymlink ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ArchiveError {
+}
+
+public final class com/ks/utility/archive/ArchiveError$AuthenticationFailed : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$AuthenticationFailed;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$AuthenticationFailed;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$AuthenticationFailed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$Cancelled : com/ks/utility/archive/ArchiveError {
+	public static final field INSTANCE Lcom/ks/utility/archive/ArchiveError$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$CorruptArchive : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$CorruptArchive;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$CorruptArchive;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$CorruptArchive;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getEntryPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$EntryLimitExceeded : com/ks/utility/archive/ArchiveError {
+	public fun <init> (II)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun copy (II)Lcom/ks/utility/archive/ArchiveError$EntryLimitExceeded;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$EntryLimitExceeded;IIILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$EntryLimitExceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryCount ()I
+	public final fun getLimit ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$IoError : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/lang/String;Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveError$IoError;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$IoError;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$IoError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$NativeLibraryUnavailable : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$NativeLibraryUnavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getPlatform ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$PasswordRequired : com/ks/utility/archive/ArchiveError {
+	public fun <init> ()V
+	public fun <init> (ZLjava/lang/String;)V
+	public synthetic fun <init> (ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;)Lcom/ks/utility/archive/ArchiveError$PasswordRequired;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$PasswordRequired;ZLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$PasswordRequired;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getHeaderEncrypted ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$QuotaExceeded : com/ks/utility/archive/ArchiveError {
+	public fun <init> (JJLjava/lang/String;)V
+	public synthetic fun <init> (JJLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (JJLjava/lang/String;)Lcom/ks/utility/archive/ArchiveError$QuotaExceeded;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$QuotaExceeded;JJLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$QuotaExceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytesWritten ()J
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getLimitBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$SecurityViolation : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcom/ks/utility/archive/UnsafeEntryReason;
+	public final fun copy (Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;)Lcom/ks/utility/archive/ArchiveError$SecurityViolation;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$SecurityViolation;Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$SecurityViolation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getReason ()Lcom/ks/utility/archive/UnsafeEntryReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$SuspiciousCompressionRatio : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;D)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()D
+	public final fun copy (Ljava/lang/String;D)Lcom/ks/utility/archive/ArchiveError$SuspiciousCompressionRatio;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$SuspiciousCompressionRatio;Ljava/lang/String;DILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$SuspiciousCompressionRatio;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getRatio ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$TargetExists : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveError$TargetExists;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$TargetExists;Ljava/nio/file/Path;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$TargetExists;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTargetPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$UnsupportedFeature : com/ks/utility/archive/ArchiveError {
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/archive/ArchiveFormat;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ks/utility/archive/ArchiveFormat;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun copy (Ljava/lang/String;Lcom/ks/utility/archive/ArchiveFormat;)Lcom/ks/utility/archive/ArchiveError$UnsupportedFeature;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$UnsupportedFeature;Ljava/lang/String;Lcom/ks/utility/archive/ArchiveFormat;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$UnsupportedFeature;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFeature ()Ljava/lang/String;
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$UnsupportedFormat : com/ks/utility/archive/ArchiveError {
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$UnsupportedFormat;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$UnsupportedFormat;Lcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$UnsupportedFormat;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetectedFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getHint ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$WrongPassword : com/ks/utility/archive/ArchiveError {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$WrongPassword;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$WrongPassword;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$WrongPassword;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveFormat : java/lang/Enum {
+	public static final field BZIP2 Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field GZIP Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field RAR Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field SEVEN_Z Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field TAR Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field TAR_BZ2 Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field TAR_GZ Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field TAR_XZ Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field XZ Lcom/ks/utility/archive/ArchiveFormat;
+	public static final field ZIP Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getCanCreate ()Z
+	public final fun getCanExtract ()Z
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getExtensions ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getSupportsEncryption ()Z
+	public final fun isSingleFileCompressed ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveFormat;
+	public static fun values ()[Lcom/ks/utility/archive/ArchiveFormat;
+}
+
+public final class com/ks/utility/archive/ArchiveListing {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/util/List;JJZZLcom/ks/utility/archive/ArchiveTreeNode;Ljava/util/List;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/util/List;JJZZLcom/ks/utility/archive/ArchiveTreeNode;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun component7 ()Lcom/ks/utility/archive/ArchiveTreeNode;
+	public final fun component8 ()Ljava/util/List;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Ljava/util/List;JJZZLcom/ks/utility/archive/ArchiveTreeNode;Ljava/util/List;)Lcom/ks/utility/archive/ArchiveListing;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveListing;Lcom/ks/utility/archive/ArchiveFormat;Ljava/util/List;JJZZLcom/ks/utility/archive/ArchiveTreeNode;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveListing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getHasEncryptedEntries ()Z
+	public final fun getRootTree ()Lcom/ks/utility/archive/ArchiveTreeNode;
+	public final fun getTotalCompressedSize ()J
+	public final fun getTotalUncompressedSize ()J
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun isHeaderEncrypted ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ArchiveResult {
+}
+
+public final class com/ks/utility/archive/ArchiveResult$Failure : com/ks/utility/archive/ArchiveResult {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveError;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveError;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveError;)Lcom/ks/utility/archive/ArchiveResult$Failure;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveResult$Failure;Lcom/ks/utility/archive/ArchiveError;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcom/ks/utility/archive/ArchiveError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveResult$Success : com/ks/utility/archive/ArchiveResult {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult$Success;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveResult$Success;Ljava/lang/Object;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ArchiveSource {
+}
+
+public final class com/ks/utility/archive/ArchiveSource$Bytes : com/ks/utility/archive/ArchiveSource {
+	public fun <init> ([BLjava/lang/String;)V
+	public synthetic fun <init> ([BLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getData ()[B
+	public final fun getNameHint ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveSource$File : com/ks/utility/archive/ArchiveSource {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveSource$File;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveSource$File;Ljava/nio/file/Path;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveSource$File;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveSource$MultiVolume : com/ks/utility/archive/ArchiveSource {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/archive/ArchiveSource$MultiVolume;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveSource$MultiVolume;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveSource$MultiVolume;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParts ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveTreeNode {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZLcom/ks/utility/archive/ArchiveEntry;Ljava/util/List;JI)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZLcom/ks/utility/archive/ArchiveEntry;Ljava/util/List;JIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Lcom/ks/utility/archive/ArchiveEntry;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()J
+	public final fun component7 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ZLcom/ks/utility/archive/ArchiveEntry;Ljava/util/List;JI)Lcom/ks/utility/archive/ArchiveTreeNode;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveTreeNode;Ljava/lang/String;Ljava/lang/String;ZLcom/ks/utility/archive/ArchiveEntry;Ljava/util/List;JIILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveTreeNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getEntry ()Lcom/ks/utility/archive/ArchiveEntry;
+	public final fun getFileCount ()I
+	public final fun getFullPath ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getTotalUncompressedSize ()J
+	public fun hashCode ()I
+	public final fun isDirectory ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ArchiveWarning {
+}
+
+public final class com/ks/utility/archive/ArchiveWarning$GeneralWarning : com/ks/utility/archive/ArchiveWarning {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveWarning$GeneralWarning;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveWarning$GeneralWarning;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveWarning$GeneralWarning;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveWarning$SkippedUnsafeEntry : com/ks/utility/archive/ArchiveWarning {
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcom/ks/utility/archive/UnsafeEntryReason;
+	public final fun copy (Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;)Lcom/ks/utility/archive/ArchiveWarning$SkippedUnsafeEntry;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveWarning$SkippedUnsafeEntry;Ljava/lang/String;Lcom/ks/utility/archive/UnsafeEntryReason;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveWarning$SkippedUnsafeEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getReason ()Lcom/ks/utility/archive/UnsafeEntryReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveWarning$SuspiciousCompressionRatio : com/ks/utility/archive/ArchiveWarning {
+	public fun <init> (Ljava/lang/String;JJD)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()D
+	public final fun copy (Ljava/lang/String;JJD)Lcom/ks/utility/archive/ArchiveWarning$SuspiciousCompressionRatio;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveWarning$SuspiciousCompressionRatio;Ljava/lang/String;JJDILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveWarning$SuspiciousCompressionRatio;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompressedBytes ()J
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getRatio ()D
+	public final fun getUncompressedBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/BoundedZipReader : java/lang/AutoCloseable {
+	public static final field Companion Lcom/ks/utility/archive/BoundedZipReader$Companion;
+	public static final field MAX_ARRAY_BYTES J
+	public fun close ()V
+	public final fun getEntries ()Ljava/util/List;
+	public final fun read (Lcom/ks/utility/archive/ZipReadOptions;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/archive/ZipEntryConsumer;)Lcom/ks/utility/archive/ArchiveResult;
+	public static synthetic fun read$default (Lcom/ks/utility/archive/BoundedZipReader;Lcom/ks/utility/archive/ZipReadOptions;Lkotlin/jvm/functions/Function1;Lcom/ks/utility/archive/ZipEntryConsumer;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult;
+	public final fun readBytes (Lcom/ks/utility/archive/ZipReadOptions;Lkotlin/jvm/functions/Function1;)Lcom/ks/utility/archive/ArchiveResult;
+	public static synthetic fun readBytes$default (Lcom/ks/utility/archive/BoundedZipReader;Lcom/ks/utility/archive/ZipReadOptions;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult;
+}
+
+public final class com/ks/utility/archive/BoundedZipReader$Companion {
+	public final fun open (Lcom/ks/utility/archive/ArchiveSource;ILcom/ks/utility/archive/CancellationToken;)Lcom/ks/utility/archive/ArchiveResult;
+	public static synthetic fun open$default (Lcom/ks/utility/archive/BoundedZipReader$Companion;Lcom/ks/utility/archive/ArchiveSource;ILcom/ks/utility/archive/CancellationToken;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveResult;
+}
+
+public final class com/ks/utility/archive/CancellationToken {
+	public fun <init> ()V
+	public final fun cancel ()V
+	public final fun isCancelled ()Z
+	public final fun onCancel (Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+}
+
+public final class com/ks/utility/archive/CompressionLevel : java/lang/Enum {
+	public static final field BEST Lcom/ks/utility/archive/CompressionLevel;
+	public static final field FAST Lcom/ks/utility/archive/CompressionLevel;
+	public static final field NORMAL Lcom/ks/utility/archive/CompressionLevel;
+	public static final field STORE Lcom/ks/utility/archive/CompressionLevel;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/CompressionLevel;
+	public static fun values ()[Lcom/ks/utility/archive/CompressionLevel;
+}
+
+public final class com/ks/utility/archive/ConflictDecision : java/lang/Enum {
+	public static final field AUTO_RENAME Lcom/ks/utility/archive/ConflictDecision;
+	public static final field CANCEL Lcom/ks/utility/archive/ConflictDecision;
+	public static final field OVERWRITE Lcom/ks/utility/archive/ConflictDecision;
+	public static final field SKIP Lcom/ks/utility/archive/ConflictDecision;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/ConflictDecision;
+	public static fun values ()[Lcom/ks/utility/archive/ConflictDecision;
+}
+
+public abstract interface class com/ks/utility/archive/ConflictHandler {
+	public abstract fun onConflict (Lcom/ks/utility/archive/ArchiveEntry;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/archive/ConflictPolicy : java/lang/Enum {
+	public static final field AUTO_RENAME Lcom/ks/utility/archive/ConflictPolicy;
+	public static final field FAIL Lcom/ks/utility/archive/ConflictPolicy;
+	public static final field OVERWRITE Lcom/ks/utility/archive/ConflictPolicy;
+	public static final field PROMPT Lcom/ks/utility/archive/ConflictPolicy;
+	public static final field SKIP Lcom/ks/utility/archive/ConflictPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/ConflictPolicy;
+	public static fun values ()[Lcom/ks/utility/archive/ConflictPolicy;
+}
+
+public abstract interface class com/ks/utility/archive/CreateEncryption {
+}
+
+public final class com/ks/utility/archive/CreateEncryption$None : com/ks/utility/archive/CreateEncryption {
+	public static final field INSTANCE Lcom/ks/utility/archive/CreateEncryption$None;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/CreateEncryption$SevenZipAes256 : com/ks/utility/archive/CreateEncryption {
+	public fun <init> ([CZ)V
+	public synthetic fun <init> ([CZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getEncryptHeaders ()Z
+	public final fun getPassword ()[C
+}
+
+public final class com/ks/utility/archive/CreateEncryption$WinZipAes256 : com/ks/utility/archive/CreateEncryption {
+	public fun <init> ([C)V
+	public final fun getPassword ()[C
+}
+
+public final class com/ks/utility/archive/CreateInput {
+	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/nio/file/Path;Ljava/lang/String;)Lcom/ks/utility/archive/CreateInput;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/CreateInput;Ljava/nio/file/Path;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/CreateInput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArchivePath ()Ljava/lang/String;
+	public final fun getSourcePath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/CreateOptions {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Lcom/ks/utility/archive/CompressionLevel;Lcom/ks/utility/archive/CreateEncryption;ZLcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Lcom/ks/utility/archive/CompressionLevel;Lcom/ks/utility/archive/CreateEncryption;ZLcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Lcom/ks/utility/archive/CompressionLevel;
+	public final fun component3 ()Lcom/ks/utility/archive/CreateEncryption;
+	public final fun component4 ()Z
+	public final fun component5 ()Lcom/ks/utility/archive/CancellationToken;
+	public final fun component6 ()Lcom/ks/utility/archive/ProgressListener;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Lcom/ks/utility/archive/CompressionLevel;Lcom/ks/utility/archive/CreateEncryption;ZLcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;)Lcom/ks/utility/archive/CreateOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/CreateOptions;Lcom/ks/utility/archive/ArchiveFormat;Lcom/ks/utility/archive/CompressionLevel;Lcom/ks/utility/archive/CreateEncryption;ZLcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;ILjava/lang/Object;)Lcom/ks/utility/archive/CreateOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCancellationToken ()Lcom/ks/utility/archive/CancellationToken;
+	public final fun getCompressionLevel ()Lcom/ks/utility/archive/CompressionLevel;
+	public final fun getEncryption ()Lcom/ks/utility/archive/CreateEncryption;
+	public final fun getFollowSymlinks ()Z
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getProgressListener ()Lcom/ks/utility/archive/ProgressListener;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/CreateReport {
+	public fun <init> (Ljava/nio/file/Path;Lcom/ks/utility/archive/ArchiveFormat;IJJ)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component2 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun copy (Ljava/nio/file/Path;Lcom/ks/utility/archive/ArchiveFormat;IJJ)Lcom/ks/utility/archive/CreateReport;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/CreateReport;Ljava/nio/file/Path;Lcom/ks/utility/archive/ArchiveFormat;IJJILjava/lang/Object;)Lcom/ks/utility/archive/CreateReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArchiveSizeBytes ()J
+	public final fun getEntryCount ()I
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getOutputPath ()Ljava/nio/file/Path;
+	public final fun getTotalUncompressedBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/EncryptionMethod : java/lang/Enum {
+	public static final field NONE Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field RAR Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field SEVEN_Z_AES_256 Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field UNKNOWN Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field WINZIP_AES_128 Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field WINZIP_AES_192 Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field WINZIP_AES_256 Lcom/ks/utility/archive/EncryptionMethod;
+	public static final field ZIP_CRYPTO Lcom/ks/utility/archive/EncryptionMethod;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/EncryptionMethod;
+	public static fun values ()[Lcom/ks/utility/archive/EncryptionMethod;
+}
+
+public final class com/ks/utility/archive/ExtractOptions {
+	public fun <init> ()V
+	public fun <init> ([CLkotlin/jvm/functions/Function1;ZLcom/ks/utility/archive/ConflictPolicy;Lcom/ks/utility/archive/ConflictHandler;ZLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;)V
+	public synthetic fun <init> ([CLkotlin/jvm/functions/Function1;ZLcom/ks/utility/archive/ConflictPolicy;Lcom/ks/utility/archive/ConflictHandler;ZLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun copy ([CLkotlin/jvm/functions/Function1;ZLcom/ks/utility/archive/ConflictPolicy;Lcom/ks/utility/archive/ConflictHandler;ZLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;)Lcom/ks/utility/archive/ExtractOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ExtractOptions;[CLkotlin/jvm/functions/Function1;ZLcom/ks/utility/archive/ConflictPolicy;Lcom/ks/utility/archive/ConflictHandler;ZLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;ILjava/lang/Object;)Lcom/ks/utility/archive/ExtractOptions;
+	public final fun getCancellationToken ()Lcom/ks/utility/archive/CancellationToken;
+	public final fun getConflictHandler ()Lcom/ks/utility/archive/ConflictHandler;
+	public final fun getConflictPolicy ()Lcom/ks/utility/archive/ConflictPolicy;
+	public final fun getEntryFilter ()Lkotlin/jvm/functions/Function1;
+	public final fun getPassword ()[C
+	public final fun getPreserveModificationTime ()Z
+	public final fun getProgressListener ()Lcom/ks/utility/archive/ProgressListener;
+	public final fun getSecurity ()Lcom/ks/utility/archive/SecurityOptions;
+	public final fun getSmartExtract ()Z
+}
+
+public final class com/ks/utility/archive/ExtractProgress {
+	public fun <init> (IIJJLjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (IIJJLjava/lang/String;)Lcom/ks/utility/archive/ExtractProgress;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ExtractProgress;IIJJLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ExtractProgress;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytesProcessed ()J
+	public final fun getCurrentEntryPath ()Ljava/lang/String;
+	public final fun getEntriesProcessed ()I
+	public final fun getTotalEntries ()I
+	public final fun getTotalExpectedBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ExtractReport {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;JLcom/ks/utility/archive/SmartExtractPlan;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;JLcom/ks/utility/archive/SmartExtractPlan;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Ljava/nio/file/Path;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/util/List;
+	public final fun component8 ()J
+	public final fun component9 ()Lcom/ks/utility/archive/SmartExtractPlan;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;JLcom/ks/utility/archive/SmartExtractPlan;)Lcom/ks/utility/archive/ExtractReport;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ExtractReport;Lcom/ks/utility/archive/ArchiveFormat;Ljava/nio/file/Path;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;JLcom/ks/utility/archive/SmartExtractPlan;ILjava/lang/Object;)Lcom/ks/utility/archive/ExtractReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCreatedDirectories ()Ljava/util/List;
+	public final fun getExtractedFiles ()Ljava/util/List;
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getSkippedConflicts ()Ljava/util/List;
+	public final fun getSkippedUnsafeEntries ()Ljava/util/List;
+	public final fun getSmartExtractPlan ()Lcom/ks/utility/archive/SmartExtractPlan;
+	public final fun getTargetDirectory ()Ljava/nio/file/Path;
+	public final fun getTotalBytesWritten ()J
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/FormatCapability {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;ZZZ)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;ZZZ)Lcom/ks/utility/archive/FormatCapability;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/FormatCapability;Lcom/ks/utility/archive/ArchiveFormat;ZZZILjava/lang/Object;)Lcom/ks/utility/archive/FormatCapability;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCanCreate ()Z
+	public final fun getCanExtract ()Z
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getSupportsEncryption ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ProgressListener {
+	public abstract fun onProgress (Lcom/ks/utility/archive/ExtractProgress;)V
+}
+
+public abstract interface class com/ks/utility/archive/RatioWarningHandler {
+	public abstract fun shouldContinue (Lcom/ks/utility/archive/ArchiveEntry;JJDLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/archive/SecurityGuards {
+	public static final field INSTANCE Lcom/ks/utility/archive/SecurityGuards;
+	public static final field MAX_WINDOWS_SEGMENT_BYTES I
+	public final fun isInvisibleFormatChar (C)Z
+	public final fun isWindowsHost ()Z
+	public final fun sanitizeWindowsSegment (Ljava/lang/String;I)Ljava/lang/String;
+	public static synthetic fun sanitizeWindowsSegment$default (Lcom/ks/utility/archive/SecurityGuards;Ljava/lang/String;IILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/SecurityOptions {
+	public static final field Companion Lcom/ks/utility/archive/SecurityOptions$Companion;
+	public static final field DEFAULT_MAX_COMPRESSION_RATIO D
+	public static final field DEFAULT_MAX_ENTRIES I
+	public static final field DEFAULT_MAX_TOTAL_BYTES J
+	public static final field DEFAULT_MIN_BYTES_FOR_RATIO_WARNING J
+	public fun <init> ()V
+	public fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)V
+	public synthetic fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component10 ()Lcom/ks/utility/archive/RatioWarningHandler;
+	public final fun component2 ()J
+	public final fun component3 ()I
+	public final fun component4 ()D
+	public final fun component5 ()J
+	public final fun component6 ()Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public final fun component7 ()Lcom/ks/utility/archive/UnsafePathPolicy;
+	public final fun component8 ()Lcom/ks/utility/archive/SymlinkPolicy;
+	public final fun component9 ()Z
+	public final fun copy (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)Lcom/ks/utility/archive/SecurityOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/SecurityOptions;JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILjava/lang/Object;)Lcom/ks/utility/archive/SecurityOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbsolutePathPolicy ()Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public final fun getMaxCompressionRatio ()D
+	public final fun getMaxEntries ()I
+	public final fun getMaxEntryBytes ()J
+	public final fun getMaxTotalBytes ()J
+	public final fun getMinBytesForRatioWarning ()J
+	public final fun getRatioWarningHandler ()Lcom/ks/utility/archive/RatioWarningHandler;
+	public final fun getSanitizeForWindows ()Z
+	public final fun getSymlinkPolicy ()Lcom/ks/utility/archive/SymlinkPolicy;
+	public final fun getUnsafePathPolicy ()Lcom/ks/utility/archive/UnsafePathPolicy;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/SecurityOptions$Companion {
+}
+
+public final class com/ks/utility/archive/SmartExtractPlan {
+	public fun <init> (Ljava/nio/file/Path;ZLcom/ks/utility/archive/SmartExtractReason;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component2 ()Z
+	public final fun component3 ()Lcom/ks/utility/archive/SmartExtractReason;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/nio/file/Path;ZLcom/ks/utility/archive/SmartExtractReason;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/archive/SmartExtractPlan;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/SmartExtractPlan;Ljava/nio/file/Path;ZLcom/ks/utility/archive/SmartExtractReason;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/SmartExtractPlan;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcom/ks/utility/archive/SmartExtractReason;
+	public final fun getSingleRootName ()Ljava/lang/String;
+	public final fun getSuggestedSubfolderName ()Ljava/lang/String;
+	public final fun getTargetDirectory ()Ljava/nio/file/Path;
+	public final fun getUsedSubfolder ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/SmartExtractPlanner {
+	public static final field INSTANCE Lcom/ks/utility/archive/SmartExtractPlanner;
+	public final fun plan (Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;Z)Lcom/ks/utility/archive/SmartExtractPlan;
+	public static synthetic fun plan$default (Lcom/ks/utility/archive/SmartExtractPlanner;Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;ZILjava/lang/Object;)Lcom/ks/utility/archive/SmartExtractPlan;
+}
+
+public final class com/ks/utility/archive/SmartExtractReason : java/lang/Enum {
+	public static final field EMPTY_ARCHIVE Lcom/ks/utility/archive/SmartExtractReason;
+	public static final field MULTI_TOP_LEVEL_ITEMS Lcom/ks/utility/archive/SmartExtractReason;
+	public static final field SINGLE_ROOT_DIRECTORY Lcom/ks/utility/archive/SmartExtractReason;
+	public static final field SINGLE_ROOT_FILE Lcom/ks/utility/archive/SmartExtractReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/SmartExtractReason;
+	public static fun values ()[Lcom/ks/utility/archive/SmartExtractReason;
+}
+
+public final class com/ks/utility/archive/SymlinkPolicy : java/lang/Enum {
+	public static final field FAIL Lcom/ks/utility/archive/SymlinkPolicy;
+	public static final field SKIP_AND_REPORT Lcom/ks/utility/archive/SymlinkPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/SymlinkPolicy;
+	public static fun values ()[Lcom/ks/utility/archive/SymlinkPolicy;
+}
+
+public final class com/ks/utility/archive/TestReport {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveFormat;IJLjava/util/List;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/ArchiveFormat;IJLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveFormat;IJLjava/util/List;)Lcom/ks/utility/archive/TestReport;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/TestReport;Lcom/ks/utility/archive/ArchiveFormat;IJLjava/util/List;ILjava/lang/Object;)Lcom/ks/utility/archive/TestReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntriesVerified ()I
+	public final fun getFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getTotalBytesVerified ()J
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/UnsafeEntryReason : java/lang/Enum {
+	public static final field ABSOLUTE_PATH Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field INVALID_NAME Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field NUL_BYTE Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field PATH_TRAVERSAL Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field SPECIAL_ENTRY Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field SYMLINK Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static final field SYMLINK_ESCAPE Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/UnsafeEntryReason;
+	public static fun values ()[Lcom/ks/utility/archive/UnsafeEntryReason;
+}
+
+public final class com/ks/utility/archive/UnsafePathPolicy : java/lang/Enum {
+	public static final field FAIL Lcom/ks/utility/archive/UnsafePathPolicy;
+	public static final field SKIP_AND_REPORT Lcom/ks/utility/archive/UnsafePathPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/archive/UnsafePathPolicy;
+	public static fun values ()[Lcom/ks/utility/archive/UnsafePathPolicy;
+}
+
+public final class com/ks/utility/archive/ZipEntryBytes {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveEntry;[B)V
+	public final fun getBytes ()[B
+	public final fun getEntry ()Lcom/ks/utility/archive/ArchiveEntry;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/archive/ZipEntryConsumer {
+	public abstract fun consume (Lcom/ks/utility/archive/ArchiveEntry;Ljava/io/InputStream;)V
+}
+
+public final class com/ks/utility/archive/ZipReadOptions {
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/archive/SecurityOptions;[CLcom/ks/utility/archive/CancellationToken;)V
+	public synthetic fun <init> (Lcom/ks/utility/archive/SecurityOptions;[CLcom/ks/utility/archive/CancellationToken;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCancellationToken ()Lcom/ks/utility/archive/CancellationToken;
+	public final fun getPassword ()[C
+	public final fun getSecurity ()Lcom/ks/utility/archive/SecurityOptions;
+}
+
+public final class com/ks/utility/archive/ZipReadReport {
+	public fun <init> (IJLjava/util/List;Ljava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (IJLjava/util/List;Ljava/util/List;)Lcom/ks/utility/archive/ZipReadReport;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ZipReadReport;IJLjava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/archive/ZipReadReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntriesRead ()I
+	public final fun getSkippedUnsafeEntries ()Ljava/util/List;
+	public final fun getTotalBytesRead ()J
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

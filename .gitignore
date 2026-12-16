@@ -1,0 +1,63 @@
+# ---- Build output ----
+build/
+**/build/
+out/
+bin/
+gen/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# ---- Gradle ----
+.gradle/
+**/.gradle/
+.kotlin/
+gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+
+# ---- Local config ----
+local.properties
+.env
+.env.*
+
+# ---- Signing / keystores (NEVER commit) ----
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+google-services.json
+
+# ---- IDE ----
+.idea/
+*.iml
+.vscode/
+.fleet/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Logs ----
+*.log
+!typescript/test/fixtures/gradle-retry/*.log
+
+# ---- Rust ----
+target/
+**/target/
+Cargo.lock
+
+# ---- Node ----
+node_modules/
+
+# ---- graphify: generated output ----
+graphify-out/
+
+# ---- media fixtures: the extended corpus is made locally (tools/media-fixtures/README.md) ----
+tools/media-fixtures/out/

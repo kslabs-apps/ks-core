@@ -1,0 +1,8 @@
+> Task :shared:desktopTest
+
+PlayerTest > resumesAfterTimeout() FAILED
+    java.lang.AssertionError at PlayerTest.kt:40
+    Caused by: java.net.SocketTimeoutException: Read timed out
+
+There were failing tests. See the report at: file:///home/runner/work/app/shared/build/reports/tests/desktopTest/index.html
+BUILD FAILED in 1m 30s

@@ -1,0 +1,99 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "dash-vp9-video.webm",
+  "kind": "valid",
+  "size": 8920,
+  "sha256": "d25ce1f6c2d22bb444e205c17dc510cd77371f16f89dd9b7580b55a620964698",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "webm",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info",
+      "Tracks",
+      "Tags",
+      "Cluster",
+      "Cues"
+    ],
+    "clusterCount": 1,
+    "tracksBeforeFirstCluster": true,
+    "segmentSizeKnown": true,
+    "codecIds": [
+      {
+        "trackNumber": 1,
+        "codecId": "V_VP9"
+      }
+    ]
+  },
+  "container": {
+    "kind": "webm",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "vp9",
+      "codecTag": null,
+      "containerCodecId": "V_VP9",
+      "profile": "Profile 0",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 8359,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 917000,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    }
+  ],
+  "chapters": []
+}

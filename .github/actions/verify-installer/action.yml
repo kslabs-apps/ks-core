@@ -1,0 +1,143 @@
+name: Verify a Tauri installer
+description: >-
+  The checks of a Tauri app's .dmg or Windows installer, in the app's own build job, so a release
+  needs no second macOS or Windows runner (specs/release-workflow.md, "One job per system in a
+  Tauri release"). Called after the installer is made, at
+  kslabs-apps/ks-utility/.github/actions/verify-installer@main: version and identity (against the
+  previous release), install, start, uninstall, and, when asked, the built-in self-test of the DEV
+  build of the same commit. Pass the output `verified` to tauri-app-release-publish.yml, which then
+  skips its own job for this system and proves that the drafted file has the same SHA-256.
+  The job needs Node 24 or newer.
+
+inputs:
+  file:
+    description: "The installer to release: a .dmg, .exe or .msi, under its release file name."
+    required: true
+  tag:
+    description: "The check workflow's `tag` output."
+    required: true
+  version:
+    description: "The check workflow's `version` output."
+    required: true
+  variant:
+    description: "The check workflow's `variant` output. dev only reports problems; everything else fails on them."
+    default: "prod"
+  self-test-app:
+    description: "The app id of the KS_SELFTEST result line. Empty: no self-test."
+    default: ""
+  self-test-file:
+    description: "The DEV installer of the same commit, whose built-in self-test must pass. Empty: `file` itself, which is right only in a DEV build."
+    default: ""
+  self-test-required:
+    description: "The app's list of required steps."
+    default: "selftest-required.json"
+  self-test-timeout:
+    description: "Seconds the self-test may take."
+    default: "180"
+  self-test-alias-env:
+    description: "An older name of KS_SELFTEST the app still reads (KS_FORGE_SELFTEST). Empty: none."
+    default: ""
+  token:
+    description: "Reads the previous release (contents: read). No step that starts the app has it."
+    default: ${{ github.token }}
+
+outputs:
+  verified:
+    description: "What passed here, for tauri-app-release-publish.yml's input `verified`."
+    value: ${{ steps.verified.outputs.verified }}
+
+runs:
+  using: composite
+  steps:
+    # The tools are this action's own repository, at the ref the app calls it with.
+    - name: The file to verify
+      id: file
+      shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+        SELF_TEST_FILE: ${{ inputs.self-test-file || inputs.file }}
+      run: |
+        # verify-file script: begin
+        [ -s "$FILE" ] || { echo "::error::verify-installer: no file $FILE"; exit 1; }
+        name="${FILE##*[/\\]}"
+        case "$name" in
+          *.dmg) only=macos-arm64 ;;
+          *.exe|*.msi) only=windows-x64 ;;
+          *) echo "::error::verify-installer: $name is no .dmg, .exe or .msi"; exit 1 ;;
+        esac
+        work="$RUNNER_TEMP/ks-verify"
+        rm -rf "$work"; mkdir -p "$work/release/files" "$work/dev/files" "$work/self-test"
+        cp "$FILE" "$work/release/files/$name"
+        [ ! -s "$SELF_TEST_FILE" ] || cp "$SELF_TEST_FILE" "$work/dev/files/"
+        sha="$(cd "$work/release/files" && { command -v sha256sum > /dev/null && sha256sum -- "$name" || shasum -a 256 -- "$name"; } | cut -c1-64)"
+        [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::verify-installer: no SHA-256 of $name"; exit 1; }
+        { echo "only=$only"; echo "name=$name"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+        # verify-file script: end
+    - name: The previous release's files
+      if: inputs.variant != 'dev'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        KS_TAG: ${{ inputs.tag }}
+        KS_VERSION: ${{ inputs.version }}
+        KS_ONLY: ${{ steps.file.outputs.only }}
+      run: node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" previous --dir "$RUNNER_TEMP/ks-verify/release" --previous "$RUNNER_TEMP/ks-verify/previous" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY"
+    - name: Version and identity
+      shell: bash
+      env:
+        KS_TAG: ${{ inputs.tag }}
+        KS_VERSION: ${{ inputs.version }}
+        KS_ONLY: ${{ steps.file.outputs.only }}
+        KS_MODE: ${{ inputs.variant == 'dev' && '--report' || '' }}
+      run: node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" identity --dir "$RUNNER_TEMP/ks-verify/release" --previous "$RUNNER_TEMP/ks-verify/previous" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY" $KS_MODE
+    # With a self-test, the released program itself (which holds none) must also end cleanly.
+    - name: Install and start
+      shell: bash
+      env:
+        KS_TAG: ${{ inputs.tag }}
+        KS_VERSION: ${{ inputs.version }}
+        KS_ONLY: ${{ steps.file.outputs.only }}
+        KS_MODE: ${{ inputs.variant == 'dev' && '--report' || '' }} ${{ inputs.self-test-app != '' && '--clean-exit' || '' }}
+      run: node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" start --dir "$RUNNER_TEMP/ks-verify/release" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY" $KS_MODE
+    - name: Self-test of the DEV build
+      id: self-test
+      if: inputs.self-test-app != ''
+      shell: bash
+      env:
+        KS_TAG: ${{ inputs.tag }}
+        KS_VERSION: ${{ inputs.version }}
+        KS_ONLY: ${{ steps.file.outputs.only }}
+        KS_APP: ${{ inputs.self-test-app }}
+        KS_REQUIRED: ${{ inputs.self-test-required }}
+        KS_TIMEOUT: ${{ inputs.self-test-timeout }}
+        KS_ALIAS: ${{ inputs.self-test-alias-env }}
+      run: |
+        out="$RUNNER_TEMP/ks-verify/self-test"
+        node "$GITHUB_ACTION_PATH/../../../typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-verify/dev" --repo "$GITHUB_REPOSITORY" --tag "$KS_TAG" --version "$KS_VERSION" --only "$KS_ONLY" \
+          --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" ${KS_ALIAS:+--alias-env "$KS_ALIAS"} 2>&1 | tee "$out/self-test.log"
+    - name: The self-test's log and screenshots (a failure)
+      if: failure() && steps.self-test.outcome == 'failure'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: self-test-${{ steps.file.outputs.only }}
+        path: ${{ runner.temp }}/ks-verify/self-test/
+        if-no-files-found: ignore
+        retention-days: 14
+        overwrite: true
+    # Last, so it exists only when every step above passed.
+    - name: What was verified
+      id: verified
+      shell: bash
+      env:
+        NAME: ${{ steps.file.outputs.name }}
+        SHA: ${{ steps.file.outputs.sha }}
+        ONLY: ${{ steps.file.outputs.only }}
+        VARIANT: ${{ inputs.variant }}
+        SELF_TEST: ${{ steps.self-test.outcome }}
+      run: |
+        # verify-output script: begin
+        verified="$SHA $NAME;"
+        [ "$VARIANT" != dev ] || verified+="report-only $NAME;"
+        [ "$SELF_TEST" != success ] || verified+="self-test $ONLY;"
+        echo "verified=$verified" >> "$GITHUB_OUTPUT"
+        # verify-output script: end

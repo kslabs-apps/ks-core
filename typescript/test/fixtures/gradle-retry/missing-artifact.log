@@ -1,0 +1,6 @@
+* What went wrong:
+Could not resolve all files for configuration ':app:releaseRuntimeClasspath'.
+> Could not find com.example:nonexistent:1.0.0.
+  Searched in the following locations:
+    - https://repo.maven.apache.org/maven2/com/example/nonexistent/1.0.0/nonexistent-1.0.0.pom
+BUILD FAILED in 12s

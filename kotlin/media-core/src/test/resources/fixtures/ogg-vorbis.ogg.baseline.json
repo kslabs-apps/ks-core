@@ -1,0 +1,54 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "ogg-vorbis.ogg",
+  "kind": "valid",
+  "size": 8712,
+  "sha256": "504da6a1150a88c1c18771abafe1b6fe9f65b54a213bd9123aea298a12978ab5",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "container": {
+    "kind": "ogg",
+    "ffprobeFormat": "ogg",
+    "brand": null,
+    "durationUs": 1001361,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {
+    "title": "Vorbis tone"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "vorbis",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1001361,
+      "startTimeUs": 0,
+      "language": null,
+      "title": "Vorbis tone",
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 5200,
+      "firstTimestampUs": -23220,
+      "lastTimestampUs": 998458,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

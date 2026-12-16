@@ -1,0 +1,164 @@
+name: CI
+
+# The helpers' tests, only for what a change touches (specs/plan-modules.md): each Kotlin module
+# with the ones that use it and the com.ks:utility wrapper, Rust, and TypeScript with the
+# language files. The playback engine has its own workflow (playback-engine.yml).
+on:
+  push:
+    branches: [dev]
+    # A push that changes only documents starts nothing (specs/dev-loop.md, "Closing the waiting gaps").
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run by hand has its own group: a push never cancels a Mac job someone asked for.
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kotlin: ${{ steps.what.outputs.kotlin }}
+      rust: ${{ steps.what.outputs.rust }}
+      typescript: ${{ steps.what.outputs.typescript }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # ks-utility knows no app (typescript/tools/suite-check.mjs), whatever changed.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: No app's package in ks-utility
+        run: node typescript/tools/suite-check.mjs .
+      # D60: every new commit is the owner's, with no AI attribution. Only the new ones: a pull
+      # request's base..head (not GitHub's merge ref, whose merge commit GitHub makes), or a push's
+      # before..after; a new or rewritten branch, what main does not have.
+      - name: Commit identity
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # identity script: begin
+          git cat-file -e "$BASE^{commit}" 2> /dev/null || BASE=origin/main
+          node typescript/tools/identity-check.mjs "$BASE..$HEAD"
+          # identity script: end
+      - id: what
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Without a commit to compare with (a manual run, a new or rewritten branch): everything.
+          if git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then
+            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+          else
+            changed=.github/workflows/ci.yml
+          fi
+          printf '%s\n' "$changed" | bash .github/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+
+  kotlin:
+    name: Kotlin
+    needs: changes
+    if: needs.changes.outputs.kotlin != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Tests and public API of the changed modules
+        env:
+          MODULES: ${{ needs.changes.outputs.kotlin }}
+        run: |
+          tasks=()
+          for m in $MODULES; do
+            tasks+=(":$m:build")
+            [ "$m" = utility ] || tasks+=(":$m:checkKotlinAbi")
+          done
+          # One bounded retry of a dependency-resolution failure, never of a compile, test or
+          # verification failure (typescript/tools/gradle-retry.mjs, AST-030); logs kept below.
+          node typescript/tools/gradle-retry.mjs --label kotlin --log-dir "$RUNNER_TEMP/ks-retry" -- kotlin/playback-engine/gradlew -p kotlin "${tasks[@]}"
+      - name: The build logs (a failure)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kotlin-build-logs
+          path: ${{ runner.temp }}/ks-retry/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rust:
+    name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows: the Tauri apps build this crate there; v0.31.0 did not compile on it (KU-076).
+        # A Mac only for a run by hand (D62: no push or pull request waits for a hosted Mac): it also
+        # runs the in-place install's test with macOS's own tools (hdiutil, ditto), signed by the
+        # release tool, so it needs Node. Before a tag that test runs on the developer's Mac.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: rust -> target
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      - run: cargo test --manifest-path rust/Cargo.toml
+      - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
+      # The clean-room media module (specs/plan-media-engine.md, phase 1), on its own: it reads
+      # kotlin/media-core's fixture corpus and shared probe results, and ffprobe as an oracle where present.
+      - if: runner.os != 'Windows'
+        run: cargo test --manifest-path rust/Cargo.toml --features media
+      # On Windows every feature must build; the media corpus is tested on the other two.
+      - if: runner.os == 'Windows'
+        run: cargo build --manifest-path rust/Cargo.toml --all-features
+
+  typescript:
+    name: TypeScript and language files
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - run: npm test
+      - run: npm run check:lang

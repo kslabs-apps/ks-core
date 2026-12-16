@@ -1,0 +1,5 @@
+#!/bin/sh
+. "$AST_SHIMS/_lib.sh"
+f=$(fault_for); w=${f% *}; s=${f#* }
+case "$w" in before) killparent "$s"; exit 137;; esac
+exec /bin/sleep "$@"

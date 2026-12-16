@@ -1,0 +1,13 @@
+# Versions for ks-utility:file-engine. Kotlin and coroutines stay in step with archive-engine.
+[versions]
+kotlin = "2.4.21"
+coroutines = "1.11.0"
+binaryCompatibilityValidator = "0.18.2"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+binary-compatibility = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref = "binaryCompatibilityValidator" }

@@ -1,0 +1,25 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "truncated-mp4-60pct.mp4",
+  "kind": "hostile",
+  "size": 7114,
+  "sha256": "cb3ad81227f69b0b7c24866756c935b26795f22b54edb94fe0637a0cfa1e7a33",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": false
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "free",
+      "mdat"
+    ],
+    "fragmented": false,
+    "moovBeforeMdat": false
+  },
+  "container": null,
+  "tags": {},
+  "tracks": [],
+  "chapters": []
+}

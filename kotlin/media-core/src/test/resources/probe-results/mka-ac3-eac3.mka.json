@@ -1,0 +1,4 @@
+{"schema":"ks-media-probe/1","file":"mka-ac3-eac3.mka","ok":true,"container":"MATROSKA","brand":"matroska","durationUs":1005000,"sizeBytes":37994,"title":null,"writingApp":"Lavf","layoutIssues":[],"tracks":[
+  {"id":1,"type":"AUDIO","codec":"AC3","codecTag":"A_AC3","language":"eng","name":null,"default":true,"forced":false,"durationUs":1005000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":null,"audio":{"sampleRate":48000,"channels":6,"bitDepth":null}},
+  {"id":2,"type":"AUDIO","codec":"EAC3","codecTag":"A_EAC3","language":"eng","name":null,"default":false,"forced":false,"durationUs":1005000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":null,"audio":{"sampleRate":48000,"channels":2,"bitDepth":null}}
+]}

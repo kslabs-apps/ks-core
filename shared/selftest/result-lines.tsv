@@ -1,0 +1,76 @@
+# Cases of the self-test result line (specs/self-test.md, D61), read by the Node runner test (typescript/test/runSelftest.test.ts) and the Rust writer test (rust/src/selftest/result.rs), and meant for the Kotlin writer test too.
+# Columns: kind, name, app, status, platform, version, dur, steps, failed, reason, shot, line. An empty cell is "absent". steps is a comma-separated list.
+# kind build: the writer given these fields writes exactly line, and the runner reading line gets these fields back.
+# kind refuse: the writer must refuse these fields (an error, never a line). Its line cell is empty.
+# kind invalid: the runner must reject line as malformed (only the name and line cells matter).
+# Escapes in every cell: \\ is a backslash, \n a newline, \t a tab, \r a carriage return, \u{HEX} the character with that code point. Nothing else is special.
+build	pass_basic	ks-zipextractor	PASS	macos	1.2.3	1500	open-zip,extract-all,u1.en-hi				KS_SELFTEST ks-zipextractor PASS platform=macos version=1.2.3 dur=1500ms steps=[open-zip,extract-all,u1.en-hi]
+build	pass_one_step_android	ks-vault	PASS	android	0.9.0-dev+abc1234	0	pin:setup				KS_SELFTEST ks-vault PASS platform=android version=0.9.0-dev+abc1234 dur=0ms steps=[pin:setup]
+build	fail_with_shot	ks-forge	FAIL	windows	2.0.0	42	a,b	c	sha256 differs	/tmp/shots/c.png	KS_SELFTEST ks-forge FAIL platform=windows version=2.0.0 dur=42ms steps=[a,b] failed=c reason="sha256 differs" shot="/tmp/shots/c.png"
+build	fail_windows_path_with_spaces	ks-forge	FAIL	windows	2.0.0	7		delete-flow	refused	C:\\Users\\a b\\shots\\c.png	KS_SELFTEST ks-forge FAIL platform=windows version=2.0.0 dur=7ms steps=[] failed=delete-flow reason="refused" shot="C:\\\\Users\\\\a b\\\\shots\\\\c.png"
+build	fail_no_failed_id_no_steps	ks-beam	FAIL	linux	1.0.0	180000					KS_SELFTEST ks-beam FAIL platform=linux version=1.0.0 dur=180000ms steps=[]
+build	reason_spaces_and_brackets	ks-forge	FAIL	macos	1.0.0	10	a	panes	expected [3] panes, got 2 (zoom=1.0) shot=x failed=y		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=panes reason="expected [3] panes, got 2 (zoom=1.0) shot=x failed=y"
+build	reason_quotes_and_backslash	ks-forge	FAIL	macos	1.0.0	10	a	q	say "hi" \\ done		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=q reason="say \\"hi\\" \\\\ done"
+build	reason_newline_tab_cr	ks-forge	FAIL	macos	1.0.0	10	a	nl	line1\nline2\ttab\rcr		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=nl reason="line1\\nline2\\ttab\\rcr"
+build	reason_control_character	ks-forge	FAIL	macos	1.0.0	10	a	ctl	bell\u{7} nul\u{0} esc\u{1b}		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=ctl reason="bell\\u0007 nul\\u0000 esc\\u001b"
+build	reason_unicode_passes_through	ks-forge	FAIL	macos	1.0.0	10	a	hi	फ़ाइल नहीं मिली ✓ é		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=hi reason="फ़ाइल नहीं मिली ✓ é"
+build	reason_line_separators_escaped	ks-forge	FAIL	macos	1.0.0	10	a	sep	a\u{2028}b\u{2029}c\u{85}d\u{7f}e		KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=10ms steps=[a] failed=sep reason="a\\u2028b\\u2029c\\u0085d\\u007fe"
+build	shot_with_quote_and_newline	ks-forge	FAIL	linux	1.0.0	10	a	s	r	/tmp/a "b"\nc.png	KS_SELFTEST ks-forge FAIL platform=linux version=1.0.0 dur=10ms steps=[a] failed=s reason="r" shot="/tmp/a \\"b\\"\\nc.png"
+build	fail_with_steps_all_kinds_of_ids	ks-forge	FAIL	linux	1.0.0	10	A1,b_2,c.3,d:4,e-5	z	r		KS_SELFTEST ks-forge FAIL platform=linux version=1.0.0 dur=10ms steps=[A1,b_2,c.3,d:4,e-5] failed=z reason="r"
+refuse	app_uppercase	Ks-Forge	PASS	macos	1.0.0	1	a				
+refuse	app_empty		PASS	macos	1.0.0	1	a				
+refuse	app_with_space	ks forge	PASS	macos	1.0.0	1	a				
+refuse	version_with_space	ks-forge	PASS	macos	1 0	1	a				
+refuse	version_empty	ks-forge	PASS	macos		1	a				
+refuse	platform_unknown	ks-forge	PASS	beos	1.0.0	1	a				
+refuse	step_with_comma	ks-forge	PASS	macos	1.0.0	1	a;b,c				
+refuse	step_with_space	ks-forge	PASS	macos	1.0.0	1	open zip				
+refuse	step_with_bracket	ks-forge	PASS	macos	1.0.0	1	delete flow [				
+refuse	step_duplicate	ks-forge	PASS	macos	1.0.0	1	a,b,a				
+refuse	pass_with_failed	ks-forge	PASS	macos	1.0.0	1	a	b	r		
+refuse	pass_with_shot	ks-forge	PASS	macos	1.0.0	1	a			/tmp/x.png	
+refuse	fail_failed_without_reason	ks-forge	FAIL	macos	1.0.0	1	a	b			
+refuse	fail_reason_without_failed	ks-forge	FAIL	macos	1.0.0	1	a		r		
+refuse	failed_id_invalid	ks-forge	FAIL	macos	1.0.0	1	a	no good	r		
+invalid	extra_field										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a] extra=1
+invalid	no_space_after_prefix										KS_SELFTEST\tks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	double_space										KS_SELFTEST ks-forge  PASS platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	status_lowercase										KS_SELFTEST ks-forge pass platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	status_other										KS_SELFTEST ks-forge OK platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	app_uppercase										KS_SELFTEST Ks-Forge PASS platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	platform_missing										KS_SELFTEST ks-forge PASS version=1.0.0 dur=1ms steps=[a]
+invalid	platform_unknown										KS_SELFTEST ks-forge PASS platform=beos version=1.0.0 dur=1ms steps=[a]
+invalid	version_missing										KS_SELFTEST ks-forge PASS platform=macos dur=1ms steps=[a]
+invalid	dur_without_unit										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1 steps=[a]
+invalid	dur_not_a_number										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=fastms steps=[a]
+invalid	dur_negative										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=-1ms steps=[a]
+invalid	dur_decimal										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1.5ms steps=[a]
+invalid	steps_without_brackets										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=a,b
+invalid	steps_missing										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms
+invalid	steps_with_space										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a, b]
+invalid	steps_empty_id										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a,,b]
+invalid	steps_trailing_comma										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a,]
+invalid	steps_duplicate										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a,a]
+invalid	steps_unclosed										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a,b
+invalid	pass_with_failed										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="r"
+invalid	fail_failed_without_reason										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b
+invalid	fail_reason_without_failed										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] reason="r"
+invalid	fail_reason_unquoted										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason=r
+invalid	fail_reason_unquoted_with_spaces										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason=two words
+invalid	fail_reason_unescaped_quote										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="a"b"
+invalid	fail_reason_unterminated										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="abc
+invalid	fail_reason_bad_escape										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="a\\xb"
+invalid	fail_reason_raw_tab										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="a\tb"
+invalid	fail_reason_short_unicode_escape										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b reason="\\u12"
+invalid	fail_reason_before_failed										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] reason="r" failed=b
+invalid	fail_shot_before_failed										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] shot="/x.png" failed=b reason="r"
+invalid	fail_shot_unquoted										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] shot=/tmp/x.png
+invalid	fail_shot_twice										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] shot="/a.png" shot="/b.png"
+invalid	fail_failed_id_with_space										KS_SELFTEST ks-forge FAIL platform=macos version=1.0.0 dur=1ms steps=[a] failed=b c reason="r"
+invalid	trailing_space										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a] 
+invalid	trailing_garbage										KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a] done
+invalid	leading_space										 KS_SELFTEST ks-forge PASS platform=macos version=1.0.0 dur=1ms steps=[a]
+invalid	empty_line										
+invalid	only_the_prefix										KS_SELFTEST
+invalid	progress_line_is_not_a_result										KS_SELFTEST_PROGRESS open-zip
+invalid	other_tool_name										KS_FORGE_SELFTEST PASS

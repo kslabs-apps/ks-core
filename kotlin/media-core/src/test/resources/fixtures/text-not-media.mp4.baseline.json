@@ -1,0 +1,16 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "text-not-media.mp4",
+  "kind": "hostile",
+  "size": 520,
+  "sha256": "90c2625e37155028430d787d4bfd8f263b8fc18530a2e16ba0896786856e3cf9",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": false
+  },
+  "container": null,
+  "tags": {},
+  "tracks": [],
+  "chapters": []
+}

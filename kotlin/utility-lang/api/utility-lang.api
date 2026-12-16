@@ -1,0 +1,63 @@
+public final class com/ks/utility/lang/Catalog {
+	public static final field Companion Lcom/ks/utility/lang/Catalog$Companion;
+	public fun <init> (Ljava/util/Map;)V
+	public final fun contains (Ljava/lang/String;)Z
+	public final fun get (Ljava/lang/String;)Lcom/ks/utility/lang/Entry;
+	public final fun getEntries ()Ljava/util/Map;
+}
+
+public final class com/ks/utility/lang/Catalog$Companion {
+	public final fun parse (Ljava/lang/String;)Lcom/ks/utility/lang/Catalog;
+}
+
+public abstract interface class com/ks/utility/lang/Entry {
+}
+
+public final class com/ks/utility/lang/Entry$Plural : com/ks/utility/lang/Entry {
+	public fun <init> (Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Lcom/ks/utility/lang/Entry$Plural;
+	public static synthetic fun copy$default (Lcom/ks/utility/lang/Entry$Plural;Ljava/util/Map;ILjava/lang/Object;)Lcom/ks/utility/lang/Entry$Plural;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getForms ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/lang/Entry$Text : com/ks/utility/lang/Entry {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/ks/utility/lang/Entry$Text;
+	public static synthetic fun copy$default (Lcom/ks/utility/lang/Entry$Text;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/lang/Entry$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/lang/LanguageRules {
+	public static final field INSTANCE Lcom/ks/utility/lang/LanguageRules;
+	public final fun formatNumber (Ljava/lang/String;Ljava/lang/Number;)Ljava/lang/String;
+	public final fun getLANGUAGES ()Ljava/util/Set;
+	public final fun pluralCategory (Ljava/lang/String;Ljava/lang/Number;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/lang/Translator {
+	public static final field COUNT Ljava/lang/String;
+	public static final field Companion Lcom/ks/utility/lang/Translator$Companion;
+	public static final field FALLBACK_LANGUAGE Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;[Ljava/util/Map;)V
+	public final fun getLanguage ()Ljava/lang/String;
+	public final fun has (Ljava/lang/String;)Z
+	public final fun invoke (Ljava/lang/String;[Lkotlin/Pair;)Ljava/lang/String;
+	public final fun t (Ljava/lang/String;Ljava/util/Map;)Ljava/lang/String;
+	public static synthetic fun t$default (Lcom/ks/utility/lang/Translator;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/lang/Translator$Companion {
+	public final fun fallbacks (Ljava/lang/String;)Ljava/util/List;
+	public final fun formatNumber (Ljava/lang/String;Ljava/lang/Number;)Ljava/lang/String;
+	public final fun pluralCategory (Ljava/lang/String;Ljava/lang/Number;)Ljava/lang/String;
+}
+

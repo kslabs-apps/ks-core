@@ -1,0 +1,4 @@
+{"schema":"ks-media-probe/1","file":"m4b-chapters.m4b","ok":true,"container":"M4A","brand":"M4A ","durationUs":1000000,"sizeBytes":5146,"title":"Chaptered","writingApp":null,"layoutIssues":["MOOV_AT_END"],"tracks":[
+  {"id":1,"type":"AUDIO","codec":"AAC","codecTag":"mp4a","language":null,"name":null,"default":true,"forced":false,"durationUs":1000000,"sizeBytes":3496,"bitRate":27333,"sampleCount":45,"encrypted":false,"video":null,"audio":{"sampleRate":44100,"channels":2,"bitDepth":null}},
+  {"id":2,"type":"OTHER","codec":"UNKNOWN","codecTag":"text","language":"eng","name":null,"default":false,"forced":false,"durationUs":1000000,"sizeBytes":53,"bitRate":424,"sampleCount":3,"encrypted":false,"video":null,"audio":null}
+]}

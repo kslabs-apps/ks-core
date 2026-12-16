@@ -1,0 +1,9 @@
+# Versions for ks-utility:media-core. Kotlin stays in step with file-engine and archive-engine.
+# Standard library only (specs/plan-media-engine.md, section 2.2): no library entries.
+[versions]
+kotlin = "2.4.21"
+binaryCompatibilityValidator = "0.18.2"
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+binary-compatibility = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref = "binaryCompatibilityValidator" }

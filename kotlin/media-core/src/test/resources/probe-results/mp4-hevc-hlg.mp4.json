@@ -1,0 +1,3 @@
+{"schema":"ks-media-probe/1","file":"mp4-hevc-hlg.mp4","ok":true,"container":"MP4","brand":"isom","durationUs":1000000,"sizeBytes":14440,"title":null,"writingApp":null,"layoutIssues":[],"tracks":[
+  {"id":1,"type":"VIDEO","codec":"HEVC","codecTag":"hvc1","language":null,"name":null,"default":true,"forced":false,"durationUs":1000000,"sizeBytes":11031,"bitRate":88248,"sampleCount":12,"encrypted":false,"video":{"width":128,"height":96,"displayWidth":128,"displayHeight":96,"frameRate":12.000000000,"bitDepth":10,"hdr":"HLG","colour":{"primaries":9,"transfer":18,"matrix":9,"fullRange":false,"masteringDisplay":false,"maxCll":null,"maxFall":null},"dolbyVision":null},"audio":null}
+]}

@@ -1,0 +1,1000 @@
+[
+  {
+    "en": "Settings",
+    "hi": "सेटिंग्स",
+    "avoid": [
+      "समायोजन"
+    ]
+  },
+  {
+    "en": "Account",
+    "hi": "अकाउंट",
+    "avoid": []
+  },
+  {
+    "en": "Profile",
+    "hi": "प्रोफ़ाइल",
+    "avoid": [
+      "प्रोफाइल"
+    ]
+  },
+  {
+    "en": "Backup",
+    "hi": "बैकअप",
+    "avoid": []
+  },
+  {
+    "en": "Restore",
+    "hi": "रीस्टोर",
+    "avoid": [
+      "पुनर्स्थापित करें"
+    ]
+  },
+  {
+    "en": "Update",
+    "hi": "अपडेट",
+    "avoid": [
+      "अद्यतन"
+    ]
+  },
+  {
+    "en": "Download",
+    "hi": "डाउनलोड",
+    "avoid": []
+  },
+  {
+    "en": "Upload",
+    "hi": "अपलोड",
+    "avoid": []
+  },
+  {
+    "en": "Login",
+    "hi": "लॉगिन",
+    "avoid": []
+  },
+  {
+    "en": "Sign out",
+    "hi": "लॉग आउट",
+    "avoid": []
+  },
+  {
+    "en": "Password",
+    "hi": "पासवर्ड",
+    "avoid": [
+      "कूटशब्द"
+    ]
+  },
+  {
+    "en": "OTP",
+    "hi": "ओटीपी",
+    "avoid": []
+  },
+  {
+    "en": "Search",
+    "hi": "खोजें",
+    "avoid": [
+      "सर्च करें"
+    ]
+  },
+  {
+    "en": "Save",
+    "hi": "सेव करें",
+    "avoid": [
+      "सहेजें"
+    ]
+  },
+  {
+    "en": "Cancel",
+    "hi": "रद्द करें",
+    "avoid": [
+      "कैंसल",
+      "कैंसिल"
+    ]
+  },
+  {
+    "en": "Remove (from a list)",
+    "hi": "हटाएं",
+    "avoid": [
+      "हटाएँ"
+    ]
+  },
+  {
+    "en": "Delete (permanently)",
+    "hi": "डिलीट करें",
+    "avoid": [
+      "मिटाएं",
+      "मिटाएँ"
+    ]
+  },
+  {
+    "en": "Retry",
+    "hi": "फिर से कोशिश करें",
+    "avoid": [
+      "पुनः प्रयास करें"
+    ]
+  },
+  {
+    "en": "Loading...",
+    "hi": "लोड हो रहा है...",
+    "avoid": []
+  },
+  {
+    "en": "Network",
+    "hi": "नेटवर्क",
+    "avoid": []
+  },
+  {
+    "en": "Offline",
+    "hi": "ऑफ़लाइन",
+    "avoid": [
+      "ऑफलाइन"
+    ]
+  },
+  {
+    "en": "Sync",
+    "hi": "सिंक करें",
+    "avoid": []
+  },
+  {
+    "en": "Subtitles",
+    "hi": "सबटाइटल",
+    "avoid": [
+      "उपशीर्षक"
+    ]
+  },
+  {
+    "en": "Audio",
+    "hi": "ऑडियो",
+    "avoid": []
+  },
+  {
+    "en": "Playback Speed",
+    "hi": "प्लेबैक स्पीड",
+    "avoid": []
+  },
+  {
+    "en": "Pause",
+    "hi": "रोकें",
+    "avoid": [
+      "पॉज़ करें"
+    ]
+  },
+  {
+    "en": "Resume",
+    "hi": "फिर शुरू करें",
+    "avoid": []
+  },
+  {
+    "en": "Open",
+    "hi": "खोलें",
+    "avoid": []
+  },
+  {
+    "en": "Open folder",
+    "hi": "फ़ोल्डर खोलें",
+    "avoid": []
+  },
+  {
+    "en": "File",
+    "hi": "फ़ाइल",
+    "avoid": [
+      "फाइल"
+    ]
+  },
+  {
+    "en": "Folder",
+    "hi": "फ़ोल्डर",
+    "avoid": [
+      "फोल्डर"
+    ]
+  },
+  {
+    "en": "Link",
+    "hi": "लिंक",
+    "avoid": []
+  },
+  {
+    "en": "Paste",
+    "hi": "पेस्ट करें",
+    "avoid": [
+      "चिपकाएं"
+    ]
+  },
+  {
+    "en": "Queue",
+    "hi": "क्यू",
+    "avoid": [
+      "कतार"
+    ]
+  },
+  {
+    "en": "Speed",
+    "hi": "स्पीड",
+    "avoid": [
+      "गति"
+    ]
+  },
+  {
+    "en": "Time left",
+    "hi": "बचा समय",
+    "avoid": [
+      "शेष समय"
+    ]
+  },
+  {
+    "en": "Finished",
+    "hi": "पूरा हुआ",
+    "avoid": []
+  },
+  {
+    "en": "Failed",
+    "hi": "नहीं हो पाया",
+    "avoid": [
+      "विफल"
+    ]
+  },
+  {
+    "en": "Video",
+    "hi": "वीडियो",
+    "avoid": []
+  },
+  {
+    "en": "Images",
+    "hi": "इमेज",
+    "avoid": [
+      "छवियां",
+      "छवियाँ"
+    ]
+  },
+  {
+    "en": "Category",
+    "hi": "कैटेगरी",
+    "avoid": [
+      "श्रेणी"
+    ]
+  },
+  {
+    "en": "OK",
+    "hi": "ठीक है",
+    "avoid": []
+  },
+  {
+    "en": "Close",
+    "hi": "बंद करें",
+    "avoid": []
+  },
+  {
+    "en": "Rename",
+    "hi": "नाम बदलें",
+    "avoid": []
+  },
+  {
+    "en": "Add",
+    "hi": "जोड़ें",
+    "avoid": []
+  },
+  {
+    "en": "Choose",
+    "hi": "चुनें",
+    "avoid": []
+  },
+  {
+    "en": "Copy",
+    "hi": "कॉपी करें",
+    "avoid": []
+  },
+  {
+    "en": "Yes",
+    "hi": "हाँ",
+    "avoid": [
+      "हां"
+    ]
+  },
+  {
+    "en": "No",
+    "hi": "नहीं",
+    "avoid": []
+  },
+  {
+    "en": "Back",
+    "hi": "वापस",
+    "avoid": []
+  },
+  {
+    "en": "Next",
+    "hi": "आगे बढ़ें",
+    "avoid": []
+  },
+  {
+    "en": "Done",
+    "hi": "हो गया",
+    "avoid": []
+  },
+  {
+    "en": "Unknown",
+    "hi": "पता नहीं",
+    "avoid": [
+      "अज्ञात"
+    ]
+  },
+  {
+    "en": "Error",
+    "hi": "गड़बड़ी",
+    "avoid": [
+      "त्रुटि"
+    ]
+  },
+  {
+    "en": "Language",
+    "hi": "भाषा",
+    "avoid": []
+  },
+  {
+    "en": "System",
+    "hi": "सिस्टम",
+    "avoid": []
+  },
+  {
+    "en": "Waiting",
+    "hi": "इंतज़ार में",
+    "avoid": []
+  },
+  {
+    "en": "Limit",
+    "hi": "लिमिट",
+    "avoid": []
+  },
+  {
+    "en": "Main queue",
+    "hi": "मुख्य क्यू",
+    "avoid": []
+  },
+  {
+    "en": "Connection",
+    "hi": "कनेक्शन",
+    "avoid": []
+  },
+  {
+    "en": "Other",
+    "hi": "अन्य",
+    "avoid": []
+  },
+  {
+    "en": "Prefer MP4",
+    "hi": "MP4 को पहले चुनें",
+    "avoid": []
+  },
+  {
+    "en": "Video component",
+    "hi": "वीडियो कंपोनेंट",
+    "avoid": []
+  },
+  {
+    "en": "Leftover download files",
+    "hi": "बची हुई डाउनलोड फ़ाइलें",
+    "avoid": []
+  },
+  {
+    "en": "Queued",
+    "hi": "क्यू में",
+    "avoid": []
+  },
+  {
+    "en": "Paused",
+    "hi": "रुका हुआ",
+    "avoid": []
+  },
+  {
+    "en": "Interrupted",
+    "hi": "बीच में रुका",
+    "avoid": []
+  },
+  {
+    "en": "Unfinished",
+    "hi": "अधूरे",
+    "avoid": []
+  },
+  {
+    "en": "Size",
+    "hi": "साइज़",
+    "avoid": [
+      "आकार"
+    ]
+  },
+  {
+    "en": "Status",
+    "hi": "स्टेटस",
+    "avoid": [
+      "स्थिति"
+    ]
+  },
+  {
+    "en": "Progress",
+    "hi": "प्रोग्रेस",
+    "avoid": [
+      "प्रगति"
+    ]
+  },
+  {
+    "en": "Problem",
+    "hi": "दिक्कत",
+    "avoid": [
+      "समस्या"
+    ]
+  },
+  {
+    "en": "Filter",
+    "hi": "फ़िल्टर",
+    "avoid": [
+      "फिल्टर"
+    ]
+  },
+  {
+    "en": "Date added",
+    "hi": "जोड़ने की तारीख",
+    "avoid": [
+      "दिनांक"
+    ]
+  },
+  {
+    "en": "Temporary folder",
+    "hi": "टेंप फ़ोल्डर",
+    "avoid": [
+      "अस्थायी"
+    ]
+  },
+  {
+    "en": "Server",
+    "hi": "सर्वर",
+    "avoid": []
+  },
+  {
+    "en": "Checksum",
+    "hi": "चेकसम",
+    "avoid": []
+  },
+  {
+    "en": "Version",
+    "hi": "वर्ज़न",
+    "avoid": [
+      "संस्करण"
+    ]
+  },
+  {
+    "en": "Quality",
+    "hi": "क्वालिटी",
+    "avoid": [
+      "गुणवत्ता"
+    ]
+  },
+  {
+    "en": "Sign-in (as a requirement)",
+    "hi": "लॉगिन",
+    "avoid": [
+      "साइन इन"
+    ]
+  },
+  {
+    "en": "Permission",
+    "hi": "इजाज़त",
+    "avoid": [
+      "अनुमति"
+    ]
+  },
+  {
+    "en": "Available",
+    "hi": "उपलब्ध",
+    "avoid": []
+  },
+  {
+    "en": "Playlist",
+    "hi": "प्लेलिस्ट",
+    "avoid": [
+      "सूची"
+    ]
+  },
+  {
+    "en": "Thumbnail",
+    "hi": "थंबनेल",
+    "avoid": [
+      "लघुचित्र"
+    ]
+  },
+  {
+    "en": "Select all",
+    "hi": "सभी चुनें",
+    "avoid": []
+  },
+  {
+    "en": "Hide",
+    "hi": "छिपाएं",
+    "avoid": [
+      "छिपाएँ"
+    ]
+  },
+  {
+    "en": "Show",
+    "hi": "दिखाएं",
+    "avoid": [
+      "दिखाएँ"
+    ]
+  },
+  {
+    "en": "App",
+    "hi": "ऐप",
+    "avoid": [
+      "एप"
+    ]
+  },
+  {
+    "en": "Install",
+    "hi": "इंस्टॉल करें",
+    "avoid": [
+      "स्थापित"
+    ]
+  },
+  {
+    "en": "Installer",
+    "hi": "इंस्टॉलर",
+    "avoid": []
+  },
+  {
+    "en": "Check (for updates)",
+    "hi": "जांच करें",
+    "avoid": [
+      "जाँच"
+    ]
+  },
+  {
+    "en": "Disk image",
+    "hi": "डिस्क इमेज",
+    "avoid": []
+  },
+  {
+    "en": "Unknown apps (Android)",
+    "hi": "अनजान ऐप",
+    "avoid": [
+      "अज्ञात"
+    ]
+  },
+  {
+    "en": "Expense",
+    "hi": "खर्च",
+    "avoid": []
+  },
+  {
+    "en": "Amount",
+    "hi": "राशि",
+    "avoid": [
+      "रकम"
+    ]
+  },
+  {
+    "en": "Note",
+    "hi": "नोट",
+    "avoid": [
+      "टिप्पणी"
+    ]
+  },
+  {
+    "en": "Date",
+    "hi": "तारीख",
+    "avoid": [
+      "दिनांक"
+    ]
+  },
+  {
+    "en": "Export",
+    "hi": "एक्सपोर्ट",
+    "avoid": [
+      "निर्यात"
+    ]
+  },
+  {
+    "en": "Spreadsheet",
+    "hi": "स्प्रेडशीट",
+    "avoid": []
+  },
+  {
+    "en": "Food",
+    "hi": "खाना",
+    "avoid": [
+      "भोजन"
+    ]
+  },
+  {
+    "en": "Transport",
+    "hi": "यातायात",
+    "avoid": [
+      "ट्रांसपोर्ट"
+    ]
+  },
+  {
+    "en": "Shopping",
+    "hi": "खरीदारी",
+    "avoid": [
+      "शॉपिंग"
+    ]
+  },
+  {
+    "en": "Bills",
+    "hi": "बिल",
+    "avoid": []
+  },
+  {
+    "en": "Health",
+    "hi": "स्वास्थ्य",
+    "avoid": [
+      "सेहत"
+    ]
+  },
+  {
+    "en": "Entertainment",
+    "hi": "मनोरंजन",
+    "avoid": []
+  },
+  {
+    "en": "Hidden",
+    "hi": "छिपी हुई",
+    "avoid": []
+  },
+  {
+    "en": "Vault",
+    "hi": "वॉल्ट",
+    "avoid": []
+  },
+  {
+    "en": "Pattern",
+    "hi": "पैटर्न",
+    "avoid": []
+  },
+  {
+    "en": "Lock",
+    "hi": "लॉक",
+    "avoid": []
+  },
+  {
+    "en": "Unlock",
+    "hi": "अनलॉक करें",
+    "avoid": []
+  },
+  {
+    "en": "Title",
+    "hi": "शीर्षक",
+    "avoid": [
+      "टाइटल"
+    ]
+  },
+  {
+    "en": "Encrypt",
+    "hi": "एन्क्रिप्ट",
+    "avoid": []
+  },
+  {
+    "en": "Dot",
+    "hi": "बिंदु",
+    "avoid": []
+  },
+  {
+    "en": "Tab",
+    "hi": "टैब",
+    "avoid": []
+  },
+  {
+    "en": "Pane",
+    "hi": "हिस्सा",
+    "avoid": []
+  },
+  {
+    "en": "Panel",
+    "hi": "पैनल",
+    "avoid": []
+  },
+  {
+    "en": "Split",
+    "hi": "बांटें",
+    "avoid": [
+      "बाँटें"
+    ]
+  },
+  {
+    "en": "Terminal",
+    "hi": "टर्मिनल",
+    "avoid": []
+  },
+  {
+    "en": "Shell",
+    "hi": "शेल",
+    "avoid": []
+  },
+  {
+    "en": "Theme",
+    "hi": "थीम",
+    "avoid": []
+  },
+  {
+    "en": "System default (theme)",
+    "hi": "सिस्टम डिफ़ॉल्ट",
+    "avoid": []
+  },
+  {
+    "en": "Light (theme)",
+    "hi": "लाइट",
+    "avoid": []
+  },
+  {
+    "en": "Dark (theme)",
+    "hi": "डार्क",
+    "avoid": []
+  },
+  {
+    "en": "Shortcut",
+    "hi": "शॉर्टकट",
+    "avoid": []
+  },
+  {
+    "en": "Font",
+    "hi": "फ़ॉन्ट",
+    "avoid": []
+  },
+  {
+    "en": "Command palette",
+    "hi": "कमांड पैलेट",
+    "avoid": []
+  },
+  {
+    "en": "Shell integration",
+    "hi": "शेल इंटीग्रेशन",
+    "avoid": []
+  },
+  {
+    "en": "Scrollback",
+    "hi": "स्क्रॉलबैक",
+    "avoid": []
+  },
+  {
+    "en": "Accent colour",
+    "hi": "मुख्य रंग",
+    "avoid": []
+  },
+  {
+    "en": "Appearance",
+    "hi": "दिखावट",
+    "avoid": [
+      "रूप-रंग"
+    ]
+  },
+  {
+    "en": "Budget",
+    "hi": "बजट",
+    "avoid": []
+  },
+  {
+    "en": "Result",
+    "hi": "नतीजा",
+    "avoid": []
+  },
+  {
+    "en": "Results",
+    "hi": "नतीजे",
+    "avoid": []
+  },
+  {
+    "en": "Left (remaining)",
+    "hi": "बाकी",
+    "avoid": []
+  },
+  {
+    "en": "Over (budget)",
+    "hi": "बजट से ज़्यादा",
+    "avoid": []
+  },
+  {
+    "en": "Subscription",
+    "hi": "सब्सक्रिप्शन",
+    "avoid": []
+  },
+  {
+    "en": "Pin (to Home)",
+    "hi": "होम स्क्रीन पर जोड़ें",
+    "avoid": []
+  },
+  {
+    "en": "Unpin",
+    "hi": "होम स्क्रीन से हटाएं",
+    "avoid": [
+      "अनपिन करें"
+    ]
+  },
+  {
+    "en": "Wallpaper",
+    "hi": "वॉलपेपर",
+    "avoid": []
+  },
+  {
+    "en": "Weather",
+    "hi": "मौसम",
+    "avoid": []
+  },
+  {
+    "en": "Renewal",
+    "hi": "रिन्यूअल",
+    "avoid": []
+  },
+  {
+    "en": "Reminder",
+    "hi": "रिमाइंडर",
+    "avoid": []
+  },
+  {
+    "en": "Storage",
+    "hi": "स्टोरेज",
+    "avoid": []
+  },
+  {
+    "en": "Uninstall",
+    "hi": "अनइंस्टॉल करें",
+    "avoid": []
+  },
+  {
+    "en": "Screensaver",
+    "hi": "स्क्रीनसेवर",
+    "avoid": []
+  },
+  {
+    "en": "Input (HDMI)",
+    "hi": "इनपुट",
+    "avoid": []
+  },
+  {
+    "en": "Home (screen)",
+    "hi": "होम स्क्रीन",
+    "avoid": []
+  },
+  {
+    "en": "Notification",
+    "hi": "नोटिफ़िकेशन",
+    "avoid": [
+      "नोटिफिकेशन"
+    ]
+  },
+  {
+    "en": "Display",
+    "hi": "डिस्प्ले",
+    "avoid": []
+  },
+  {
+    "en": "Control Center",
+    "hi": "कंट्रोल सेंटर",
+    "avoid": []
+  },
+  {
+    "en": "Currency",
+    "hi": "करेंसी",
+    "avoid": []
+  },
+  {
+    "en": "Default (setting)",
+    "hi": "डिफ़ॉल्ट",
+    "avoid": []
+  },
+  {
+    "en": "Equalizer",
+    "hi": "इक्वलाइज़र",
+    "avoid": []
+  },
+  {
+    "en": "Preset",
+    "hi": "प्रीसेट",
+    "avoid": []
+  },
+  {
+    "en": "Effect",
+    "hi": "इफ़ेक्ट",
+    "avoid": []
+  },
+  {
+    "en": "Bass",
+    "hi": "बेस",
+    "avoid": []
+  },
+  {
+    "en": "Dialogue",
+    "hi": "डायलॉग",
+    "avoid": []
+  },
+  {
+    "en": "Music",
+    "hi": "म्यूज़िक",
+    "avoid": []
+  },
+  {
+    "en": "Custom",
+    "hi": "कस्टम",
+    "avoid": []
+  },
+  {
+    "en": "Original (unprocessed audio)",
+    "hi": "ओरिजिनल",
+    "avoid": [],
+    "description": "मूल ऑडियो (बिना बदलाव वाला)"
+  },
+  {
+    "en": "Passthrough",
+    "hi": "पासथ्रू",
+    "avoid": [],
+    "description": "पासथ्रू (सीधा आउटपुट)"
+  },
+  {
+    "en": "Workflow",
+    "hi": "वर्कफ़्लो",
+    "avoid": [
+      "कार्यप्रवाह"
+    ]
+  },
+  {
+    "en": "Autocomplete",
+    "hi": "ऑटोकम्प्लीट",
+    "avoid": [
+      "स्वतः पूर्ण"
+    ]
+  },
+  {
+    "en": "Command block",
+    "hi": "कमांड ब्लॉक",
+    "avoid": []
+  },
+  {
+    "en": "Workspace",
+    "hi": "वर्कस्पेस",
+    "avoid": [
+      "कार्यक्षेत्र"
+    ]
+  },
+  {
+    "en": "Broadcast",
+    "hi": "ब्रॉडकास्ट",
+    "avoid": [
+      "प्रसारण"
+    ]
+  },
+  {
+    "en": "Preview",
+    "hi": "प्रीव्यू",
+    "avoid": [
+      "पूर्वावलोकन"
+    ]
+  },
+  {
+    "en": "Composer",
+    "hi": "कंपोज़र",
+    "avoid": []
+  },
+  {
+    "en": "Branch (Git)",
+    "hi": "ब्रांच",
+    "avoid": [
+      "शाखा"
+    ]
+  },
+  {
+    "en": "Archive",
+    "hi": "आर्काइव",
+    "avoid": []
+  },
+  {
+    "en": "Extract",
+    "hi": "एक्सट्रैक्ट करें",
+    "avoid": []
+  },
+  {
+    "en": "Compress",
+    "hi": "कम्प्रेस करें",
+    "avoid": []
+  },
+  {
+    "en": "Overwrite",
+    "hi": "ओवरराइट करें",
+    "avoid": []
+  }
+]

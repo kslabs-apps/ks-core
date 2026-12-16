@@ -1,0 +1,1019 @@
+public final class com/ks/utility/file/CryptoErrorReason : java/lang/Enum {
+	public static final field CHUNK_REORDER_OR_SWAP Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field INVALID_HEADER Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field INVALID_OFFSET_OR_LENGTH Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field KEY_WRAP_FAILED Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field RESUME_MISMATCH Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field TRUNCATED Lcom/ks/utility/file/CryptoErrorReason;
+	public static final field WRONG_KEY_OR_TAMPERED Lcom/ks/utility/file/CryptoErrorReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/file/CryptoErrorReason;
+	public static fun values ()[Lcom/ks/utility/file/CryptoErrorReason;
+}
+
+public final class com/ks/utility/file/EncryptedDocumentLimits {
+	public static final field ANDROID_MAX_IN_MEMORY_BYTES J
+	public static final field DESKTOP_MAX_IN_MEMORY_BYTES J
+	public static final field INSTANCE Lcom/ks/utility/file/EncryptedDocumentLimits;
+	public final fun getDefaultMaxInMemoryBytes ()J
+}
+
+public final class com/ks/utility/file/FileDetection {
+	public fun <init> (Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileType;
+	public final fun component2 ()Z
+	public final fun component3 ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;)Lcom/ks/utility/file/FileDetection;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileDetection;Lcom/ks/utility/file/FileType;ZLcom/ks/utility/archive/ArchiveFormat;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileDetection;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArchiveFormat ()Lcom/ks/utility/archive/ArchiveFormat;
+	public final fun getDetectedByMagic ()Z
+	public final fun getMimeType ()Ljava/lang/String;
+	public final fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngine {
+	public static final field INSTANCE Lcom/ks/utility/file/FileEngine;
+	public final fun archiveCapabilities ()Lcom/ks/utility/archive/ArchiveCapabilities;
+	public final fun createArchive (Ljava/nio/file/Path;Ljava/util/List;Lcom/ks/utility/archive/CreateOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun detect (Ljava/nio/file/Path;)Lcom/ks/utility/file/FileDetection;
+	public final fun detect ([BLjava/lang/String;)Lcom/ks/utility/file/FileDetection;
+	public static synthetic fun detect$default (Lcom/ks/utility/file/FileEngine;[BLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileDetection;
+	public final fun detectArchive (Lcom/ks/utility/archive/ArchiveSource;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detectArchive (Ljava/nio/file/Path;)Lcom/ks/utility/archive/ArchiveDetection;
+	public final fun detectByExtension (Ljava/lang/String;)Lcom/ks/utility/file/FileType;
+	public final fun discoverArchiveVolumes (Ljava/nio/file/Path;)Ljava/util/List;
+	public final fun extractArchive (Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun extractArchive$default (Lcom/ks/utility/file/FileEngine;Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun extractSearchableText (Lcom/ks/utility/file/doc/ParsedDocument;)Ljava/lang/String;
+	public final fun extractSearchableText (Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/FileResult;
+	public final fun extractSearchableText ([BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun extractSearchableText$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun extractSearchableText$default (Lcom/ks/utility/file/FileEngine;[BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun listArchive (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listArchive$default (Lcom/ks/utility/file/FileEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun readDocument (Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun readDocument ([BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun readDocument$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun readDocument$default (Lcom/ks/utility/file/FileEngine;[BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun readEncryptedDocument (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun readEncryptedDocument (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;J)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun readEncryptedDocument$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun testArchive (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun testArchive$default (Lcom/ks/utility/file/FileEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/SecurityOptions;Lcom/ks/utility/archive/CancellationToken;Lcom/ks/utility/archive/ProgressListener;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun walkDirectorySafely (Ljava/nio/file/Path;IIZZ)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun walkDirectorySafely$default (Lcom/ks/utility/file/FileEngine;Ljava/nio/file/Path;IIZZILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun writeAtomically (Ljava/nio/file/Path;Lkotlin/jvm/functions/Function1;)Lcom/ks/utility/file/FileResult;
+	public final fun writeBytesAtomically (Ljava/nio/file/Path;[B)Lcom/ks/utility/file/FileResult;
+}
+
+public abstract interface class com/ks/utility/file/FileEngineError {
+}
+
+public final class com/ks/utility/file/FileEngineError$ArchiveFailure : com/ks/utility/file/FileEngineError {
+	public fun <init> (Lcom/ks/utility/archive/ArchiveError;)V
+	public final fun component1 ()Lcom/ks/utility/archive/ArchiveError;
+	public final fun copy (Lcom/ks/utility/archive/ArchiveError;)Lcom/ks/utility/file/FileEngineError$ArchiveFailure;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$ArchiveFailure;Lcom/ks/utility/archive/ArchiveError;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$ArchiveFailure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcom/ks/utility/archive/ArchiveError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$Cancelled : com/ks/utility/file/FileEngineError {
+	public static final field INSTANCE Lcom/ks/utility/file/FileEngineError$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$CryptoError : com/ks/utility/file/FileEngineError {
+	public fun <init> (Lcom/ks/utility/file/CryptoErrorReason;Ljava/lang/String;)V
+	public final fun component1 ()Lcom/ks/utility/file/CryptoErrorReason;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/file/CryptoErrorReason;Ljava/lang/String;)Lcom/ks/utility/file/FileEngineError$CryptoError;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$CryptoError;Lcom/ks/utility/file/CryptoErrorReason;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$CryptoError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getReason ()Lcom/ks/utility/file/CryptoErrorReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$IoError : com/ks/utility/file/FileEngineError {
+	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/lang/String;Ljava/nio/file/Path;)Lcom/ks/utility/file/FileEngineError$IoError;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$IoError;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$IoError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$MalformedDocument : com/ks/utility/file/FileEngineError {
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/file/FileType;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ks/utility/file/FileType;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcom/ks/utility/file/FileType;
+	public final fun copy (Ljava/lang/String;Lcom/ks/utility/file/FileType;)Lcom/ks/utility/file/FileEngineError$MalformedDocument;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$MalformedDocument;Ljava/lang/String;Lcom/ks/utility/file/FileType;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$MalformedDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getFormat ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$PdfFailure : com/ks/utility/file/FileEngineError {
+	public fun <init> (Lcom/ks/utility/file/pdf/PdfFailureReason;Ljava/lang/String;)V
+	public final fun component1 ()Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/file/pdf/PdfFailureReason;Ljava/lang/String;)Lcom/ks/utility/file/FileEngineError$PdfFailure;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$PdfFailure;Lcom/ks/utility/file/pdf/PdfFailureReason;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$PdfFailure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getReason ()Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$SecurityViolation : com/ks/utility/file/FileEngineError {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/FileEngineError$SecurityViolation;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$SecurityViolation;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$SecurityViolation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getEntryPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$SizeLimitExceeded : com/ks/utility/file/FileEngineError {
+	public fun <init> (JJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lcom/ks/utility/file/FileEngineError$SizeLimitExceeded;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$SizeLimitExceeded;JJILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$SizeLimitExceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActualBytes ()J
+	public final fun getLimitBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$UnsupportedFormat : com/ks/utility/file/FileEngineError {
+	public fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileType;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/file/FileType;Ljava/lang/String;)Lcom/ks/utility/file/FileEngineError$UnsupportedFormat;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$UnsupportedFormat;Lcom/ks/utility/file/FileType;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$UnsupportedFormat;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getDetectedType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$XxeAttempt : com/ks/utility/file/FileEngineError {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/FileEngineError$XxeAttempt;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$XxeAttempt;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$XxeAttempt;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getEntryPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileEngineError$ZipBomb : com/ks/utility/file/FileEngineError {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)Lcom/ks/utility/file/FileEngineError$ZipBomb;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileEngineError$ZipBomb;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lcom/ks/utility/file/FileEngineError$ZipBomb;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getLimitBytes ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/FileResult {
+}
+
+public final class com/ks/utility/file/FileResult$Failure : com/ks/utility/file/FileResult {
+	public fun <init> (Lcom/ks/utility/file/FileEngineError;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileEngineError;
+	public final fun copy (Lcom/ks/utility/file/FileEngineError;)Lcom/ks/utility/file/FileResult$Failure;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileResult$Failure;Lcom/ks/utility/file/FileEngineError;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcom/ks/utility/file/FileEngineError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileResult$Success : com/ks/utility/file/FileResult {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Object;)Lcom/ks/utility/file/FileResult$Success;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/FileResult$Success;Ljava/lang/Object;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/FileType : java/lang/Enum {
+	public static final field ARCHIVE Lcom/ks/utility/file/FileType;
+	public static final field AUDIO Lcom/ks/utility/file/FileType;
+	public static final field CSV Lcom/ks/utility/file/FileType;
+	public static final field DOC Lcom/ks/utility/file/FileType;
+	public static final field DOCX Lcom/ks/utility/file/FileType;
+	public static final field IMAGE Lcom/ks/utility/file/FileType;
+	public static final field MD Lcom/ks/utility/file/FileType;
+	public static final field PDF Lcom/ks/utility/file/FileType;
+	public static final field TXT Lcom/ks/utility/file/FileType;
+	public static final field UNKNOWN Lcom/ks/utility/file/FileType;
+	public static final field VIDEO Lcom/ks/utility/file/FileType;
+	public static final field XLS Lcom/ks/utility/file/FileType;
+	public static final field XLSX Lcom/ks/utility/file/FileType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/file/FileType;
+	public static fun values ()[Lcom/ks/utility/file/FileType;
+}
+
+public final class com/ks/utility/file/FileTypeDetector {
+	public static final field INSTANCE Lcom/ks/utility/file/FileTypeDetector;
+	public final fun detect (Ljava/nio/file/Path;)Lcom/ks/utility/file/FileDetection;
+	public final fun detect ([BLjava/lang/String;)Lcom/ks/utility/file/FileDetection;
+	public static synthetic fun detect$default (Lcom/ks/utility/file/FileTypeDetector;[BLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/FileDetection;
+	public final fun detectByExtension (Ljava/lang/String;)Lcom/ks/utility/file/FileType;
+}
+
+public final class com/ks/utility/file/TraversedEntry {
+	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;ZZJJ)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun copy (Ljava/nio/file/Path;Ljava/lang/String;ZZJJ)Lcom/ks/utility/file/TraversedEntry;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/TraversedEntry;Ljava/nio/file/Path;Ljava/lang/String;ZZJJILjava/lang/Object;)Lcom/ks/utility/file/TraversedEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLastModifiedEpochMs ()J
+	public final fun getPath ()Ljava/nio/file/Path;
+	public final fun getRelativePath ()Ljava/lang/String;
+	public final fun getSizeBytes ()J
+	public fun hashCode ()I
+	public final fun isDirectory ()Z
+	public final fun isSymbolicLink ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/ChunkCryptoException : java/io/IOException {
+	public fun <init> (Lcom/ks/utility/file/FileEngineError$CryptoError;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileEngineError$CryptoError;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getError ()Lcom/ks/utility/file/FileEngineError$CryptoError;
+}
+
+public final class com/ks/utility/file/crypto/ChunkedAesGcm {
+	public static final field DEFAULT_CHUNK_SIZE I
+	public static final field FILE_ID_BYTES I
+	public static final field HEADER_SIZE I
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/ChunkedAesGcm;
+	public static final field KEY_SIZE_BYTES I
+	public static final field MAGIC Ljava/lang/String;
+	public static final field MAX_CHUNK_SIZE I
+	public static final field MIN_CHUNK_SIZE I
+	public static final field NONCE_SIZE_BYTES I
+	public static final field TAG_SIZE_BYTES I
+	public static final field VERSION I
+	public final fun decryptToBytes (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;J)Lcom/ks/utility/file/FileResult;
+	public final fun decryptToBytes (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;J)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun decryptToBytes$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;JILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun decryptToBytes$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;JILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun encrypt (Ljava/io/InputStream;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
+	public final fun encrypt (Ljava/io/InputStream;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun encrypt$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/io/InputStream;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;IILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun encrypt$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/io/InputStream;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;IILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun encryptBytes ([BLjavax/crypto/SecretKey;I)[B
+	public static synthetic fun encryptBytes$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;[BLjavax/crypto/SecretKey;IILjava/lang/Object;)[B
+	public final fun generateKey ()Ljavax/crypto/SecretKey;
+	public final fun inspectHeader (Ljava/nio/channels/SeekableByteChannel;)Lcom/ks/utility/file/FileResult;
+	public final fun inspectHeader (Ljava/nio/file/Path;)Lcom/ks/utility/file/FileResult;
+	public final fun keyFromBytes ([B)Ljavax/crypto/SecretKey;
+	public final fun openDecryptedChannel (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;Z)Lcom/ks/utility/file/FileResult;
+	public final fun openDecryptedChannel (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun openDecryptedChannel$default (Lcom/ks/utility/file/crypto/ChunkedAesGcm;Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;ZILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun openDecryptedInputStream (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
+	public final fun readRange (Ljava/nio/channels/SeekableByteChannel;Ljavax/crypto/SecretKey;JI)Lcom/ks/utility/file/FileResult;
+	public final fun readRange (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;JI)Lcom/ks/utility/file/FileResult;
+	public final fun unwrapKey ([BLcom/ks/utility/file/crypto/KeyWrapper;)Lcom/ks/utility/file/FileResult;
+	public final fun verify (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
+	public final fun wrapKey (Ljavax/crypto/SecretKey;Lcom/ks/utility/file/crypto/KeyWrapper;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/crypto/DeviceMasterKey {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/DeviceMasterKey;
+	public final fun destroy (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)V
+	public final fun loadOrCreate (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)Ljavax/crypto/SecretKey;
+}
+
+public final class com/ks/utility/file/crypto/DpapiSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/EncryptedFileInfo {
+	public fun <init> (Ljava/nio/file/Path;JJIJ[B)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()I
+	public final fun component5 ()J
+	public final fun component6 ()[B
+	public final fun copy (Ljava/nio/file/Path;JJIJ[B)Lcom/ks/utility/file/crypto/EncryptedFileInfo;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/crypto/EncryptedFileInfo;Ljava/nio/file/Path;JJIJ[BILjava/lang/Object;)Lcom/ks/utility/file/crypto/EncryptedFileInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChunkCount ()J
+	public final fun getChunkSize ()I
+	public final fun getEncryptedSize ()J
+	public final fun getFileId ()[B
+	public final fun getOutputPath ()Ljava/nio/file/Path;
+	public final fun getPlaintextSize ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/EncryptedFileWriter : java/lang/AutoCloseable {
+	public static final field Companion Lcom/ks/utility/file/crypto/EncryptedFileWriter$Companion;
+	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/channels/FileChannel;Ljavax/crypto/SecretKey;Lcom/ks/utility/file/crypto/EncryptedHeader;J[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun finish ()Lcom/ks/utility/file/FileResult;
+	public final fun flush ()V
+	public final fun getBytesWritten ()J
+	public final fun getPartPath ()Ljava/nio/file/Path;
+	public final fun getResumeOffset ()J
+	public final fun getTarget ()Ljava/nio/file/Path;
+	public final fun write (Ljava/io/InputStream;)J
+	public final fun write ([BII)V
+	public static synthetic fun write$default (Lcom/ks/utility/file/crypto/EncryptedFileWriter;[BIIILjava/lang/Object;)V
+}
+
+public final class com/ks/utility/file/crypto/EncryptedFileWriter$Companion {
+	public final fun create (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;I)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun create$default (Lcom/ks/utility/file/crypto/EncryptedFileWriter$Companion;Ljava/nio/file/Path;Ljavax/crypto/SecretKey;IILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun discard (Ljava/nio/file/Path;)Z
+	public final fun partPathFor (Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public final fun resume (Ljava/nio/file/Path;Ljavax/crypto/SecretKey;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/crypto/EncryptedHeader {
+	public fun <init> (IIIJ[B[B)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()[B
+	public final fun component6 ()[B
+	public final fun copy (IIIJ[B[B)Lcom/ks/utility/file/crypto/EncryptedHeader;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/crypto/EncryptedHeader;IIIJ[B[BILjava/lang/Object;)Lcom/ks/utility/file/crypto/EncryptedHeader;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseNonce ()[B
+	public final fun getChunkSize ()I
+	public final fun getFileId ()[B
+	public final fun getFlags ()I
+	public final fun getPlaintextSize ()J
+	public final fun getVersion ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/crypto/KeyWrapper {
+	public abstract fun unwrap ([B)[B
+	public abstract fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/KeychainSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public static final field MAX_VALUE I
+	public static final field TOOL Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/MasterKeyWrapper : com/ks/utility/file/crypto/KeyWrapper {
+	public static final field FORMAT B
+	public static final field NONCE_BYTES I
+	public static final field TAG_BITS I
+	public fun <init> (Ljavax/crypto/SecretKey;[B)V
+	public synthetic fun <init> (Ljavax/crypto/SecretKey;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun unwrap ([B)[B
+	public fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/NoSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/NoSecretStore;
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public abstract interface class com/ks/utility/file/crypto/OsSecretStore {
+	public static final field Companion Lcom/ks/utility/file/crypto/OsSecretStore$Companion;
+	public abstract fun forget (Ljava/lang/String;)V
+	public abstract fun protect ([B)Ljava/lang/String;
+	public abstract fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/OsSecretStore$Companion {
+	public final fun system (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/crypto/OsSecretStore;
+	public static synthetic fun system$default (Lcom/ks/utility/file/crypto/OsSecretStore$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/crypto/OsSecretStore;
+}
+
+public final class com/ks/utility/file/crypto/SecretStoreException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class com/ks/utility/file/crypto/SecretToolRunner {
+	public static final field Companion Lcom/ks/utility/file/crypto/SecretToolRunner$Companion;
+	public abstract fun run (Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/SecretToolRunner$Companion {
+	public final fun getSystem ()Lcom/ks/utility/file/crypto/SecretToolRunner;
+}
+
+public abstract interface class com/ks/utility/file/doc/DocumentBlock {
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$BulletList : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/file/doc/DocumentBlock$BulletList;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$BulletList;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$BulletList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$Heading : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (ILjava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (ILjava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/DocumentBlock$Heading;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$Heading;ILjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$Heading;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()I
+	public final fun getRuns ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$ImageRef : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/doc/DocumentBlock$ImageRef;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$ImageRef;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$ImageRef;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAltText ()Ljava/lang/String;
+	public final fun getRelationshipId ()Ljava/lang/String;
+	public final fun getTargetPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$OrderedList : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/file/doc/DocumentBlock$OrderedList;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$OrderedList;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$OrderedList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$Paragraph : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/DocumentBlock$Paragraph;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$Paragraph;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$Paragraph;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRuns ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentBlock$Table : com/ks/utility/file/doc/DocumentBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/file/doc/DocumentBlock$Table;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentBlock$Table;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentBlock$Table;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRows ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentReadOptions {
+	public static final field Companion Lcom/ks/utility/file/doc/DocumentReadOptions$Companion;
+	public static final field DEFAULT_MAX_BYTES J
+	public static final field DEFAULT_MAX_CELL_CHARS I
+	public static final field DEFAULT_MAX_COLUMNS I
+	public static final field DEFAULT_MAX_COMPRESSION_RATIO D
+	public static final field DEFAULT_MAX_ENTRIES I
+	public static final field DEFAULT_MAX_ROWS I
+	public fun <init> ()V
+	public synthetic fun <init> (JIDIIILjava/nio/charset/Charset;)V
+	public synthetic fun <init> (JIDIIILjava/nio/charset/Charset;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (JIDIIILjava/nio/charset/Charset;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (JIDIIILjava/nio/charset/Charset;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()I
+	public final fun component3 ()D
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()Ljava/nio/charset/Charset;
+	public final fun component8 ()Lkotlin/jvm/functions/Function0;
+	public final fun copy (JIDIIILjava/nio/charset/Charset;Lkotlin/jvm/functions/Function0;)Lcom/ks/utility/file/doc/DocumentReadOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentReadOptions;JIDIIILjava/nio/charset/Charset;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentReadOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCharset ()Ljava/nio/charset/Charset;
+	public final fun getMaxBytes ()J
+	public final fun getMaxCellChars ()I
+	public final fun getMaxColumns ()I
+	public final fun getMaxCompressionRatio ()D
+	public final fun getMaxEntries ()I
+	public final fun getMaxRows ()I
+	public fun hashCode ()I
+	public final fun isCancelled ()Lkotlin/jvm/functions/Function0;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentReadOptions$Companion {
+}
+
+public final class com/ks/utility/file/doc/DocumentReader {
+	public static final field INSTANCE Lcom/ks/utility/file/doc/DocumentReader;
+	public final fun extractSearchableText (Lcom/ks/utility/file/doc/ParsedDocument;)Ljava/lang/String;
+	public final fun extractSearchableText (Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/FileResult;
+	public final fun extractSearchableText ([BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun extractSearchableText$default (Lcom/ks/utility/file/doc/DocumentReader;Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun extractSearchableText$default (Lcom/ks/utility/file/doc/DocumentReader;[BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+	public final fun read (Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun read ([BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun read$default (Lcom/ks/utility/file/doc/DocumentReader;Ljava/nio/file/Path;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun read$default (Lcom/ks/utility/file/doc/DocumentReader;[BLjava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+	public final fun readStream (Ljava/io/InputStream;Lcom/ks/utility/file/FileType;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;)Lcom/ks/utility/file/doc/DocumentResult;
+	public static synthetic fun readStream$default (Lcom/ks/utility/file/doc/DocumentReader;Ljava/io/InputStream;Lcom/ks/utility/file/FileType;Ljava/lang/String;Lcom/ks/utility/file/doc/DocumentReadOptions;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult;
+}
+
+public abstract interface class com/ks/utility/file/doc/DocumentResult {
+}
+
+public final class com/ks/utility/file/doc/DocumentResult$Failure : com/ks/utility/file/doc/DocumentResult {
+	public fun <init> (Lcom/ks/utility/file/FileEngineError;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileEngineError;
+	public final fun copy (Lcom/ks/utility/file/FileEngineError;)Lcom/ks/utility/file/doc/DocumentResult$Failure;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentResult$Failure;Lcom/ks/utility/file/FileEngineError;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcom/ks/utility/file/FileEngineError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentResult$Success : com/ks/utility/file/doc/DocumentResult {
+	public fun <init> (Lcom/ks/utility/file/doc/ParsedDocument;)V
+	public final fun component1 ()Lcom/ks/utility/file/doc/ParsedDocument;
+	public final fun copy (Lcom/ks/utility/file/doc/ParsedDocument;)Lcom/ks/utility/file/doc/DocumentResult$Success;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentResult$Success;Lcom/ks/utility/file/doc/ParsedDocument;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDocument ()Lcom/ks/utility/file/doc/ParsedDocument;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/DocumentResult$UnsupportedLegacyFormat : com/ks/utility/file/doc/DocumentResult {
+	public fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileType;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/file/FileType;Ljava/lang/String;)Lcom/ks/utility/file/doc/DocumentResult$UnsupportedLegacyFormat;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/DocumentResult$UnsupportedLegacyFormat;Lcom/ks/utility/file/FileType;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/DocumentResult$UnsupportedLegacyFormat;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExtension ()Ljava/lang/String;
+	public final fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/EmbeddedImageMeta {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;J)Lcom/ks/utility/file/doc/EmbeddedImageMeta;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/EmbeddedImageMeta;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcom/ks/utility/file/doc/EmbeddedImageMeta;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContentType ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getSizeBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/ListItem {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/ListItem;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/ListItem;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/ListItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/doc/MarkdownBlock {
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$BlockQuote : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/file/doc/MarkdownBlock$BlockQuote;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$BlockQuote;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$BlockQuote;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlocks ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$BulletList : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcom/ks/utility/file/doc/MarkdownBlock$BulletList;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$BulletList;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$BulletList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$CodeFence : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/doc/MarkdownBlock$CodeFence;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$CodeFence;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$CodeFence;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getLanguage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$Heading : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (ILjava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (ILjava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/MarkdownBlock$Heading;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$Heading;ILjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$Heading;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public final fun getLevel ()I
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$OrderedList : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (ILjava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (ILjava/util/List;)Lcom/ks/utility/file/doc/MarkdownBlock$OrderedList;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$OrderedList;ILjava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$OrderedList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public final fun getStart ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$Paragraph : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/MarkdownBlock$Paragraph;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$Paragraph;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$Paragraph;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$Table : com/ks/utility/file/doc/MarkdownBlock {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lcom/ks/utility/file/doc/MarkdownBlock$Table;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownBlock$Table;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownBlock$Table;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlignments ()Ljava/util/List;
+	public final fun getHeaders ()Ljava/util/List;
+	public final fun getRows ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownBlock$ThematicBreak : com/ks/utility/file/doc/MarkdownBlock {
+	public static final field INSTANCE Lcom/ks/utility/file/doc/MarkdownBlock$ThematicBreak;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/MarkdownDocument : com/ks/utility/file/doc/ParsedDocument {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Lcom/ks/utility/file/doc/MarkdownDocument;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/MarkdownDocument;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/doc/MarkdownDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlocks ()Ljava/util/List;
+	public final fun getRawText ()Ljava/lang/String;
+	public fun getTitle ()Ljava/lang/String;
+	public fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/doc/ParsedDocument {
+	public abstract fun getTitle ()Ljava/lang/String;
+	public abstract fun getType ()Lcom/ks/utility/file/FileType;
+}
+
+public final class com/ks/utility/file/doc/PlainTextDocument : com/ks/utility/file/doc/ParsedDocument {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;IJ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;IJ)Lcom/ks/utility/file/doc/PlainTextDocument;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/PlainTextDocument;Ljava/lang/String;Ljava/lang/String;IJILjava/lang/Object;)Lcom/ks/utility/file/doc/PlainTextDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getByteCount ()J
+	public final fun getLineCount ()I
+	public final fun getText ()Ljava/lang/String;
+	public fun getTitle ()Ljava/lang/String;
+	public fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/RichDocument : com/ks/utility/file/doc/ParsedDocument {
+	public fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileType;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Z
+	public final fun copy (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Lcom/ks/utility/file/doc/RichDocument;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/RichDocument;Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcom/ks/utility/file/doc/RichDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlocks ()Ljava/util/List;
+	public final fun getEmbeddedImages ()Ljava/util/List;
+	public final fun getHasIgnoredMacros ()Z
+	public fun getTitle ()Ljava/lang/String;
+	public fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/SheetTable {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Lcom/ks/utility/file/doc/SheetTable;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/SheetTable;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcom/ks/utility/file/doc/SheetTable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeaders ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRows ()Ljava/util/List;
+	public final fun getTruncated ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/TableAlignment : java/lang/Enum {
+	public static final field CENTER Lcom/ks/utility/file/doc/TableAlignment;
+	public static final field LEFT Lcom/ks/utility/file/doc/TableAlignment;
+	public static final field NONE Lcom/ks/utility/file/doc/TableAlignment;
+	public static final field RIGHT Lcom/ks/utility/file/doc/TableAlignment;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/file/doc/TableAlignment;
+	public static fun values ()[Lcom/ks/utility/file/doc/TableAlignment;
+}
+
+public final class com/ks/utility/file/doc/TableDocument : com/ks/utility/file/doc/ParsedDocument {
+	public fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/file/FileType;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;)Lcom/ks/utility/file/doc/TableDocument;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/TableDocument;Lcom/ks/utility/file/FileType;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/file/doc/TableDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPrimarySheet ()Lcom/ks/utility/file/doc/SheetTable;
+	public final fun getSheets ()Ljava/util/List;
+	public fun getTitle ()Ljava/lang/String;
+	public fun getType ()Lcom/ks/utility/file/FileType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/doc/TextSpan {
+}
+
+public final class com/ks/utility/file/doc/TextSpan$Link : com/ks/utility/file/doc/TextSpan {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Z)Lcom/ks/utility/file/doc/TextSpan$Link;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/TextSpan$Link;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcom/ks/utility/file/doc/TextSpan$Link;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDestination ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isSafeScheme ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/doc/TextSpan$Text : com/ks/utility/file/doc/TextSpan {
+	public fun <init> (Ljava/lang/String;ZZZZ)V
+	public synthetic fun <init> (Ljava/lang/String;ZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;ZZZZ)Lcom/ks/utility/file/doc/TextSpan$Text;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/doc/TextSpan$Text;Ljava/lang/String;ZZZZILjava/lang/Object;)Lcom/ks/utility/file/doc/TextSpan$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBold ()Z
+	public final fun getCode ()Z
+	public final fun getItalic ()Z
+	public final fun getStrikethrough ()Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/pdf/PdfDocument : java/lang/AutoCloseable {
+	public abstract fun close ()V
+	public abstract fun getPageCount ()I
+	public abstract fun pageSize (I)Lcom/ks/utility/file/pdf/PdfPageSize;
+	public abstract fun renderPage (II)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/pdf/PdfEngine {
+	public static final field INSTANCE Lcom/ks/utility/file/pdf/PdfEngine;
+	public final fun desktop ()Lcom/ks/utility/file/pdf/PdfRenderer;
+	public final fun thumbnail (Lcom/ks/utility/file/pdf/PdfRenderer;Lcom/ks/utility/file/pdf/PdfSource;ILcom/ks/utility/file/pdf/PdfLimits;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun thumbnail$default (Lcom/ks/utility/file/pdf/PdfEngine;Lcom/ks/utility/file/pdf/PdfRenderer;Lcom/ks/utility/file/pdf/PdfSource;ILcom/ks/utility/file/pdf/PdfLimits;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/pdf/PdfFailureReason : java/lang/Enum {
+	public static final field CLOSED Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field PAGE_OUT_OF_RANGE Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field PASSWORD_PROTECTED Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field RENDERER_UNAVAILABLE Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field RENDER_FAILED Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field RENDER_TOO_LARGE Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field TIMEOUT Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static final field TOO_MANY_PAGES Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/file/pdf/PdfFailureReason;
+	public static fun values ()[Lcom/ks/utility/file/pdf/PdfFailureReason;
+}
+
+public final class com/ks/utility/file/pdf/PdfLimits {
+	public fun <init> ()V
+	public fun <init> (JIJIJJ)V
+	public synthetic fun <init> (JIJIJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()I
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun copy (JIJIJJ)Lcom/ks/utility/file/pdf/PdfLimits;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/pdf/PdfLimits;JIJIJJILjava/lang/Object;)Lcom/ks/utility/file/pdf/PdfLimits;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxBytes ()J
+	public final fun getMaxPages ()I
+	public final fun getMaxRenderDimension ()I
+	public final fun getMaxRenderPixels ()J
+	public final fun getOpenTimeoutMillis ()J
+	public final fun getRenderTimeoutMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/pdf/PdfPageImage {
+	public fun <init> (II[B)V
+	public final fun getHeightPx ()I
+	public final fun getPng ()[B
+	public final fun getWidthPx ()I
+}
+
+public final class com/ks/utility/file/pdf/PdfPageSize {
+	public fun <init> (FF)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun copy (FF)Lcom/ks/utility/file/pdf/PdfPageSize;
+	public static synthetic fun copy$default (Lcom/ks/utility/file/pdf/PdfPageSize;FFILjava/lang/Object;)Lcom/ks/utility/file/pdf/PdfPageSize;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeightPoints ()F
+	public final fun getWidthPoints ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/file/pdf/PdfRenderer {
+	public abstract fun getPlatform ()Ljava/lang/String;
+	public abstract fun isAvailable ()Z
+	public abstract fun open (Lcom/ks/utility/file/pdf/PdfSource;Lcom/ks/utility/file/pdf/PdfLimits;)Lcom/ks/utility/file/FileResult;
+	public static synthetic fun open$default (Lcom/ks/utility/file/pdf/PdfRenderer;Lcom/ks/utility/file/pdf/PdfSource;Lcom/ks/utility/file/pdf/PdfLimits;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/pdf/PdfRenderer$DefaultImpls {
+	public static synthetic fun open$default (Lcom/ks/utility/file/pdf/PdfRenderer;Lcom/ks/utility/file/pdf/PdfSource;Lcom/ks/utility/file/pdf/PdfLimits;ILjava/lang/Object;)Lcom/ks/utility/file/FileResult;
+}
+
+public final class com/ks/utility/file/pdf/PdfSafety {
+	public static final field HEADER_SEARCH_BYTES I
+	public static final field INSTANCE Lcom/ks/utility/file/pdf/PdfSafety;
+	public final fun preflight ([BJLcom/ks/utility/file/pdf/PdfLimits;)Lcom/ks/utility/file/FileEngineError;
+	public final fun renderSize (Lcom/ks/utility/file/pdf/PdfPageSize;ILcom/ks/utility/file/pdf/PdfLimits;)Lcom/ks/utility/file/FileResult;
+}
+
+public abstract interface class com/ks/utility/file/pdf/PdfSource {
+}
+
+public final class com/ks/utility/file/pdf/PdfSource$Bytes : com/ks/utility/file/pdf/PdfSource {
+	public fun <init> ([B)V
+	public final fun getBytes ()[B
+}
+
+public final class com/ks/utility/file/pdf/PdfSource$File : com/ks/utility/file/pdf/PdfSource {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public final fun getPath ()Ljava/nio/file/Path;
+}
+

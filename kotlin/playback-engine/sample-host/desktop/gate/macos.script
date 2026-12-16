@@ -1,0 +1,65 @@
+# The macOS device gate (specs/playback-contract.md, "Device gate before a tag"): the real
+# MacVideoLayer in a real window, a local server that delays every answer, and the colours each
+# item's first tagged picture carried (jvl_first_tag). One step per line; any failed expectation
+# makes the exit code 1.
+delay 150
+
+# (Each item's first picture is the first tagged after its own format callback, so the pictures of the item before it do not count.)
+# 1. A delayed HDR10 stream: playing starts at once, its first picture is PQ.
+reset
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4
+
+# 2. Then an SDR stream: no HDR from the item before on its first picture.
+reset
+open http sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+
+# 3. Three rapid switches, nothing waited for between the opens.
+# 3a. stream (slow) -> local file: the slow HDR stream's late answer must not reach the file.
+delay 800
+reset
+open http hdr10.mp4
+open file sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+# 3b. local file -> stream: an HDR stream right after an SDR file.
+delay 150
+reset
+open file sdr-faststart.mp4
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4
+# 3c. HDR file -> SDR stream (slow): the item before must not tag the new one's picture.
+delay 800
+reset
+open file hdr10.mp4
+wait-picture 30000
+expect-first hdr
+reset
+open http sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+
+# 4. stop() in the middle of the colour read: nothing plays afterwards, nothing crashes.
+delay 800
+open http hdr10.mp4
+wait 200
+stop
+expect-no-pictures 2500
+expect-idle
+
+# 5. The next open after a stop works, with its own colours.
+delay 150
+reset
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4

@@ -1,0 +1,3 @@
+{"schema":"ks-media-probe/1","file":"mkv-av1-hdr10.mkv","ok":true,"container":"MATROSKA","brand":"matroska","durationUs":1000000,"sizeBytes":7092,"title":null,"writingApp":"Lavf","layoutIssues":[],"tracks":[
+  {"id":1,"type":"VIDEO","codec":"AV1","codecTag":"V_AV1","language":null,"name":null,"default":false,"forced":false,"durationUs":1000000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":{"width":128,"height":96,"displayWidth":128,"displayHeight":96,"frameRate":12.000000048,"bitDepth":10,"hdr":"HDR10","colour":{"primaries":9,"transfer":16,"matrix":9,"fullRange":false,"masteringDisplay":true,"maxCll":1000,"maxFall":400},"dolbyVision":null},"audio":null}
+]}

@@ -1,0 +1,131 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "webm-vp9-opus.webm",
+  "kind": "valid",
+  "size": 13376,
+  "sha256": "d9c95359ff6876b9be9b0a205611df4294afdfe32521f1720d6a7e7fc1efbbcf",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "webm",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info",
+      "Tracks",
+      "Tags",
+      "Cluster",
+      "Cues"
+    ],
+    "clusterCount": 2,
+    "tracksBeforeFirstCluster": true,
+    "segmentSizeKnown": true,
+    "codecIds": [
+      {
+        "trackNumber": 1,
+        "codecId": "V_VP9"
+      },
+      {
+        "trackNumber": 2,
+        "codecId": "A_OPUS"
+      }
+    ]
+  },
+  "container": {
+    "kind": "webm",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1008000,
+    "startTimeUs": 0,
+    "trackCount": 2
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "vp9",
+      "codecTag": null,
+      "containerCodecId": "V_VP9",
+      "profile": "Profile 0",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 8359,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 917000,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "opus",
+      "codecTag": null,
+      "containerCodecId": "A_OPUS",
+      "profile": null,
+      "level": null,
+      "durationUs": 1008000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 51,
+      "keyframeCount": 51,
+      "payloadBytes": 3932,
+      "firstTimestampUs": -7000,
+      "lastTimestampUs": 994000,
+      "audio": {
+        "sampleRate": 48000,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

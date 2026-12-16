@@ -1,0 +1,49 @@
+# The Windows device gate (the Canvas path: no native layer; the picture's colours are those of its layout).
+# Same steps as macos.script, judged by the first drawn picture's colours (the layout's transfer).
+delay 150
+reset
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4
+reset
+open http sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+delay 800
+reset
+open http hdr10.mp4
+open file sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+delay 150
+reset
+open file sdr-faststart.mp4
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4
+delay 800
+reset
+open file hdr10.mp4
+wait-picture 30000
+expect-first hdr
+reset
+open http sdr-faststart.mp4
+wait-picture 30000
+expect-first sdr
+expect-playing sdr-faststart.mp4
+delay 800
+open http hdr10.mp4
+wait 200
+stop
+expect-no-pictures 2500
+expect-idle
+delay 150
+reset
+open http hdr10.mp4
+wait-picture 30000
+expect-first hdr
+expect-playing hdr10.mp4

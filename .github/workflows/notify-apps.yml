@@ -1,0 +1,105 @@
+name: Tell the apps about a new tag
+
+# When a ks-utility tag is pushed, affected app repositories get a repository_dispatch
+# "ks-utility-released", which starts their ks-utility-bump.yml (specs/release-workflow.md,
+# "Moving to the newest ks-utility"). Path-aware filtering (typescript/tools/affected-apps.mjs)
+# avoids launching redundant CI bumps on unrelated apps (e.g. Tauri apps on a playback-engine tag);
+# every app's daily cron remains a safety net, and workflow_dispatch can notify all apps anytime.
+# A tag is compared with the stable tag just below it, and a tag that is not the newest is announced
+# as historical: the apps still move to the newest tag, never to the announced one.
+# It needs the secret KS_APPS_DISPATCH_TOKEN (Contents: read and write on the app repositories).
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to announce (empty: newest v* tag)."
+        required: false
+        default: ""
+        type: string
+      all:
+        description: "Notify every app regardless of what changed."
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Which apps changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.which.outputs.tag }}
+      newest: ${{ steps.which.outputs.newest }}
+      mode: ${{ steps.which.outputs.mode }}
+      apps: ${{ steps.which.outputs.apps }}
+      repos: ${{ steps.which.outputs.repos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      # typescript/tools/notify-plan.mjs (AST-028, KU-049): the tag, the release it is compared with
+      # (the highest stable tag BELOW it, so a retry for an old tag never looks at a newer one), the
+      # affected apps, and whether this is the newest tag or a historical notification.
+      - name: Determine affected apps
+        id: which
+        env:
+          KS_EVENT: ${{ github.event_name }}
+          KS_REF: ${{ github.ref_name }}
+          KS_INPUT_TAG: ${{ inputs.tag }}
+          KS_ALL: ${{ inputs.all }}
+        run: node typescript/tools/notify-plan.mjs
+
+  notify:
+    name: Notify ${{ matrix.app }}
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      fail-fast: false
+      # One app a minute: told all at once, nine moves start together, share Maven Central's rate
+      # limit (429) and queue for the same few macOS runners (KU-077).
+      max-parallel: 1
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+    steps:
+      - name: repository_dispatch
+        env:
+          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          KS_APP: ${{ matrix.app }}
+          KS_REPO: ${{ fromJSON(needs.plan.outputs.repos)[matrix.app] }}
+          KS_TAG: ${{ needs.plan.outputs.tag }}
+          KS_NEWEST: ${{ needs.plan.outputs.newest }}
+          KS_MODE: ${{ needs.plan.outputs.mode }}
+          KS_INDEX: ${{ strategy.job-index }}
+          KS_TOTAL: ${{ strategy.job-total }}
+        run: |
+          repo="${KS_REPO:-$GITHUB_REPOSITORY_OWNER/$KS_APP}"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $repo moves to $KS_TAG on its daily run."
+            exit 0
+          fi
+          # `historical` is true when the tag is not the newest: an announcement of an old release.
+          # The app's move always goes to the newest tag (ks-utility-bump.yml never reads the tag from here).
+          historical=false; [ "$KS_MODE" = historical ] && historical=true
+          if ! out=$(gh api "repos/$repo/dispatches" -f event_type=ks-utility-released -f "client_payload[tag]=$KS_TAG" -f "client_payload[newest]=$KS_NEWEST" -f "client_payload[historical]=$historical" 2>&1); then
+            if [ "${repo%%/*}" != "$GITHUB_REPOSITORY_OWNER" ] && printf '%s' "$out" | grep -qiE '403|404|Resource not accessible|Not Found'; then
+              echo "::warning::Cannot dispatch to external owner repository $repo ($out); it moves to $KS_TAG on its daily run."
+              exit 0
+            fi
+            echo "::error::Failed to notify $repo: $out"
+            exit 1
+          fi
+          echo "Told $repo about $KS_TAG (newest: $KS_NEWEST, historical: $historical)."
+          [ "$((KS_INDEX + 1))" -ge "$KS_TOTAL" ] || sleep 60

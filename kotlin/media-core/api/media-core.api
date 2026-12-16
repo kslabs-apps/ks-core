@@ -1,0 +1,354 @@
+public final class com/ks/utility/media/AudioInfo {
+	public final fun getBitDepth ()Ljava/lang/Integer;
+	public final fun getChannels ()Ljava/lang/Integer;
+	public final fun getSampleRate ()Ljava/lang/Integer;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/media/ByteSource : java/io/Closeable {
+	public static final field Companion Lcom/ks/utility/media/ByteSource$Companion;
+	public static final field UNKNOWN_SIZE J
+	public fun close ()V
+	public abstract fun getSize ()J
+	public static fun of ([B)Lcom/ks/utility/media/ByteSource;
+	public static fun of ([BI)Lcom/ks/utility/media/ByteSource;
+	public static fun of ([BII)Lcom/ks/utility/media/ByteSource;
+	public static fun open (Ljava/io/File;)Lcom/ks/utility/media/ByteSource;
+	public static fun ranged (JLcom/ks/utility/media/RangeFetcher;)Lcom/ks/utility/media/ByteSource;
+	public static fun ranged (JLcom/ks/utility/media/RangeFetcher;I)Lcom/ks/utility/media/ByteSource;
+	public static fun ranged (JLcom/ks/utility/media/RangeFetcher;II)Lcom/ks/utility/media/ByteSource;
+	public abstract fun read (J[BII)I
+}
+
+public final class com/ks/utility/media/ByteSource$Companion {
+	public static final field UNKNOWN_SIZE J
+	public final fun of ([B)Lcom/ks/utility/media/ByteSource;
+	public final fun of ([BI)Lcom/ks/utility/media/ByteSource;
+	public final fun of ([BII)Lcom/ks/utility/media/ByteSource;
+	public static synthetic fun of$default (Lcom/ks/utility/media/ByteSource$Companion;[BIIILjava/lang/Object;)Lcom/ks/utility/media/ByteSource;
+	public final fun open (Ljava/io/File;)Lcom/ks/utility/media/ByteSource;
+	public final fun ranged (JLcom/ks/utility/media/RangeFetcher;)Lcom/ks/utility/media/ByteSource;
+	public final fun ranged (JLcom/ks/utility/media/RangeFetcher;I)Lcom/ks/utility/media/ByteSource;
+	public final fun ranged (JLcom/ks/utility/media/RangeFetcher;II)Lcom/ks/utility/media/ByteSource;
+	public static synthetic fun ranged$default (Lcom/ks/utility/media/ByteSource$Companion;JLcom/ks/utility/media/RangeFetcher;IIILjava/lang/Object;)Lcom/ks/utility/media/ByteSource;
+}
+
+public final class com/ks/utility/media/ByteSource$DefaultImpls {
+	public static fun close (Lcom/ks/utility/media/ByteSource;)V
+}
+
+public final class com/ks/utility/media/ByteSourceKt {
+	public static final fun slice (Lcom/ks/utility/media/ByteSource;JJ)Lcom/ks/utility/media/ByteSource;
+}
+
+public final class com/ks/utility/media/CodecId : java/lang/Enum {
+	public static final field AAC Lcom/ks/utility/media/CodecId;
+	public static final field AC3 Lcom/ks/utility/media/CodecId;
+	public static final field ALAC Lcom/ks/utility/media/CodecId;
+	public static final field ASS Lcom/ks/utility/media/CodecId;
+	public static final field AV1 Lcom/ks/utility/media/CodecId;
+	public static final field DTS Lcom/ks/utility/media/CodecId;
+	public static final field DVB_SUBTITLE Lcom/ks/utility/media/CodecId;
+	public static final field EAC3 Lcom/ks/utility/media/CodecId;
+	public static final field EIA_608 Lcom/ks/utility/media/CodecId;
+	public static final field FLAC Lcom/ks/utility/media/CodecId;
+	public static final field H264 Lcom/ks/utility/media/CodecId;
+	public static final field HEVC Lcom/ks/utility/media/CodecId;
+	public static final field MJPEG Lcom/ks/utility/media/CodecId;
+	public static final field MOV_TEXT Lcom/ks/utility/media/CodecId;
+	public static final field MP2 Lcom/ks/utility/media/CodecId;
+	public static final field MP3 Lcom/ks/utility/media/CodecId;
+	public static final field MPEG1_VIDEO Lcom/ks/utility/media/CodecId;
+	public static final field MPEG2_VIDEO Lcom/ks/utility/media/CodecId;
+	public static final field MPEG4_VIDEO Lcom/ks/utility/media/CodecId;
+	public static final field OPUS Lcom/ks/utility/media/CodecId;
+	public static final field PCM Lcom/ks/utility/media/CodecId;
+	public static final field PGS Lcom/ks/utility/media/CodecId;
+	public static final field PRORES Lcom/ks/utility/media/CodecId;
+	public static final field SSA Lcom/ks/utility/media/CodecId;
+	public static final field SUBRIP Lcom/ks/utility/media/CodecId;
+	public static final field THEORA Lcom/ks/utility/media/CodecId;
+	public static final field TRUEHD Lcom/ks/utility/media/CodecId;
+	public static final field TTML Lcom/ks/utility/media/CodecId;
+	public static final field UNKNOWN Lcom/ks/utility/media/CodecId;
+	public static final field VC1 Lcom/ks/utility/media/CodecId;
+	public static final field VOBSUB Lcom/ks/utility/media/CodecId;
+	public static final field VORBIS Lcom/ks/utility/media/CodecId;
+	public static final field VP8 Lcom/ks/utility/media/CodecId;
+	public static final field VP9 Lcom/ks/utility/media/CodecId;
+	public static final field WEBVTT Lcom/ks/utility/media/CodecId;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getType ()Lcom/ks/utility/media/TrackType;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/CodecId;
+	public static fun values ()[Lcom/ks/utility/media/CodecId;
+}
+
+public final class com/ks/utility/media/ColourInfo {
+	public static final field Companion Lcom/ks/utility/media/ColourInfo$Companion;
+	public static final field TRANSFER_HLG I
+	public static final field TRANSFER_PQ I
+	public final fun getFullRange ()Ljava/lang/Boolean;
+	public final fun getMasteringDisplay ()Z
+	public final fun getMatrix ()Ljava/lang/Integer;
+	public final fun getMaxCll ()Ljava/lang/Integer;
+	public final fun getMaxFall ()Ljava/lang/Integer;
+	public final fun getPrimaries ()Ljava/lang/Integer;
+	public final fun getTransfer ()Ljava/lang/Integer;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/ColourInfo$Companion {
+}
+
+public final class com/ks/utility/media/ContainerFormat : java/lang/Enum {
+	public static final field ADTS Lcom/ks/utility/media/ContainerFormat;
+	public static final field ASF Lcom/ks/utility/media/ContainerFormat;
+	public static final field AVI Lcom/ks/utility/media/ContainerFormat;
+	public static final field FLAC Lcom/ks/utility/media/ContainerFormat;
+	public static final field FLV Lcom/ks/utility/media/ContainerFormat;
+	public static final field M2TS Lcom/ks/utility/media/ContainerFormat;
+	public static final field M4A Lcom/ks/utility/media/ContainerFormat;
+	public static final field MATROSKA Lcom/ks/utility/media/ContainerFormat;
+	public static final field MOV Lcom/ks/utility/media/ContainerFormat;
+	public static final field MP3 Lcom/ks/utility/media/ContainerFormat;
+	public static final field MP4 Lcom/ks/utility/media/ContainerFormat;
+	public static final field MPEG_TS Lcom/ks/utility/media/ContainerFormat;
+	public static final field OGG Lcom/ks/utility/media/ContainerFormat;
+	public static final field UNKNOWN Lcom/ks/utility/media/ContainerFormat;
+	public static final field WAV Lcom/ks/utility/media/ContainerFormat;
+	public static final field WEBM Lcom/ks/utility/media/ContainerFormat;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getReadable ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/ContainerFormat;
+	public static fun values ()[Lcom/ks/utility/media/ContainerFormat;
+}
+
+public final class com/ks/utility/media/DolbyVisionConfig {
+	public final fun getBaseLayerCompatibility ()I
+	public final fun getBaseLayerPresent ()Z
+	public final fun getEnhancementLayerPresent ()Z
+	public final fun getLevel ()I
+	public final fun getProfile ()I
+	public final fun getRpuPresent ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/HdrFormat : java/lang/Enum {
+	public static final field DOLBY_VISION Lcom/ks/utility/media/HdrFormat;
+	public static final field HDR10 Lcom/ks/utility/media/HdrFormat;
+	public static final field HLG Lcom/ks/utility/media/HdrFormat;
+	public static final field SDR Lcom/ks/utility/media/HdrFormat;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/HdrFormat;
+	public static fun values ()[Lcom/ks/utility/media/HdrFormat;
+}
+
+public final class com/ks/utility/media/LayoutIssue : java/lang/Enum {
+	public static final field CHAINED_SEEK_HEAD Lcom/ks/utility/media/LayoutIssue;
+	public static final field ENCRYPTED Lcom/ks/utility/media/LayoutIssue;
+	public static final field FRAGMENTED Lcom/ks/utility/media/LayoutIssue;
+	public static final field MOOV_AT_END Lcom/ks/utility/media/LayoutIssue;
+	public static final field NO_CUES Lcom/ks/utility/media/LayoutIssue;
+	public static final field TRACKS_AFTER_CLUSTERS Lcom/ks/utility/media/LayoutIssue;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/LayoutIssue;
+	public static fun values ()[Lcom/ks/utility/media/LayoutIssue;
+}
+
+public final class com/ks/utility/media/MediaError {
+	public final fun getContainer ()Lcom/ks/utility/media/ContainerFormat;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPosition ()J
+	public final fun getReason ()Lcom/ks/utility/media/MediaError$Reason;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/MediaError$Reason : java/lang/Enum {
+	public static final field IO Lcom/ks/utility/media/MediaError$Reason;
+	public static final field LIMIT_EXCEEDED Lcom/ks/utility/media/MediaError$Reason;
+	public static final field MALFORMED Lcom/ks/utility/media/MediaError$Reason;
+	public static final field TRUNCATED Lcom/ks/utility/media/MediaError$Reason;
+	public static final field UNKNOWN_FORMAT Lcom/ks/utility/media/MediaError$Reason;
+	public static final field UNSUPPORTED_CONTAINER Lcom/ks/utility/media/MediaError$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/MediaError$Reason;
+	public static fun values ()[Lcom/ks/utility/media/MediaError$Reason;
+}
+
+public final class com/ks/utility/media/MediaInfo {
+	public final fun getBitRate ()Ljava/lang/Long;
+	public final fun getBrand ()Ljava/lang/String;
+	public final fun getContainer ()Lcom/ks/utility/media/ContainerFormat;
+	public final fun getDurationUs ()Ljava/lang/Long;
+	public final fun getLayoutIssues ()Ljava/util/Set;
+	public final fun getSizeBytes ()J
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getTracks ()Ljava/util/List;
+	public final fun getWritingApp ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+	public final fun tracks (Lcom/ks/utility/media/TrackType;)Ljava/util/List;
+}
+
+public final class com/ks/utility/media/MediaLimits {
+	public static final field Companion Lcom/ks/utility/media/MediaLimits$Companion;
+	public static final field DEFAULT Lcom/ks/utility/media/MediaLimits;
+	public fun <init> ()V
+	public fun <init> (I)V
+	public fun <init> (II)V
+	public fun <init> (III)V
+	public fun <init> (IIII)V
+	public fun <init> (IIIII)V
+	public fun <init> (IIIIIJ)V
+	public fun <init> (IIIIIJJ)V
+	public synthetic fun <init> (IIIIIJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getMaxElementBytes ()I
+	public final fun getMaxElements ()I
+	public final fun getMaxNestingDepth ()I
+	public final fun getMaxSampleCount ()J
+	public final fun getMaxSeekHeads ()I
+	public final fun getMaxTotalAllocationBytes ()J
+	public final fun getMaxTracks ()I
+}
+
+public final class com/ks/utility/media/MediaLimits$Companion {
+}
+
+public final class com/ks/utility/media/MediaProbe {
+	public static final field INSTANCE Lcom/ks/utility/media/MediaProbe;
+	public static final fun detect (Lcom/ks/utility/media/ByteSource;)Lcom/ks/utility/media/ContainerFormat;
+	public static final fun probe (Lcom/ks/utility/media/ByteSource;)Lcom/ks/utility/media/ProbeResult;
+	public static final fun probe (Lcom/ks/utility/media/ByteSource;Lcom/ks/utility/media/MediaLimits;)Lcom/ks/utility/media/ProbeResult;
+	public static final fun probe (Ljava/io/File;)Lcom/ks/utility/media/ProbeResult;
+	public static final fun probe (Ljava/io/File;Lcom/ks/utility/media/MediaLimits;)Lcom/ks/utility/media/ProbeResult;
+	public static synthetic fun probe$default (Lcom/ks/utility/media/ByteSource;Lcom/ks/utility/media/MediaLimits;ILjava/lang/Object;)Lcom/ks/utility/media/ProbeResult;
+	public static synthetic fun probe$default (Ljava/io/File;Lcom/ks/utility/media/MediaLimits;ILjava/lang/Object;)Lcom/ks/utility/media/ProbeResult;
+}
+
+public abstract class com/ks/utility/media/ProbeResult {
+	public final fun infoOrNull ()Lcom/ks/utility/media/MediaInfo;
+}
+
+public final class com/ks/utility/media/ProbeResult$Failure : com/ks/utility/media/ProbeResult {
+	public final fun getError ()Lcom/ks/utility/media/MediaError;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/ProbeResult$Success : com/ks/utility/media/ProbeResult {
+	public final fun getInfo ()Lcom/ks/utility/media/MediaInfo;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/media/RangeFetcher {
+	public abstract fun fetch (JI)[B
+}
+
+public final class com/ks/utility/media/TrackInfo {
+	public final fun getAudio ()Lcom/ks/utility/media/AudioInfo;
+	public final fun getBitRate ()Ljava/lang/Long;
+	public final fun getCodec ()Lcom/ks/utility/media/CodecId;
+	public final fun getCodecTag ()Ljava/lang/String;
+	public final fun getDurationUs ()Ljava/lang/Long;
+	public final fun getEncrypted ()Z
+	public final fun getId ()J
+	public final fun getLanguage ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getSampleCount ()Ljava/lang/Long;
+	public final fun getSizeBytes ()Ljava/lang/Long;
+	public final fun getType ()Lcom/ks/utility/media/TrackType;
+	public final fun getVideo ()Lcom/ks/utility/media/VideoInfo;
+	public final fun isDefault ()Z
+	public final fun isForced ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/TrackType : java/lang/Enum {
+	public static final field AUDIO Lcom/ks/utility/media/TrackType;
+	public static final field OTHER Lcom/ks/utility/media/TrackType;
+	public static final field SUBTITLE Lcom/ks/utility/media/TrackType;
+	public static final field VIDEO Lcom/ks/utility/media/TrackType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/TrackType;
+	public static fun values ()[Lcom/ks/utility/media/TrackType;
+}
+
+public final class com/ks/utility/media/VideoInfo {
+	public final fun getBitDepth ()Ljava/lang/Integer;
+	public final fun getColour ()Lcom/ks/utility/media/ColourInfo;
+	public final fun getDisplayHeight ()I
+	public final fun getDisplayWidth ()I
+	public final fun getDolbyVision ()Lcom/ks/utility/media/DolbyVisionConfig;
+	public final fun getFrameRate ()Ljava/lang/Double;
+	public final fun getHdr ()Lcom/ks/utility/media/HdrFormat;
+	public final fun getHeight ()I
+	public final fun getWidth ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/matroska/CuesSearch {
+	public fun <init> (Lcom/ks/utility/media/matroska/SeekHeads$Head;J)V
+	public final fun getCues ()Ljava/lang/Long;
+	public final fun getNext ()Ljava/lang/Long;
+	public final fun read ([B)V
+	public final fun read ([BI)V
+	public static synthetic fun read$default (Lcom/ks/utility/media/matroska/CuesSearch;[BIILjava/lang/Object;)V
+}
+
+public final class com/ks/utility/media/matroska/MatroskaLayout {
+	public static final field INSTANCE Lcom/ks/utility/media/matroska/MatroskaLayout;
+	public static final fun tracksLayout (Lcom/ks/utility/media/ByteSource;)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static final fun tracksLayout (Lcom/ks/utility/media/ByteSource;Lcom/ks/utility/media/MediaLimits;)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static final fun tracksLayout (Ljava/io/File;)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static synthetic fun tracksLayout$default (Lcom/ks/utility/media/ByteSource;Lcom/ks/utility/media/MediaLimits;ILjava/lang/Object;)Lcom/ks/utility/media/matroska/TracksLayout;
+}
+
+public final class com/ks/utility/media/matroska/SeekHeads {
+	public static final field CUES J
+	public static final field EBML J
+	public static final field HEAD_BYTES I
+	public static final field INSTANCE Lcom/ks/utility/media/matroska/SeekHeads;
+	public static final field MAX_HOPS I
+	public static final field SEEK J
+	public static final field SEEK_HEAD J
+	public static final field SEEK_HEAD_BYTES I
+	public static final field SEEK_ID J
+	public static final field SEEK_POSITION J
+	public static final field SEGMENT J
+	public static final field TRACKS J
+	public static final fun head ([B)Lcom/ks/utility/media/matroska/SeekHeads$Head;
+	public static final fun head ([BI)Lcom/ks/utility/media/matroska/SeekHeads$Head;
+	public static synthetic fun head$default ([BIILjava/lang/Object;)Lcom/ks/utility/media/matroska/SeekHeads$Head;
+	public static final fun seekHead ([B)Lcom/ks/utility/media/matroska/SeekHeads$Entries;
+	public static final fun seekHead ([BI)Lcom/ks/utility/media/matroska/SeekHeads$Entries;
+	public static synthetic fun seekHead$default ([BIILjava/lang/Object;)Lcom/ks/utility/media/matroska/SeekHeads$Entries;
+	public static final fun tracksLayout ([B)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static final fun tracksLayout ([BI)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static synthetic fun tracksLayout$default ([BIILjava/lang/Object;)Lcom/ks/utility/media/matroska/TracksLayout;
+}
+
+public final class com/ks/utility/media/matroska/SeekHeads$Entries {
+	public fun <init> (Ljava/lang/Long;Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCues ()Ljava/lang/Long;
+	public final fun getSeekHeads ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/matroska/SeekHeads$Head {
+	public fun <init> (JLcom/ks/utility/media/matroska/SeekHeads$Entries;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntries ()Lcom/ks/utility/media/matroska/SeekHeads$Entries;
+	public final fun getSegmentStart ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/media/matroska/TracksLayout : java/lang/Enum {
+	public static final field AfterClusters Lcom/ks/utility/media/matroska/TracksLayout;
+	public static final field BeforeClusters Lcom/ks/utility/media/matroska/TracksLayout;
+	public static final field Unknown Lcom/ks/utility/media/matroska/TracksLayout;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/media/matroska/TracksLayout;
+	public static fun values ()[Lcom/ks/utility/media/matroska/TracksLayout;
+}
+

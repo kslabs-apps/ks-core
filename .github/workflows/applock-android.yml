@@ -1,0 +1,45 @@
+name: App lock (Android)
+
+# Builds, lints and unit-tests kotlin/utility-applock-android (specs/applock-android.md) when it
+# changes, on Linux only: it is an Android library with no native code. Its device tests are
+# compiled here and run on an emulator or phone, not in this workflow.
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
+  pull_request:
+    paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: applock-android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/utility-applock-android
+
+jobs:
+  android:
+    name: Library, lint and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Library, lint, unit tests and the device tests' APK
+        run: ./gradlew assemble lint testDebugUnitTest assembleAndroidTest

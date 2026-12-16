@@ -1,0 +1,3 @@
+{"schema":"ks-media-probe/1","file":"dash-aac-audio.m4a","ok":true,"container":"MP4","brand":"iso5","durationUs":1023219,"sizeBytes":5039,"title":null,"writingApp":null,"layoutIssues":["FRAGMENTED"],"tracks":[
+  {"id":1,"type":"AUDIO","codec":"AAC","codecTag":"mp4a","language":null,"name":null,"default":true,"forced":false,"durationUs":1023219,"sizeBytes":3488,"bitRate":27270,"sampleCount":45,"encrypted":false,"video":null,"audio":{"sampleRate":44100,"channels":2,"bitDepth":null}}
+]}

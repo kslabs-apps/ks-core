@@ -1,0 +1,152 @@
+name: Playback engine
+
+# Builds and tests kotlin/playback-engine, only when it changes (specs/playback-module.md);
+# on macOS when run by hand.
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", ".github/workflows/playback-engine.yml"]
+  pull_request:
+    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", ".github/workflows/playback-engine.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run by hand has its own group: a push never cancels a Mac job someone asked for.
+concurrency:
+  group: playback-engine-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/playback-engine
+
+jobs:
+  android:
+    name: Android, API and desktop unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Public API unchanged, unit tests, both libraries, and a host with R8
+        run: ./gradlew apiCheck desktopTest assemble :sample-host:android:assembleRelease
+      - name: An app that includes the engine builds
+        run: ./gradlew -p sample-host/included assembleRelease
+
+  macos:
+    name: macOS playback
+    # By hand only (D62): no push or pull request waits for a hosted Mac.
+    if: github.event_name == 'workflow_dispatch'
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        working-directory: .
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: The video layer compiles
+        run: |
+          xcrun clang -fobjc-arc -O2 -Wall -dynamiclib -arch arm64 -mmacosx-version-min=11.0 \
+            -framework AppKit -framework AVFoundation -framework AVKit -framework CoreMedia \
+            -framework CoreVideo -framework QuartzCore -o "$RUNNER_TEMP/libjaivideolayer.dylib" native/JaiVideoLayer.m
+      # Test media made here, so no film is ever copied into the repository.
+      - name: Test media
+        run: |
+          which ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=30:d=70 -f lavfi -i sine=f=440:d=70 -f lavfi -i sine=f=880:d=70 \
+            -map 0 -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 30 -c:a aac \
+            -metadata:s:a:0 language=eng -metadata:s:a:1 language=hin "$RUNNER_TEMP/two-audio.mp4"
+          mkdir -p "$RUNNER_TEMP/hls"
+          ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -map 0:v -map 0:a:0 -c copy -f hls -hls_time 4 -hls_playlist_type vod "$RUNNER_TEMP/hls/index.m3u8"
+          printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=10000\ntitle=Intro\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=10000\nEND=70000\ntitle=Story\n' > "$RUNNER_TEMP/chapters.txt"
+          ffmpeg -v error -y -i "$RUNNER_TEMP/two-audio.mp4" -i "$RUNNER_TEMP/chapters.txt" -map_metadata 1 -map_chapters 1 -map 0 -c copy "$RUNNER_TEMP/chapters.mkv"
+          # Black, so a drawn subtitle is the only bright thing in it.
+          ffmpeg -v error -y -f lavfi -i color=c=black:s=640x360:r=25:d=70 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/black.mp4"
+      - name: The sample host bundles libVLC and plays
+        run: ./gradlew :sample-host:desktop:run "-Pmedia=$RUNNER_TEMP/two-audio.mp4"
+      - name: Tests with libVLC
+        run: |
+          export JAIPLAYER_TEST_VLC="$PWD/sample-host/desktop/build/vlc-resources/common/vlc"
+          export JAIPLAYER_TEST_MEDIA="$RUNNER_TEMP/two-audio.mp4" JAIPLAYER_TEST_HLS="$RUNNER_TEMP/hls"
+          export JAIPLAYER_TEST_CHAPTERS="$RUNNER_TEMP/chapters.mkv" JAIPLAYER_TEST_DARK="$RUNNER_TEMP/black.mp4"
+          ./gradlew desktopTest
+      # A crash in native code leaves a report: its thread and the Java frames say which test.
+      - name: The crash report
+        if: failure()
+        run: |
+          for f in hs_err_pid*.log; do
+            [ -f "$f" ] || continue
+            sed -n '/Current thread (/,/^Registers:/p' "$f" | head -80
+          done
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do. (No
+  # timeout in a workflow changes that wait: timeout-minutes counts from the job's start.)
+  macos-runner:
+    name: macOS runner
+    needs: [macos]
+    if: >-
+      !cancelled() && needs.macos.result != 'success' && needs.macos.result != 'skipped' &&
+      needs.macos.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: No macOS runner took the job
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran and no test failed. Use 'Re-run failed jobs' when runners are free."
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Unit tests, and the sample host bundles and loads libVLC
+        run: ./gradlew desktopTest :sample-host:desktop:run

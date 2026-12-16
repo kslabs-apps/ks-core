@@ -1,0 +1,88 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mp4-hevc-hlg.mp4",
+  "kind": "valid",
+  "size": 14440,
+  "sha256": "4a08f9329fadc539695dc135ef0f9fe100a163b407ca792dd6be63c17940c068",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "moov",
+      "free",
+      "mdat"
+    ],
+    "fragmented": false,
+    "moovBeforeMdat": true
+  },
+  "container": {
+    "kind": "mp4",
+    "ffprobeFormat": "mov,mp4,m4a,3gp,3g2,mj2",
+    "brand": "isom",
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "hevc",
+      "codecTag": "hvc1",
+      "containerCodecId": null,
+      "profile": "Main 10",
+      "level": 30,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "und",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 11031,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 916667,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p10le",
+        "bitDepth": 10,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": "bt2020",
+          "transfer": "arib-std-b67",
+          "matrix": "bt2020nc",
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": "bt2020",
+          "transfer": "arib-std-b67",
+          "matrix": "bt2020nc",
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "hlg",
+          "pq": false,
+          "hlg": true,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    }
+  ],
+  "chapters": []
+}

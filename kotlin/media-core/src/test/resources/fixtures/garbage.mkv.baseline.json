@@ -1,0 +1,16 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "garbage.mkv",
+  "kind": "hostile",
+  "size": 4096,
+  "sha256": "6b1d4bfe25f0144686cade6a6f77f222e6ef929b949a9d688e418d56dd3af609",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": false
+  },
+  "container": null,
+  "tags": {},
+  "tracks": [],
+  "chapters": []
+}

@@ -1,0 +1,105 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mka-ac3-eac3.mka",
+  "kind": "valid",
+  "size": 37994,
+  "sha256": "4de19045f92f967d41d9597fc172003dc1a58b2d06577c0436d3f02576439a2f",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "matroska",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info",
+      "Tracks",
+      "Tags",
+      "Cluster",
+      "Cues"
+    ],
+    "clusterCount": 1,
+    "tracksBeforeFirstCluster": true,
+    "segmentSizeKnown": true,
+    "codecIds": [
+      {
+        "trackNumber": 1,
+        "codecId": "A_AC3"
+      },
+      {
+        "trackNumber": 2,
+        "codecId": "A_EAC3"
+      }
+    ]
+  },
+  "container": {
+    "kind": "matroska",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1005000,
+    "startTimeUs": 0,
+    "trackCount": 2
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "ac3",
+      "codecTag": null,
+      "containerCodecId": "A_AC3",
+      "profile": null,
+      "level": null,
+      "durationUs": 1005000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 32,
+      "keyframeCount": 32,
+      "payloadBytes": 24576,
+      "firstTimestampUs": -5000,
+      "lastTimestampUs": 987000,
+      "audio": {
+        "sampleRate": 48000,
+        "channels": 6,
+        "channelLayout": "5.1(side)",
+        "bitDepth": null
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "eac3",
+      "codecTag": null,
+      "containerCodecId": "A_EAC3",
+      "profile": null,
+      "level": null,
+      "durationUs": 1005000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 32,
+      "keyframeCount": 32,
+      "payloadBytes": 12288,
+      "firstTimestampUs": -5000,
+      "lastTimestampUs": 987000,
+      "audio": {
+        "sampleRate": 48000,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

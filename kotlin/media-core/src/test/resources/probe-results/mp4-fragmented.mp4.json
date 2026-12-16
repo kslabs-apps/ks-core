@@ -1,0 +1,4 @@
+{"schema":"ks-media-probe/1","file":"mp4-fragmented.mp4","ok":true,"container":"MP4","brand":"iso5","durationUs":1023274,"sizeBytes":12119,"title":null,"writingApp":null,"layoutIssues":["FRAGMENTED"],"tracks":[
+  {"id":1,"type":"VIDEO","codec":"H264","codecTag":"avc1","language":null,"name":null,"default":true,"forced":false,"durationUs":1023274,"sizeBytes":6549,"bitRate":51200,"sampleCount":12,"encrypted":false,"video":{"width":128,"height":96,"displayWidth":128,"displayHeight":96,"frameRate":11.727064305,"bitDepth":8,"hdr":"SDR","colour":null,"dolbyVision":null},"audio":null},
+  {"id":2,"type":"AUDIO","codec":"AAC","codecTag":"mp4a","language":"eng","name":null,"default":true,"forced":false,"durationUs":1023219,"sizeBytes":3488,"bitRate":27270,"sampleCount":45,"encrypted":false,"video":null,"audio":{"sampleRate":44100,"channels":2,"bitDepth":null}}
+]}

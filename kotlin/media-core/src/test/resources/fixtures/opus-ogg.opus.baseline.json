@@ -1,0 +1,54 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "opus-ogg.opus",
+  "kind": "valid",
+  "size": 4808,
+  "sha256": "94182f05b7b597f1eae1f0ce88865a575119cc5af59df9efedeecd0bf1d17b82",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "container": {
+    "kind": "ogg",
+    "ffprobeFormat": "ogg",
+    "brand": null,
+    "durationUs": 1006500,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {
+    "title": "Opus tone"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "opus",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1006500,
+      "startTimeUs": 0,
+      "language": null,
+      "title": "Opus tone",
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 51,
+      "keyframeCount": 51,
+      "payloadBytes": 4563,
+      "firstTimestampUs": -6500,
+      "lastTimestampUs": 993500,
+      "audio": {
+        "sampleRate": 48000,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

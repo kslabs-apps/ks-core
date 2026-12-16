@@ -1,0 +1,53 @@
+name: Media core
+
+# Builds and tests kotlin/media-core (specs/plan-media-engine.md): pure Kotlin/JVM with no native
+# code, so Linux and Windows (paths, line endings) are enough. No job here installs or runs
+# FFmpeg: the probe oracle runs only in a separate test-only job (plan section 6).
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/media-core/**", ".github/workflows/media-core.yml"]
+  pull_request:
+    paths: ["kotlin/media-core/**", ".github/workflows/media-core.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: media-core-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/media-core
+
+jobs:
+  test:
+    name: ${{ matrix.name }}, API and unit tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (x64)
+            os: ubuntu-24.04
+          - name: Windows (x64)
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Public API unchanged, unit tests and JAR
+        run: ./gradlew apiCheck test assemble

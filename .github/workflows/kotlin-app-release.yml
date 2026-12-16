@@ -1,0 +1,3107 @@
+name: Kotlin app release (shared)
+
+# The one release workflow of the KS-Suite Kotlin apps (ks-tv-launcher, ks-jaiplayer,
+# ks-streamflix, ks-vault, ks-expense-manager). Each app calls it from its own
+# .github/workflows/release.yml, at @main (specs/release-workflow.md, "Which version an app calls"), and says which platforms it has:
+#
+#   Android                 the phone APK from `android-module`. A TV-only app
+#                           (ks-tv-launcher) builds its TV app here and sets nothing else.
+#   Google TV               an app with a real TV version (a tv/google-tv application module)
+#                           also sets `tv-module`: a separate TV APK, <app>-v<version>-google-tv.apk.
+#   Google Play             off unless `build-aab` is true (no app is listed on Play). Then each
+#                           APK has an AAB beside it, from the `play-build-type` build type (no
+#                           in-app updater) when set, so it can be uploaded to Play as it is.
+#   macOS                   a .dmg from `mac-module` (Compose Desktop / jpackage). Apple silicon
+#                           only, in every app (specs/release-workflow.md, "macOS: Apple silicon only").
+#   Windows                 an .msi from `windows-module`, x64.
+#   Several desktop apps    `desktop-apps` instead of the two module inputs: each app's .dmg and
+#                           .msi from one tag, told apart by a file-name infix.
+#
+# Platforms with their own versions: a tag `<platform>-vMAJOR.MINOR.PATCH` (android, google-tv,
+# mac, windows) builds and releases only that platform; a plain `vMAJOR.MINOR.PATCH` builds all.
+# A platform release is not marked "latest", so `releases/latest` stays the last release of all
+# platforms; apps with platform tags read the release list (specs/app-update.md, "Platform tags").
+#
+# A DEV build uploads each system's files before its tests run, so they can be tried sooner; a
+# red test still fails the job and the run. A release tests first and builds only if they pass.
+#
+# Two ways in:
+#   Tag push (vMAJOR.MINOR.PATCH)  A release. The Android build must be signed with the four
+#                                  KEYSTORE secrets and is verified before anything is published.
+#                                  When every platform built, the files become a draft release,
+#                                  are verified, and only then, with the owner's approval,
+#                                  published (specs/release-workflow.md, "Draft, verify, publish").
+#   Manual run (rehearsal)         Builds and checks everything exactly as a tag would, for the
+#                                  version given, and never attests, drafts or publishes; the
+#                                  verification only reports. Without the
+#                                  signing secrets the APK is unsigned and named so.
+#
+# File names follow ks-utility's app-update rules (specs/app-update.md), so apps find their own
+# updates: <app>-v<version>.apk, <app>-v<version>-google-tv.apk, <app>-v<version>-macos-arm64.dmg,
+# <app>-v<version>-windows-x64.msi.
+# See specs/release-workflow.md.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Rehearsal only: the version to build, X.Y.Z (a manual run passes its input). A tag run ignores it."
+        type: string
+        default: ""
+      app-name:
+        description: "Repository name, used as the file-name prefix (e.g. ks-jaiplayer)."
+        type: string
+        required: true
+      display-name:
+        description: "The app's name as people see it (e.g. KS JaiPlayer)."
+        type: string
+        required: true
+      production-commit:
+        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. Builds the production variant of it with the production key, drafts it, verifies the draft and deletes it; no tag, no publish."
+        type: string
+        default: ""
+      platform:
+        description: "Rehearsal only: which platform to build (all, android, google-tv, mac, windows), as a platform tag would. A tag run takes it from the tag."
+        type: string
+        default: "all"
+      platforms:
+        description: "DEV builds only: several platforms at once, space-separated (android google-tv mac windows), instead of platform. A release takes its platforms from the tag."
+        type: string
+        default: ""
+      android-module:
+        description: "Gradle path of the Android application module (e.g. :app). Empty: no Android build."
+        type: string
+        default: ""
+      android-file-name:
+        description: "Name of the APK and AAB without extension. Empty: <app-name>-v<version>. Only for an app whose installed copies look for an older fixed name (ks-tv-launcher: app-release)."
+        type: string
+        default: ""
+      tv-module:
+        description: "Gradle path of a separate Google TV application module (e.g. :tv:google-tv), built with the same keystore as android-module. Empty: no TV APK."
+        type: string
+        default: ""
+      build-aab:
+        description: "Also build, sign, verify and release an Android App Bundle (AAB) beside each APK, for a Google Play listing. false (the default): APKs only."
+        type: boolean
+        default: false
+      play-build-type:
+        description: "With build-aab: build type of the AAB, for Google Play (e.g. play: no in-app updater, no REQUEST_INSTALL_PACKAGES, which Play forbids). Empty: the AAB is the release build, like the APK."
+        type: string
+        default: ""
+      mac-module:
+        description: "Gradle path of the macOS Compose Desktop module (e.g. :desktop:mac). Empty: no macOS build."
+        type: string
+        default: ""
+      mac-intel:
+        description: "Retired: macOS builds are Apple silicon only, and true fails the run. Kept so that a caller passing false still works; do not pass it."
+        type: boolean
+        default: false
+      windows-module:
+        description: "Gradle path of the Windows Compose Desktop module (e.g. :desktop:windows). Empty: no Windows build."
+        type: string
+        default: ""
+      desktop-apps:
+        description: >-
+          Two or more desktop apps from one tag, instead of mac-module and windows-module: a JSON
+          list of {"name", "file-infix", "mac-module", "windows-module", "bundle-id"}; the app that
+          was released before also has "former": true, and, as needed, "renamed-from" and
+          "own-files-since" (specs/release-workflow.md, "Two desktop apps from one tag").
+        type: string
+        default: ""
+      gradle-properties:
+        description: >-
+          DEV builds only (a release or production rehearsal refuses a value that is not empty).
+          Gradle properties for every Gradle call of this workflow, as name=value, separated by
+          spaces or line breaks (e.g. streamflix.trains=A). Printed in the log: never a secret.
+          With any, a DEV build runs its tests itself (specs/release-workflow.md, "Gradle
+          properties").
+        type: string
+        default: ""
+      test-tasks:
+        description: "Gradle tasks that test the Android build, before it in a release and after its files are uploaded in a DEV build (e.g. testDebugUnitTest, or :shared:allTests)."
+        type: string
+        default: "testDebugUnitTest"
+      desktop-test-tasks:
+        description: "Gradle tasks that test on macOS and Windows, before packaging in a release and after the files are uploaded in a DEV build. Empty: none."
+        type: string
+        default: ""
+      ci-workflow:
+        description: "DEV builds only: the app's CI workflow file (e.g. ci.yml). With ci-tested, a DEV build leaves out tests that a successful run of it already ran for the same commit."
+        type: string
+        default: ""
+      ci-tested:
+        description: "The builds whose test tasks that CI workflow runs in full on the same system, space-separated: android (test-tasks on Linux), mac and windows (desktop-test-tasks). Empty: every DEV build tests."
+        type: string
+        default: ""
+      native-cache-paths:
+        description: "DEV builds only: folders to keep between runs, one per line, for what the app downloads or builds from pinned sources and checks by hash (e.g. build/ffmpeg-download)."
+        type: string
+        default: ""
+      native-cache-env:
+        description: "DEV builds only: the name of a variable ending in _CACHE or _CACHE_DIR that the app's build reads; it is set to a folder that is kept between runs like native-cache-paths."
+        type: string
+        default: ""
+      native-cache-files:
+        description: "The files that pin those sources (globs, one per line, e.g. gradle/bundled-ffmpeg.gradle.kts); a change in them starts a new cache. Needed with native-cache-paths and native-cache-env."
+        type: string
+        default: ""
+      size-budgets:
+        description: "The app's size budget file (e.g. specs/budgets.json): a DEV build fails when a file is more than 5% over its recorded figure; a release only reports it (specs/release-workflow.md, \"Size budgets\"). Empty: not checked."
+        type: string
+        default: ""
+      forbidden-modules:
+        description: >-
+          Modules that must never ship in this app, one glob per line (e.g. *ffmpeg*, pdfbox-*.jar),
+          matched against every jar on a desktop app's class path, the libraries an APK records and
+          every entry path. A match fails the build, DEV or release (specs/release-workflow.md,
+          "Build evidence"). Empty: nothing is forbidden, and the evidence says so.
+        type: string
+        default: ""
+      write-verification-metadata:
+        description: >-
+          DEV builds only: run every Gradle call with --write-verification-metadata sha256 and an
+          empty Gradle cache, and hand the merged gradle/verification-metadata.xml of Linux, macOS
+          and Windows back as the artifact dev-verification-metadata, for the app's writer to
+          review and commit (D45: a production build needs it). A release refuses true.
+        type: boolean
+        default: false
+      self-test:
+        description: >-
+          Platforms whose DEV build must pass its built-in self-test (KS_SELFTEST PASS) before
+          anything is drafted, space-separated (android google-tv mac windows). A release builds the
+          DEV variant of the same commit for it, after its own files. Empty: no self-test
+          (specs/release-workflow.md, "Self-test gate").
+        type: string
+        default: ""
+      self-test-app:
+        description: "With self-test: the app id of the result line. Empty: app-name."
+        type: string
+        default: ""
+      self-test-required:
+        description: "With self-test: the app's file of required step ids."
+        type: string
+        default: "selftest-required.json"
+      self-test-timeout:
+        description: "With self-test: seconds the desktop self-test may take (media apps and servers: 240)."
+        type: string
+        default: "180"
+      self-test-android-tasks:
+        description: "With self-test android: the Gradle tasks and properties that run the self-test suite on a phone emulator (e.g. :app:connectedDevDebugAndroidTest -Pks.selftest=true)."
+        type: string
+        default: ""
+      self-test-tv-tasks:
+        description: "With self-test google-tv: the same for a Google TV emulator."
+        type: string
+        default: ""
+      mac-runner:
+        description: "The runner label of the one macOS job (Apple silicon)."
+        type: string
+        default: "macos-15"
+      beta-platforms:
+        description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
+        type: string
+        default: "windows"
+      known-limits:
+        description: "Known limits for the release notes, one per line. A line starting \"windows: \", \"mac: \", \"android: \" or \"google-tv: \" appears only in a release with that platform."
+        type: string
+        default: ""
+      node:
+        description: "Set up Node (the ks-utility language-file tools need it)."
+        type: boolean
+        default: true
+      update-public-keys:
+        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret it is released unsigned and says so."
+        type: string
+        default: ""
+      require-main:
+        description: "A tag release must point at a commit on main (the suite's release cycle)."
+        type: boolean
+        default: true
+    secrets:
+      KEYSTORE_BASE64:
+        required: false
+      KEYSTORE_PASSWORD:
+        required: false
+      KEY_ALIAS:
+        required: false
+      KEY_PASSWORD:
+        required: false
+      # The DEV build's own Android key (never the production ks-release key).
+      DEV_KEYSTORE_BASE64:
+        required: false
+      DEV_KEYSTORE_PASSWORD:
+        required: false
+      DEV_KEY_ALIAS:
+        required: false
+      DEV_KEY_PASSWORD:
+        required: false
+      # The private key of in-app updates: a secret of the environment "production" only
+      # (specs/release-workflow.md, "Update signature").
+      KS_UPDATE_KEY:
+        required: false
+      # Read by an app's build from the environment (specs/release-workflow.md, "Build secrets").
+      TMDB_API_KEY:
+        required: false
+
+# Read-only by default. Only the draft, publish and discard jobs ask for write access, which the
+# caller must grant.
+# The D45 transition switch. false: an app without gradle/verification-metadata.xml gets a
+# warning, in production too; an app with the file is verified strictly everywhere. true: a
+# production build without the file fails. Set true (in its own commit, before a tag) once every
+# active Kotlin app has committed its reviewed file (KS StreamFlix AST-051, KS ZipExtractor AST-057).
+env:
+  KS_REQUIRE_VERIFICATION_METADATA: "false"
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kslabs-apps/ks-utility
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.ver.outputs.name }}
+      code: ${{ steps.ver.outputs.code }}
+      release: ${{ steps.ver.outputs.release }}
+      platform: ${{ steps.ver.outputs.platform }}
+      phone: ${{ steps.ver.outputs.phone }}
+      tv: ${{ steps.ver.outputs.tv }}
+      mac: ${{ steps.ver.outputs.mac }}
+      windows: ${{ steps.ver.outputs.windows }}
+      ks_utility: ${{ steps.suite.outputs.ks_utility }}
+      suite_args: ${{ steps.suite.outputs.suite_args }}
+      variant: ${{ steps.variant.outputs.variant }}
+      dev_name: ${{ steps.variant.outputs.dev_name }}
+      # release: a tag. prod: a release or a production rehearsal (production build, strict checks).
+      prod: ${{ steps.variant.outputs.prod }}
+      prefix: ${{ steps.variant.outputs.prefix }}
+      days: ${{ steps.variant.outputs.days }}
+      tag: ${{ steps.variant.outputs.tag }}
+      draft_tag: ${{ steps.variant.outputs.draft_tag }}
+      ci_passed: ${{ steps.ci.outputs.passed }}
+      ci_passed_mac: ${{ steps.ci.outputs.passed_mac }}
+      # modules: the desktop apps to build (one, unless desktop-apps). apps: only with desktop-apps.
+      modules: ${{ steps.desktop.outputs.modules }}
+      apps: ${{ steps.desktop.outputs.apps }}
+      tools_ref: ${{ steps.suite.outputs.ref }}
+      # The platforms of this run with a self-test gate (" mac windows "), and the emulator jobs.
+      self_test: ${{ steps.self-test.outputs.platforms }}
+      self_test_android: ${{ steps.self-test.outputs.android }}
+      # The checked gradle-properties, as -Pname=value words.
+      gradle_args: ${{ steps.props.outputs.args }}
+      # When this job ended, to say how long the Mac was waited for.
+      queued_at: ${{ steps.queued.outputs.at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+
+      # A production rehearsal builds with the production key, so only a commit of this
+      # repository's own dev or main may be given, checked before anything uses a secret.
+      - name: The production rehearsal's commit
+        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        env:
+          COMMIT: ${{ inputs.production-commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
+            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
+
+      # A tag gives the version; a manual run uses the latest tag (or 0.0.0, a build from source)
+      # and never publishes.
+      - name: Derive the version
+        id: ver
+        env:
+          REQUIRE_MAIN: ${{ inputs.require-main }}
+          MAC_INTEL: ${{ inputs.mac-intel }}
+          BETA: ${{ inputs.beta-platforms }}
+          REHEARSE: ${{ inputs.version }}
+          REHEARSE_PLATFORM: ${{ inputs.platform }}
+          REHEARSE_PLATFORMS: ${{ inputs.platforms }}
+          PRODUCTION_COMMIT: ${{ inputs.production-commit }}
+          ANDROID_MODULE: ${{ inputs.android-module }}
+          TV_MODULE: ${{ inputs.tv-module }}
+          MAC_MODULE: ${{ inputs.mac-module }}
+          WINDOWS_MODULE: ${{ inputs.windows-module }}
+          DESKTOP_APPS: ${{ inputs.desktop-apps }}
+        run: |
+          if [ -n "$DESKTOP_APPS" ]; then
+            [ -z "$MAC_MODULE$WINDOWS_MODULE" ] || { echo "::error::Give desktop-apps or mac-module and windows-module, not both."; exit 1; }
+            MAC_MODULE="$(jq -r '[.[]."mac-module" // empty] | first // ""' <<< "$DESKTOP_APPS")"
+            WINDOWS_MODULE="$(jq -r '[.[]."windows-module" // empty] | first // ""' <<< "$DESKTOP_APPS")"
+          fi
+          for p in $BETA; do
+            case "$p" in android|google-tv|mac|windows) ;; *) echo "::error::beta-platforms: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+          done
+          if [ "$MAC_INTEL" = "true" ]; then
+            echo "::error::mac-intel is retired: KS-Suite macOS builds are Apple silicon (arm64) only. Remove mac-intel from this app's release.yml."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            # vX.Y.Z (every platform) or <platform>-vX.Y.Z (that platform only).
+            if [[ "$GITHUB_REF_NAME" =~ ^(android|google-tv|mac|windows)-v(.+)$ ]]; then
+              platform="${BASH_REMATCH[1]}"
+              tag="${BASH_REMATCH[2]}"
+            else
+              platform=all
+              tag="${GITHUB_REF_NAME#v}"
+            fi
+            if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag '$GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH or <platform>-vMAJOR.MINOR.PATCH."
+              exit 1
+            fi
+            if [ "$REQUIRE_MAIN" = "true" ]; then
+              git fetch --quiet origin main
+              if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+                echo "::error::The tagged commit is not on main. Merge to main first, then tag (specs/release-cycle.md)."
+                exit 1
+              fi
+            fi
+            release=true
+          else
+            # A push to main (when the app's release.yml lists it) is a DEV build of main under the
+            # newest release's version: the run that keeps the dependency cache a release reads
+            # (specs/release-workflow.md, "Dependency cache for releases").
+            if [ -z "$REHEARSE" ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+              REHEARSE="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | sed -n '1p')"
+              REHEARSE="${REHEARSE:-v0.0.0}"
+              echo "::notice::A push to main: a DEV build of main as ${REHEARSE#v}, which keeps the dependency cache releases read."
+            fi
+            tag="${REHEARSE#v}"
+            if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::A rehearsal needs a version input X.Y.Z (got '$REHEARSE')."
+              exit 1
+            fi
+            platform="${REHEARSE_PLATFORM:-all}"
+            echo "::notice::Rehearsal of v$tag ($platform) on $GITHUB_REF_NAME: no attestation, no release."
+            release=false
+          fi
+          case "$platform" in all|android|google-tv|mac|windows) ;; *)
+            echo "::error::Unknown platform '$platform' (all, android, google-tv, mac, windows)."; exit 1 ;;
+          esac
+          # A DEV build only: several platforms at once.
+          # platforms script: begin
+          chosen=""
+          if [ "$release" = false ] && [ -n "${REHEARSE_PLATFORMS// /}" ]; then
+            [ -z "$PRODUCTION_COMMIT" ] || { echo "::error::platforms is for a DEV build; a production rehearsal takes platform, as its tag would."; exit 1; }
+            [ "$platform" = all ] || { echo "::error::Give platform or platforms, not both."; exit 1; }
+            for p in $REHEARSE_PLATFORMS; do
+              case "$p" in android|google-tv|mac|windows) chosen="$chosen $p" ;; *) echo "::error::platforms: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+            done
+            chosen="$chosen "
+            echo "::notice::DEV build of:$chosen"
+          fi
+          # Which builds run: the app has the module, and the platform is this one (or all).
+          want() {
+            [ -n "$1" ] || { echo false; return; }
+            if [ -n "$chosen" ]; then [[ "$chosen" == *" $2 "* ]] && echo true || echo false; return; fi
+            [ "$platform" = all ] || [ "$platform" = "$2" ] && echo true || echo false
+          }
+          # platforms script: end
+          phone="$(want "$ANDROID_MODULE" android)"
+          tv="$(want "$TV_MODULE" google-tv)"
+          mac="$(want "$MAC_MODULE" mac)"
+          windows="$(want "$WINDOWS_MODULE" windows)"
+          if [ "$phone$tv$mac$windows" = falsefalsefalsefalse ]; then
+            echo "::error::This app has no $platform build."
+            exit 1
+          fi
+          IFS='.' read -r major minor patch <<< "$tag"
+          if [ "$((10#$minor))" -ge 100 ] || [ "$((10#$patch))" -ge 100 ]; then
+            echo "::error::MINOR and PATCH must stay below 100 (versionCode = MAJOR*10000 + MINOR*100 + PATCH)."
+            exit 1
+          fi
+          {
+            echo "name=$tag"
+            echo "code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))"
+            echo "release=$release"
+            echo "platform=$platform"
+            echo "phone=$phone"
+            echo "tv=$tv"
+            echo "mac=$mac"
+            echo "windows=$windows"
+          } >> "$GITHUB_OUTPUT"
+          echo "## ${{ inputs.display-name }} $tag ($([ "$release" = true ] && echo release || echo test build))" >> "$GITHUB_STEP_SUMMARY"
+
+      # A manual run is the DEV build (the suite's release cycle, "DEV and PROD side by side"):
+      # the DEV variant (-PksVariant=dev), version X.Y.Z-dev+<commit>, the DEV Android key.
+      - name: DEV or production
+        id: variant
+        env:
+          NAME: ${{ steps.ver.outputs.name }}
+          RELEASE: ${{ steps.ver.outputs.release }}
+          PLATFORM: ${{ steps.ver.outputs.platform }}
+          COMMIT: ${{ inputs.production-commit }}
+        run: |
+          if [ "$RELEASE" = true ]; then
+            mode=release
+          elif [ -n "$COMMIT" ]; then
+            mode=production
+            echo "::notice::Production rehearsal of $NAME at ${COMMIT:0:7}: drafted, verified and deleted; no tag, no publish."
+          else
+            mode=dev
+          fi
+          # Only a DEV build has a DEV version: otherwise dev_name stays empty, so no build can pick it up.
+          if [ "$mode" = dev ]; then
+            echo "variant=dev"; echo "prod=false"; echo "dev_name=$NAME-dev+${GITHUB_SHA:0:7}"; echo "prefix=dev-"; echo "days=14"
+          else
+            echo "variant=prod"; echo "prod=true"; echo "dev_name="
+            # A production rehearsal's artifacts are kept one day, the signed ones encrypted.
+            if [ "$mode" = release ]; then echo "prefix="; echo "days=30"; else echo "prefix=rehearsal-"; echo "days=1"; fi
+          fi >> "$GITHUB_OUTPUT"
+          # The tag the checks read, and the draft's own: a rehearsal's can never be a release tag.
+          if [ "$mode" = release ]; then
+            echo "tag=$GITHUB_REF_NAME"; echo "draft_tag=$GITHUB_REF_NAME"
+          else
+            if [ "$PLATFORM" = all ]; then echo "tag=v$NAME"; else echo "tag=$PLATFORM-v$NAME"; fi
+            echo "draft_tag=ks-rehearsal-$GITHUB_RUN_ID"
+          fi >> "$GITHUB_OUTPUT"
+
+      # The app's own Gradle properties. Names the workflow sets itself, and names that could
+      # change signing, verification or Gradle's own behaviour, are refused.
+      - name: Gradle properties
+        id: props
+        env:
+          PROPERTIES: ${{ inputs.gradle-properties }}
+          PROD: ${{ steps.variant.outputs.prod }}
+          WRITE_METADATA: ${{ inputs.write-verification-metadata }}
+        run: |
+          if [ "$PROD" != false ] && [ "$WRITE_METADATA" = true ]; then
+            echo "::error::write-verification-metadata is for DEV builds only: a release verifies against the committed file."; exit 1
+          fi
+          # gradle-properties script: begin
+          if [ "$PROD" != false ] && [ -n "$(tr -d '[:space:]' <<< "$PROPERTIES")" ]; then
+            echo "::error::gradle-properties is for DEV builds only: a release and a production rehearsal build the app as its own files say."; exit 1
+          fi
+          args=()
+          set -f
+          for p in $(tr -d '\r' <<< "$PROPERTIES"); do
+            [[ "$p" =~ ^[A-Za-z][A-Za-z0-9_.-]*=[A-Za-z0-9_.,:+/-]*$ ]] || { echo "::error::gradle-properties: '$p' is not name=value (letters, digits and _ . , : + / -)."; exit 1; }
+            name="${p%%=*}"
+            lower="$(tr '[:upper:]' '[:lower:]' <<< "$name")"
+            case "$lower" in
+              versionname|versioncode|ksvariant|ksdevversion) echo "::error::gradle-properties: the workflow sets $name itself."; exit 1 ;;
+              org.gradle.*|systemprop.*|android.*|compose.*|signing.*) echo "::error::gradle-properties: $name belongs to Gradle, Android, Compose or signing; set it in the app's own build files."; exit 1 ;;
+              *password*|*secret*|*token*|*apikey*|*api_key*|*keystore*) echo "::error::gradle-properties: $name looks like a secret; this input is printed in the log."; exit 1 ;;
+            esac
+            args+=("-P$p")
+          done
+          echo "args=${args[*]-}" >> "$GITHUB_OUTPUT"
+          [ "${#args[@]}" = 0 ] || echo "::notice::Gradle properties: ${args[*]#-P}"
+          # gradle-properties script: end
+
+      # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
+      # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,
+      # still running, an unreadable answer) and the DEV build runs its tests itself.
+      - name: CI of this commit
+        id: ci
+        if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != '' && inputs.gradle-properties == '' && !inputs.write-verification-metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI: ${{ inputs.ci-workflow }}
+          TESTED: ${{ inputs.ci-tested }}
+        run: |
+          # ci-passed script: begin
+          jq_filter='[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""'
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" --jq "$jq_filter" || true)"
+          checked_sha="$GITHUB_SHA"
+          if [[ "$runs" != https://* ]]; then
+            head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+            code_sha="$(git log -1 --format=%H -- ':!specs/**' ':(glob,exclude)**/*.md' ':!docs/**' 2>/dev/null || true)"
+            if [[ "$code_sha" =~ ^[0-9a-f]{40}$ ]] && [ -n "$head_sha" ] && [ "$code_sha" != "$head_sha" ]; then
+              docs_only=true
+              if diff_files="$(git -c core.quotePath=false diff --name-only "$code_sha" HEAD 2>/dev/null)"; then
+                while IFS= read -r path; do
+                  [ -n "$path" ] || continue
+                  case "$path" in
+                    specs/* | docs/* | *.md) ;;
+                    *) docs_only=false; break ;;
+                  esac
+                done <<< "$diff_files"
+              else
+                docs_only=false
+              fi
+              if [ "$docs_only" = true ]; then
+                runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$code_sha&status=success&per_page=20" --jq "$jq_filter" || true)"
+                checked_sha="$code_sha"
+              fi
+            fi
+          fi
+          if [[ "$runs" == https://* ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            # An app's routine CI uses no Mac (D62): a green run counts for the macOS tests only when a
+            # macOS job of that run passed. Any doubt and the Mac build tests.
+            macs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${runs##*/}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success" and any(.labels[]?; test("macos"; "i")))] | length' || true)"
+            if [[ "$macs" =~ ^[1-9][0-9]*$ ]]; then
+              echo "passed_mac=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::no macOS job passed in that run: a macOS build runs its tests itself."
+            fi
+            if [ "$checked_sha" = "$GITHUB_SHA" ]; then
+              echo "::notice::$CI passed for this commit ($runs): its tests are not run again for $TESTED."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for this commit." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::notice::$CI passed for ${checked_sha:0:7} ($runs) and only docs/specs changed since: its tests are not run again for $TESTED."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for ${checked_sha:0:7} (docs/specs only since)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
+          fi
+          # ci-passed script: end
+
+      # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
+      # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
+      # and the rehearsal alike.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: ks-suite-check
+        id: suite
+        run: |
+          # The ks-utility version the app is built on, for the release notes: the tag of the
+          # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
+          if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
+            sha=$(git ls-tree HEAD ks-utility | awk '{print $3}')
+            pin=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            [ -n "$pin" ] || pin="commit ${sha:0:7}"
+          else
+            pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
+            # A DEV build on a ks-utility dev commit: "commit abc1234".
+            [ -n "$pin" ] || pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | head -n 1 | sed -E 's/^(.{7}).*/commit \1/' || true)
+          fi
+          # With the commit: "v0.18.4 (7dabd4a)".
+          if [ -z "${sha:-}" ] && [ -n "$pin" ] && [ "${pin#* }" = "$pin" ]; then
+            sha=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$pin^{}" | awk '{print $1}')
+          fi
+          [ -z "${sha:-}" ] || [ "${pin#commit }" != "$pin" ] || pin="$pin (${sha:0:7})"
+          echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
+          # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
+          # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
+          # tagged, takes the check from dev instead, and that commit is accepted as the pin.
+          from="$newest"; extra=()
+          newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            extra+=(--rehearsal)
+            app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
+            # A Tauri app: a commit in package.json ("ks-utility.git#<sha>") or Cargo.toml (rev = "<sha>").
+            [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
+            if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
+              # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
+              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
+              if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
+                 && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
+                from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
+                echo "::notice::DEV build on ks-utility dev (${app_pin:0:7}, ahead of $newest), not a release."
+              fi
+            fi
+          fi
+          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
+          echo "ref=$from" >> "$GITHUB_OUTPUT"
+          node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+          # The build jobs check out the submodule anyway: they run the check again, requiring
+          # it (AST-023), so this job stays a quick checkout without submodules.
+          echo "suite_args=--newest $newest --newest-commit $newest_commit ${extra[*]}" >> "$GITHUB_OUTPUT"
+          # Package the verified release tools once so downstream jobs download ~150 KB instead of cloning ks-utility repeatedly.
+          mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
+          cp -R "$RUNNER_TEMP/ks-utility-newest/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
+          [ ! -d "$RUNNER_TEMP/ks-utility-newest/lang" ] || cp -R "$RUNNER_TEMP/ks-utility-newest/lang" "$RUNNER_TEMP/ks-tools-bundle/"
+          # The tools this workflow calls: a DEV build or rehearsal on a ks-utility tag from before
+          # one of them takes the missing ones from dev (a release's tag has them: main is that tag).
+          # tools-overlay script: begin
+          missing=()
+          for t in failure-class.mjs gradle-retry.mjs build-evidence.mjs verification-metadata.mjs approval-summary.mjs; do
+            [ -f "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t" ] || missing+=("$t")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              [ -d "$RUNNER_TEMP/ks-utility-dev" ] || git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
+              for t in "${missing[@]}"; do
+                [ ! -f "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" ] || cp "$RUNNER_TEMP/ks-utility-dev/typescript/tools/$t" "$RUNNER_TEMP/ks-tools-bundle/typescript/tools/$t"
+              done
+              echo "::notice::from ks-utility dev: ${missing[*]}"
+            else
+              echo "::notice::ks-utility $from has no ${missing[*]}"
+            fi
+          fi
+          # tools-overlay script: end
+
+      # D44/D45: a production build verifies every dependency by its SHA-256 against the app's
+      # reviewed gradle/verification-metadata.xml, and stops without it. A DEV build says the same
+      # as a warning, so the file is there before the next release.
+      - name: Dependency verification
+        env:
+          PROD: ${{ steps.variant.outputs.prod }}
+        run: |
+          tool="$RUNNER_TEMP/ks-tools-bundle/typescript/tools/verification-metadata.mjs"
+          # Gradle verifies strictly whenever the app has the file (every Gradle call runs with
+          # org.gradle.dependency.verification=strict). A missing file stops a production build
+          # only once KS_REQUIRE_VERIFICATION_METADATA is true (the D45 transition, see the top).
+          if [ ! -f gradle/verification-metadata.xml ] && [ "$KS_REQUIRE_VERIFICATION_METADATA" != true ]; then
+            echo "::warning::no gradle/verification-metadata.xml: dependencies are not verified by checksum. Production builds will require it (D45); generate it with a DEV build and write-verification-metadata, review it and commit it."
+            echo "Dependency verification: **not yet** (no gradle/verification-metadata.xml; required in production once the D45 transition ends)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ ! -f "$tool" ]; then
+            [ "$PROD" != true ] || { echo "::error::this ks-utility has no dependency verification check; a production build needs it (D45)."; exit 1; }
+            echo "::notice::no dependency verification check in this ks-utility"; exit 0
+          fi
+          if [ "$PROD" = true ]; then node "$tool" check .; else node "$tool" check . --dev; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.variant.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-tools-bundle/
+          if-no-files-found: error
+          retention-days: 1
+
+      # The desktop apps the builds make: the checked desktop-apps list, or the one app of
+      # mac-module and windows-module.
+      - name: Desktop apps
+        id: desktop
+        env:
+          DESKTOP_APPS: ${{ inputs.desktop-apps }}
+          NAME: ${{ inputs.display-name }}
+          MAC_MODULE: ${{ inputs.mac-module }}
+          WINDOWS_MODULE: ${{ inputs.windows-module }}
+        run: |
+          if [ -n "$DESKTOP_APPS" ]; then
+            tool="$RUNNER_TEMP/ks-utility-newest/typescript/tools/desktop-apps.mjs"
+            [ -f "$tool" ] || { echo "::error::this ks-utility pin has no desktop-apps support; pin the version that has it."; exit 1; }
+            apps="$(node "$tool" "$DESKTOP_APPS")"
+            echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          else
+            apps="$(jq -nc --arg n "$NAME" --arg m "$MAC_MODULE" --arg w "$WINDOWS_MODULE" '[{name: $n, "file-infix": "", "mac-module": $m, "windows-module": $w}]')"
+          fi
+          echo "modules=$apps" >> "$GITHUB_OUTPUT"
+
+      - name: Self-test gate
+        id: self-test
+        if: inputs.self-test != ''
+        env:
+          SELF_TEST: ${{ inputs.self-test }}
+          REQUIRED: ${{ inputs.self-test-required }}
+          ANDROID_TASKS: ${{ inputs.self-test-android-tasks }}
+          TV_TASKS: ${{ inputs.self-test-tv-tasks }}
+          PHONE: ${{ steps.ver.outputs.phone }}
+          TV: ${{ steps.ver.outputs.tv }}
+          MAC: ${{ steps.ver.outputs.mac }}
+          WINDOWS: ${{ steps.ver.outputs.windows }}
+          DESKTOP_APPS: ${{ inputs.desktop-apps }}
+        run: |
+          # self-test script: begin
+          wanted=" $(xargs <<< "$SELF_TEST") "
+          for p in $wanted; do
+            case "$p" in android|google-tv|mac|windows) ;; *) echo "::error::self-test: unknown platform '$p' (android, google-tv, mac, windows)."; exit 1 ;; esac
+          done
+          [ -s "$REQUIRED" ] || { echo "::error::self-test needs the app's list of required steps, and there is no $REQUIRED."; exit 1; }
+          platforms=" "
+          emulators=()
+          for pair in "android $PHONE" "google-tv $TV" "mac $MAC" "windows $WINDOWS"; do
+            p="${pair% *}"
+            [ "${pair#* }" = true ] || continue
+            if [[ "$wanted" != *" $p "* ]]; then echo "::warning::$p is built without a self-test gate (the input self-test does not name it)."; continue; fi
+            platforms+="$p "
+            case "$p" in
+              android)
+                [ -n "$ANDROID_TASKS" ] || { echo "::error::self-test android needs self-test-android-tasks."; exit 1; }
+                emulators+=("$(jq -nc --arg t "$ANDROID_TASKS" '{platform: "android", tasks: $t, image: "system-images;android-34;google_apis;x86_64", device: ""}')") ;;
+              google-tv)
+                [ -n "$TV_TASKS" ] || { echo "::error::self-test google-tv needs self-test-tv-tasks."; exit 1; }
+                emulators+=("$(jq -nc --arg t "$TV_TASKS" '{platform: "google-tv", tasks: $t, image: "system-images;android-36;google-tv;x86_64", device: "tv_1080p"}')") ;;
+              *)
+                [ -z "$DESKTOP_APPS" ] || { echo "::error::self-test $p: not yet possible with desktop-apps (each app needs its own id and steps)."; exit 1; } ;;
+            esac
+          done
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "android=$(printf '%s\n' ${emulators[@]+"${emulators[@]}"} | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "Self-test gate:${platforms}" >> "$GITHUB_STEP_SUMMARY"
+          # self-test script: end
+
+      - name: The time the builds are queued
+        id: queued
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  # A production rehearsal waits here for the owner's approval (the environment "production", as a
+  # release waits before publishing) before anything is signed with the production key. A release
+  # and a DEV build skip it.
+  approve:
+    name: Approve the production rehearsal
+    needs: version
+    if: needs.version.outputs.prod == 'true' && needs.version.outputs.release != 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      # An environment without a required reviewer would let everyone through: refuse that.
+      - name: The environment asks for an approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
+          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }
+      # The rehearsal tries the update key as publishing would, on a stand-in file, so a key the
+      # apps would refuse shows before a release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: The update key signs for the apps' public keys
+        env:
+          KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          if [ -z "$KS_UPDATE_KEY" ]; then
+            echo "::notice::No KS_UPDATE_KEY in the environment production: releases are not signed for in-app updates."
+            exit 0
+          fi
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          if [ ! -f "$tools/typescript/tools/update-sign.mjs" ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          echo "rehearsal" > "$RUNNER_TEMP/stand-in"
+          node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
+
+  android:
+    name: Android and Google TV
+    needs: [version, approve]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
+      (needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+      verified: ${{ steps.verify.outputs.verified }}
+      cert: ${{ steps.keystore.outputs.cert_sha256 }}
+    steps:
+      # Before anything is compiled: a tag release with a missing secret stops here.
+      # Only names are reported, never values.
+      - name: Check signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
+          KEYSTORE_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
+          KEY_ALIAS: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '') }}
+          KEY_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '') }}
+          RELEASE: ${{ needs.version.outputs.prod }}
+        run: |
+          # A release uses the production key; a DEV build (manual run) uses DEV_KEYSTORE_* only.
+          p=""; [ "$RELEASE" = "true" ] || p="DEV_"
+          missing=()
+          [ -n "$KEYSTORE_BASE64" ] || missing+=("${p}KEYSTORE_BASE64")
+          [ -n "$KEYSTORE_PASSWORD" ] || missing+=("${p}KEYSTORE_PASSWORD")
+          [ -n "$KEY_ALIAS" ] || missing+=("${p}KEY_ALIAS")
+          [ -n "$KEY_PASSWORD" ] || missing+=("${p}KEY_PASSWORD")
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$RELEASE" = "true" ]; then
+            echo "::error::Missing signing secrets: ${missing[*]}. A tag release must be signed, so nothing was built or published."
+            echo "Missing signing secrets: \`${missing[*]}\`. Add them under Settings › Secrets and variables › Actions, then push a new tag." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "::error::Missing DEV signing secrets: ${missing[*]}. A DEV build is signed with its own key, never the production one, so nothing was built."
+            echo "Missing DEV signing secrets: \`${missing[*]}\`. Add them under Settings › Secrets and variables › Actions (a keystore made for DEV builds only), then run the DEV build again." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      # ks-utility's release tools, first: the build steps retry through them (gradle-retry.mjs).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+
+      # The signing check lives in this workflow, so it is the same at every pinned tag and needs
+      # nothing from another checkout. It proves whether the APK and AAB are signed.
+      - name: Write the signing check
+        run: |
+          cat > "$RUNNER_TEMP/verify-release-signing.sh" <<'VERIFY_SCRIPT'
+          #!/usr/bin/env bash
+          # Proves whether a release APK, and its AAB when there is one, are signed. A successful
+          # Gradle build is not proof: with no usable keystore, Gradle quietly produces unsigned output.
+          #
+          #   verify-release-signing.sh signed   <apk> <aab|-> [expected-cert-sha256]
+          #   verify-release-signing.sh unsigned <apk> <aab|->
+          #
+          # "-" for the AAB says that there is none to check here (build-aab is off, or a DEV build
+          # checks its APK before the AAB is built). The argument is never left empty.
+          #
+          # signed:   every file given must carry a valid signature from the same certificate. If an expected
+          #           SHA-256 fingerprint is given (the one read from the keystore), both must match it.
+          #           A debug certificate is rejected.
+          # unsigned: every file given must carry no signature at all, so a signed build can never be
+          #           labelled unsigned (or the reverse).
+          #
+          # Prints certificate fingerprints, which are public. It never reads or prints key material.
+          set -euo pipefail
+          # With pipefail, never pipe a large variable into `grep -q` or `head`: they stop reading early,
+          # the writer gets SIGPIPE and the check fails although it matched (v0.6.0's release run). Use
+          # `grep -q PATTERN <<< "$var"`, and `sed -n '1p'` (reads everything) in place of `head -n 1`.
+
+          mode="${1:-}"
+          apk="${2:-}"
+          aab="${3:-}"
+          expected="${4:-}"
+
+          fail() {
+            echo "::error::$*"
+            exit 1
+          }
+
+          # Lower-case hex without separators, so fingerprints from different tools compare equal.
+          normalise() {
+            tr -d ': \r\n' | tr 'A-F' 'a-f'
+          }
+
+          summary() {
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$*" >> "$GITHUB_STEP_SUMMARY"; fi
+          }
+
+          output() {
+            if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi
+          }
+
+          find_apksigner() {
+            if [ -n "${APKSIGNER:-}" ]; then
+              echo "$APKSIGNER"
+              return
+            fi
+            if command -v apksigner > /dev/null 2>&1; then
+              command -v apksigner
+              return
+            fi
+            local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            [ -n "$sdk" ] || fail "apksigner not found: ANDROID_HOME is not set."
+            local newest
+            newest="$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name apksigner 2> /dev/null | sort -V | tail -n 1)"
+            [ -n "$newest" ] || fail "apksigner not found under $sdk/build-tools."
+            echo "$newest"
+          }
+
+          signature_entries() {
+            unzip -Z1 "$1" | grep -E '^META-INF/[^/]+\.(RSA|DSA|EC|SF)$' || true
+          }
+
+          [ "$mode" = "signed" ] || [ "$mode" = "unsigned" ] || fail "First argument must be 'signed' or 'unsigned'."
+          [ -s "$apk" ] || fail "APK is missing or empty: $apk"
+          [ "$aab" = - ] || [ -s "$aab" ] || fail "AAB is missing or empty: $aab"
+          command -v jarsigner > /dev/null 2>&1 || fail "jarsigner not found (it ships with the JDK)."
+          command -v keytool > /dev/null 2>&1 || fail "keytool not found (it ships with the JDK)."
+
+          apksigner="$(find_apksigner)"
+          echo "Using apksigner: $apksigner"
+
+          # ------------------------------------------------------------------ unsigned
+          if [ "$mode" = "unsigned" ]; then
+            if "$apksigner" verify "$apk" > /dev/null 2>&1; then
+              fail "The APK is signed, but this build is labelled unsigned: $apk"
+            fi
+            echo "APK carries no valid signature, as expected."
+
+            if [ "$aab" != - ]; then
+              jar_report="$(jarsigner -verify "$aab" 2>&1 || true)"
+              grep -q 'jar is unsigned' <<< "$jar_report" || fail "The AAB is not unsigned, but this build is labelled unsigned: $aab"
+              [ -z "$(signature_entries "$aab")" ] || fail "The AAB contains signature files, but this build is labelled unsigned."
+              echo "AAB carries no signature, as expected."
+            fi
+
+            output confirmed_unsigned true
+            exit 0
+          fi
+
+          # -------------------------------------------------------------------- signed
+          echo "::group::apksigner verify --verbose --print-certs"
+          apk_report="$("$apksigner" verify --verbose --print-certs "$apk" 2>&1)" || {
+            echo "$apk_report"
+            echo "::endgroup::"
+            fail "APK signature verification failed: $apk"
+          }
+          echo "$apk_report"
+          echo "::endgroup::"
+
+          grep -q '^Verifies' <<< "$apk_report" || fail "apksigner did not report 'Verifies' for $apk"
+          apk_sha="$(grep -E 'certificate SHA-256 digest: ' <<< "$apk_report" | sed -n '1{s/.*digest: //;p;}' | normalise)"
+          grep -Eq '^[0-9a-f]{64}$' <<< "$apk_sha" || fail "The APK has no signing certificate (no SHA-256 digest reported)."
+
+          if grep -Eq 'certificate DN: .*CN=Android Debug' <<< "$apk_report"; then
+            [ "${ALLOW_DEBUG_CERT:-}" = "true" ] || fail "The APK is signed with the Android debug certificate, not a release key."
+            echo "::warning::APK is signed with the Android debug certificate (allowed for this local check only)."
+          fi
+
+          echo "APK certificate SHA-256: $apk_sha"
+
+          if [ "$aab" != - ]; then
+            echo "::group::jarsigner -verify -verbose -certs"
+            jar_report="$(jarsigner -verify -verbose -certs "$aab" 2>&1)" || {
+              echo "$jar_report" | tail -n 40
+              echo "::endgroup::"
+              fail "AAB signature verification failed: $aab"
+            }
+            # The verbose listing has one block per file in the bundle, and newer JDKs add a per-entry
+            # "signed in JarFile but is not signed in JarInputStream" note for bundles. Neither is the
+            # verdict, so show the end of the report without those notes.
+            echo "$jar_report" | grep -vE '^- Entry ' | tail -n 40
+            echo "::endgroup::"
+
+            # jarsigner exits 0 for an unsigned jar, so the verdict text is what counts.
+            if grep -q 'jar is unsigned' <<< "$jar_report"; then fail "The AAB is unsigned: $aab"; fi
+            grep -q '^jar verified' <<< "$jar_report" || fail "jarsigner did not report 'jar verified' for $aab"
+
+            entries="$(signature_entries "$aab")"
+            grep -Eq '\.SF$' <<< "$entries" || fail "The AAB has no signature file (META-INF/*.SF)."
+            grep -Eq '\.(RSA|DSA|EC)$' <<< "$entries" || fail "The AAB has no signature block (META-INF/*.RSA, *.DSA or *.EC)."
+            echo "AAB signature metadata:"
+            echo "$entries" | sed 's/^/  /'
+
+            aab_sha="$(keytool -printcert -jarfile "$aab" 2> /dev/null | grep -E 'SHA-?256:' | sed -n '1{s/.*SHA-\{0,1\}256: *//;p;}' | normalise)"
+            grep -Eq '^[0-9a-f]{64}$' <<< "$aab_sha" || fail "Could not read the signing certificate from the AAB."
+
+            echo "AAB certificate SHA-256: $aab_sha"
+
+            [ "$apk_sha" = "$aab_sha" ] || fail "The APK and the AAB are signed with different certificates."
+          fi
+          if [ -n "$expected" ]; then
+            expected_sha="$(echo "$expected" | normalise)"
+            [ "$apk_sha" = "$expected_sha" ] || fail "The artifacts are not signed with the certificate from the configured keystore."
+            echo "Both match the certificate in the configured keystore."
+          fi
+
+          output verified true
+          output cert_sha256 "$apk_sha"
+          summary "- APK signature: verified with \`apksigner\`"
+          [ "$aab" = - ] || summary "- AAB signature: verified with \`jarsigner\`"
+          summary "- Signing certificate SHA-256: \`$apk_sha\`"
+          echo "Signed build verified."
+          VERIFY_SCRIPT
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.node
+        with:
+          node-version: "24"
+
+      # v5 is the MIT-licensed line; v6 moves caching to a separately licensed component.
+      # Patient downloads: one network error must not make Gradle drop Maven Central, the plugin
+      # portal or the mirror for the rest of the build (then everything later is "not found").
+      - name: Gradle network settings
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          WRITE_METADATA: ${{ inputs.write-verification-metadata && needs.version.outputs.prod != 'true' }}
+        run: |
+          d="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$d"
+          cat >> "$d/gradle.properties" <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.retries=6
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          PROPS
+          # gradle-settings script: begin
+          # D45: every dependency, downloaded or restored, is checked against the app's
+          # gradle/verification-metadata.xml, and a mismatch fails the build (the user's
+          # gradle.properties wins over the app's). A production build reuses no compiled output.
+          echo "org.gradle.dependency.verification=strict" >> "$d/gradle.properties"
+          [ "$PROD" != true ] || echo "org.gradle.caching=false" >> "$d/gradle.properties"
+          # Every Gradle call goes through ks-gradle: one bounded retry of a dependency-resolution
+          # failure on an unchanged candidate (typescript/tools/gradle-retry.mjs, AST-030), both
+          # logs kept with this job's evidence.
+          mkdir -p "$RUNNER_TEMP/ks-evidence/$GITHUB_JOB"
+          echo "KS_EVIDENCE=$RUNNER_TEMP/ks-evidence/$GITHUB_JOB" >> "$GITHUB_ENV"
+          [ "$WRITE_METADATA" != true ] || echo "KS_WRITE_METADATA=true" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/ks-gradle" <<'SHIM'
+          #!/usr/bin/env bash
+          # ks-gradle <label> <command...>
+          label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
+          extra=()
+          [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"
+          if [ -f "$tool" ]; then exec node "$tool" --label "$label" --log-dir "$KS_EVIDENCE" -- "$@" ${extra[@]+"${extra[@]}"}; fi
+          set -o pipefail
+          "$@" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$KS_EVIDENCE/$label-attempt1.log"
+          SHIM
+          chmod +x "$RUNNER_TEMP/ks-gradle"
+          # gradle-settings script: end
+      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
+      # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
+      # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
+      - name: Gradle inputs
+        id: gradle-inputs
+        run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
+      - name: Gradle's cache is kept for these build files (DEV)
+        id: gradle-home
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ks-gradle-home-kept-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.gradle-inputs.outputs.pin }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+      # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
+      # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
+      # tag reads only its own and the default branch's caches). Strict verification checks every
+      # file it uses, so a changed file fails the build.
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        id: deps
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ks-native-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
+
+      # The keystore goes into the runner's temp folder, readable by this user only, and is
+      # opened once here so a wrong password or alias fails before the build.
+      - name: Decode and check keystore
+        id: keystore
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_BASE64 || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_BASE64 || '') }}
+          KEYSTORE_PASSWORD: ${{ needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '') }}
+          KEY_ALIAS: ${{ needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '') }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/ks-signing"
+          keystore="$RUNNER_TEMP/ks-signing/release.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore" 2> /dev/null || [ ! -s "$keystore" ]; then
+            echo "::error::KEYSTORE_BASE64 is not a valid base64 keystore."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::The keystore could not be opened with KEYSTORE_PASSWORD, or it has no entry named KEY_ALIAS."
+            exit 1
+          fi
+          cert_sha256="$(keytool -exportcert -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" 2> /dev/null | openssl dgst -sha256 -r | cut -d ' ' -f 1)"
+          echo "path=$keystore" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        if: needs.version.outputs.prod == 'true' && inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.test-tasks }} $KS_PROPS'
+
+      # A release builds each AAB (build-aab) with its APK; a DEV build builds it after the APKs
+      # are uploaded.
+      - name: Build release APK
+        env:
+          SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
+          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
+          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '')) || '' }}
+          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
+          PLAY: ${{ inputs.play-build-type }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
+        run: |
+          # The APK is always the release build (GitHub, with the in-app updater); the AAB is the
+          # Google Play build when play-build-type is set.
+          bundle="bundle$(echo "${PLAY:-release}" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+          tasks=()
+          for m in $MODULE $TV_MODULE; do
+            tasks+=("$m:assembleRelease")
+            [ "$BUNDLE" != true ] || tasks+=("$m:$bundle")
+          done
+          "$RUNNER_TEMP/ks-gradle" android-build ./gradlew "${tasks[@]}" \
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+
+      - name: Find the outputs
+        id: out
+        env:
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
+          PLAY: ${{ inputs.play-build-type }}
+        run: |
+          find_outputs() { # <module> <output prefix>
+            local dir apk aab
+            dir="$(echo "${1#:}" | tr ':' '/')"
+            apk="$(find "$dir/build/outputs/apk/release" -name '*.apk' | sort | sed -n '1p')"
+            [ -s "$apk" ] || { echo "::error::No release APK under $dir/build/outputs."; exit 1; }
+            echo "${2}apk=$apk" >> "$GITHUB_OUTPUT"
+            [ "$BUNDLE" = true ] || return 0
+            aab="$(find "$dir/build/outputs/bundle/${PLAY:-release}" -name '*.aab' | sort | sed -n '1p')"
+            [ -s "$aab" ] || { echo "::error::No release AAB under $dir/build/outputs."; exit 1; }
+            echo "${2}aab=$aab" >> "$GITHUB_OUTPUT"
+          }
+          [ -z "$MODULE" ] || find_outputs "$MODULE" ""
+          [ -z "$TV_MODULE" ] || find_outputs "$TV_MODULE" "tv_"
+
+      # A finished Gradle build is not proof of signing: apksigner and jarsigner check both
+      # files against the keystore's certificate.
+      - name: Verify signatures
+        id: verify
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          EXPECTED_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
+          APK: ${{ steps.out.outputs.apk }}
+          AAB: ${{ steps.out.outputs.aab }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          TV_AAB: ${{ steps.out.outputs.tv_aab }}
+        run: |
+          if [ "$BUNDLE" != true ]; then AAB=-; TV_AAB=-; fi
+          [ -z "$APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" signed "$APK" "$AAB" "$EXPECTED_CERT_SHA256"
+          [ -z "$TV_APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" signed "$TV_APK" "$TV_AAB" "$EXPECTED_CERT_SHA256"
+
+      - name: Confirm the build is unsigned
+        if: steps.signing.outputs.signed == 'false'
+        env:
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
+          APK: ${{ steps.out.outputs.apk }}
+          AAB: ${{ steps.out.outputs.aab }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          TV_AAB: ${{ steps.out.outputs.tv_aab }}
+        run: |
+          if [ "$BUNDLE" != true ]; then AAB=-; TV_AAB=-; fi
+          [ -z "$APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" unsigned "$APK" "$AAB"
+          [ -z "$TV_APK" ] || bash "$RUNNER_TEMP/verify-release-signing.sh" unsigned "$TV_APK" "$TV_AAB"
+
+      - name: Collect
+        id: collect
+        env:
+          BUNDLE: ${{ inputs.build-aab && needs.version.outputs.prod == 'true' }}
+          BASE: ${{ inputs.android-file-name != '' && inputs.android-file-name || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          APK: ${{ steps.out.outputs.apk }}
+          AAB: ${{ steps.out.outputs.aab }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          TV_AAB: ${{ steps.out.outputs.tv_aab }}
+          VARIANT: ${{ needs.version.outputs.variant }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          APP: ${{ inputs.app-name }}
+        run: |
+          # Decided in the shell: in a GitHub expression `cond && '' || 'x'` is always 'x',
+          # because an empty string counts as false.
+          if [ "$SIGNED" = "true" ]; then SUFFIX=""; else SUFFIX="-UNSIGNED"; fi
+          # A DEV build: <app>-dev-<version>-dev+<commit>-android.apk (and -google-tv).
+          if [ "$VARIANT" = dev ]; then BASE="$APP-dev-$DEV_NAME"; PHONE_TAIL="-android"; else PHONE_TAIL=""; fi
+          mkdir -p dist
+          name="$BASE$PHONE_TAIL$SUFFIX"
+          tv_name="$BASE-google-tv$SUFFIX"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "tv_name=$tv_name" >> "$GITHUB_OUTPUT"
+          if [ -n "$APK" ]; then
+            cp "$APK" "dist/$name.apk"
+            [ "$BUNDLE" != true ] || cp "$AAB" "dist/$name.aab"
+          fi
+          if [ -n "$TV_APK" ]; then
+            cp "$TV_APK" "dist/$tv_name.apk"
+            [ "$BUNDLE" != true ] || cp "$TV_AAB" "dist/$tv_name.aab"
+          fi
+
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.prod }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
+
+      # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
+      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      - name: Seal the signed files
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" seal dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}android
+          compression-level: 0 # installers are compressed already
+          path: dist/
+          if-no-files-found: error
+          # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
+          retention-days: ${{ needs.version.outputs.days }}
+
+      # build-aab in a DEV build: the AAB is built, signed and verified like a release's, once the
+      # APKs can already be downloaded.
+      - name: Build the AAB (DEV)
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        env:
+          SIGNING_STORE_FILE: ${{ steps.keystore.outputs.path }}
+          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEYSTORE_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEYSTORE_PASSWORD || '')) || '' }}
+          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_ALIAS || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_ALIAS || '')) || '' }}
+          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && (needs.version.outputs.prod == 'true' && secrets.KEY_PASSWORD || (needs.version.outputs.prod != 'true' && secrets.DEV_KEY_PASSWORD || '')) || '' }}
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          PLAY: ${{ inputs.play-build-type }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
+        run: |
+          bundle="bundle$(echo "${PLAY:-release}" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+          tasks=()
+          for m in $MODULE $TV_MODULE; do tasks+=("$m:$bundle"); done
+          "$RUNNER_TEMP/ks-gradle" android-aab ./gradlew "${tasks[@]}" \
+            "-PversionName=${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+
+      - name: Verify and collect the AAB (DEV)
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          EXPECTED_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+          MODULE: ${{ needs.version.outputs.phone == 'true' && inputs.android-module || '' }}
+          TV_MODULE: ${{ needs.version.outputs.tv == 'true' && inputs.tv-module || '' }}
+          PLAY: ${{ inputs.play-build-type }}
+          APK: ${{ steps.out.outputs.apk }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          NAME: ${{ steps.collect.outputs.name }}
+          TV_NAME: ${{ steps.collect.outputs.tv_name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
+        run: |
+          mode=unsigned; [ "$SIGNED" != true ] || mode=signed
+          mkdir -p dist-aab
+          one() { # <module> <its APK> <file name>
+            local dir aab
+            dir="$(echo "${1#:}" | tr ':' '/')"
+            aab="$(find "$dir/build/outputs/bundle/${PLAY:-release}" -name '*.aab' | sort | sed -n '1p')"
+            [ -s "$aab" ] || { echo "::error::No release AAB under $dir/build/outputs."; exit 1; }
+            bash "$RUNNER_TEMP/verify-release-signing.sh" "$mode" "$2" "$aab" ${EXPECTED_CERT_SHA256:+"$EXPECTED_CERT_SHA256"}
+            cp "$aab" "dist-aab/$3.aab"
+          }
+          [ -z "$MODULE" ] || one "$MODULE" "$APK" "$NAME"
+          [ -z "$TV_MODULE" ] || one "$TV_MODULE" "$TV_APK" "$TV_NAME"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-version.mjs" --expected "$VERSION" --report dist-aab/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.build-aab && needs.version.outputs.prod != 'true'
+        with:
+          name: ${{ needs.version.outputs.prefix }}android-aab
+          compression-level: 0 # installers are compressed already
+          path: dist-aab/
+          if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.days }}
+
+      # AST-043: what was built, measured from the files themselves: bytes, SHA-256, entries,
+      # natives (renamed .bin ones too), the runtime class path, Gradle's native tasks, toolchain
+      # and cache state (specs/release-workflow.md, "Build evidence"). After the upload, so it
+      # never delays the files. A forbidden module fails the job, DEV or release.
+      - name: Build evidence
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          VARIANT: ${{ needs.version.outputs.variant }}
+          FORBIDDEN: ${{ inputs.forbidden-modules }}
+          BUDGETS: ${{ inputs.size-budgets }}
+          APPS: ${{ needs.version.outputs.modules }}
+          APK: ${{ steps.out.outputs.apk }}
+          TV_APK: ${{ steps.out.outputs.tv_apk }}
+          CACHE: >-
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
+            dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
+            native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
+            verification=strict
+        run: |
+          # build-evidence script: begin
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/build-evidence.mjs"
+          if [ ! -f "$tool" ]; then echo "::notice::no build-evidence.mjs in this ks-utility"; exit 0; fi
+          args=(--platform "$GITHUB_JOB" --variant "$VARIANT" --out "$KS_EVIDENCE/evidence.json" --root .)
+          for c in $CACHE; do args+=(--cache "$c"); done
+          for l in "$KS_EVIDENCE"/*.log; do if [ -f "$l" ]; then args+=(--gradle-log "$l"); fi; done
+          if [ -n "$FORBIDDEN" ]; then args+=(--forbidden "$FORBIDDEN"); fi
+          if [ -n "$BUDGETS" ]; then args+=(--budgets "$BUDGETS"); fi
+          if [ "$PROD" = true ]; then args+=(--report); fi
+          # The files as uploaded; a production rehearsal's signed APKs are sealed, so their originals.
+          files=()
+          for f in dist/* dist-aab/*; do case "$f" in *.sealed) ;; *) if [ -f "$f" ]; then files+=("$f"); fi ;; esac; done
+          if [ "${#files[@]}" -eq 0 ]; then for f in ${APK:-} ${TV_APK:-}; do files+=("$f"); done; fi
+          # A desktop build: the app image jpackage packed, per app.
+          if [ "$GITHUB_JOB" != android ]; then
+            key=windows-module; [ "$GITHUB_JOB" != mac ] || key=mac-module
+            while IFS='|' read -r module infix; do
+              base="$(echo "${module#:}" | tr ':' '/')/build/compose/binaries/main-release/app"
+              for d in "$base"/*; do if [ -d "$d" ]; then args+=(--app-image "$d|$infix"); fi; done
+            done < <(jq -r --arg k "$key" '.[] | select((.[$k] // "") != "") | "\(.[$k])|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+          fi
+          node "$tool" "${args[@]}" "${files[@]}"
+          # build-evidence script: end
+
+      - name: Remove keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ks-signing"
+
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.test-tasks }} $KS_PROPS'
+
+      # The run's evidence (both logs of a retried step, build-evidence.json), even after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ needs.version.outputs.prefix }}evidence-${{ github.job }}
+          path: ${{ runner.temp }}/ks-evidence/
+          if-no-files-found: ignore
+          retention-days: ${{ needs.version.outputs.days }}
+      # write-verification-metadata: this system's file, for the merge.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.write-verification-metadata && needs.version.outputs.prod != 'true'
+        with:
+          name: dev-verification-metadata-${{ github.job }}
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
+      - name: Gradle's cache is kept for these build files (DEV, mark)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
+      - name: Save the mark (DEV)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ${{ steps.gradle-home.outputs.cache-primary-key }}
+
+  mac:
+    name: macOS ${{ matrix.arch }}
+    needs: [version, approve]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
+      needs.version.outputs.mac == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [arm64]
+    # Apple silicon only: jpackage packages the JDK it runs on.
+    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
+    # The build and the checks of its dmg (and the DEV build's self-test).
+    timeout-minutes: ${{ inputs.self-test != '' && 80 || 50 }}
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    steps:
+      # First thing on the Mac: say that one came, and after how long (see the job "macOS runner").
+      - name: The wait for a macOS runner
+        id: started
+        env:
+          QUEUED_AT: ${{ needs.version.outputs.queued_at }}
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          waited=$(( $(date +%s) - QUEUED_AT ))
+          text="macOS runner after $((waited / 60)) min $((waited % 60)) s from the end of the version job (a production rehearsal's approval included)."
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$waited" -ge 300 ]; then echo "::warning::$text"; else echo "$text"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      # ks-utility's release tools, first: the build steps retry through them (gradle-retry.mjs).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.node
+        with:
+          node-version: "24"
+      # Patient downloads: one network error must not make Gradle drop Maven Central, the plugin
+      # portal or the mirror for the rest of the build (then everything later is "not found").
+      - name: Gradle network settings
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          WRITE_METADATA: ${{ inputs.write-verification-metadata && needs.version.outputs.prod != 'true' }}
+        run: |
+          d="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$d"
+          cat >> "$d/gradle.properties" <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.retries=6
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          PROPS
+          # gradle-settings script: begin
+          # D45: every dependency, downloaded or restored, is checked against the app's
+          # gradle/verification-metadata.xml, and a mismatch fails the build (the user's
+          # gradle.properties wins over the app's). A production build reuses no compiled output.
+          echo "org.gradle.dependency.verification=strict" >> "$d/gradle.properties"
+          [ "$PROD" != true ] || echo "org.gradle.caching=false" >> "$d/gradle.properties"
+          # Every Gradle call goes through ks-gradle: one bounded retry of a dependency-resolution
+          # failure on an unchanged candidate (typescript/tools/gradle-retry.mjs, AST-030), both
+          # logs kept with this job's evidence.
+          mkdir -p "$RUNNER_TEMP/ks-evidence/$GITHUB_JOB"
+          echo "KS_EVIDENCE=$RUNNER_TEMP/ks-evidence/$GITHUB_JOB" >> "$GITHUB_ENV"
+          [ "$WRITE_METADATA" != true ] || echo "KS_WRITE_METADATA=true" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/ks-gradle" <<'SHIM'
+          #!/usr/bin/env bash
+          # ks-gradle <label> <command...>
+          label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
+          extra=()
+          [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"
+          if [ -f "$tool" ]; then exec node "$tool" --label "$label" --log-dir "$KS_EVIDENCE" -- "$@" ${extra[@]+"${extra[@]}"}; fi
+          set -o pipefail
+          "$@" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$KS_EVIDENCE/$label-attempt1.log"
+          SHIM
+          chmod +x "$RUNNER_TEMP/ks-gradle"
+          # gradle-settings script: end
+      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
+      # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
+      # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
+      - name: Gradle inputs
+        id: gradle-inputs
+        run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
+      - name: Gradle's cache is kept for these build files (DEV)
+        id: gradle-home
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ks-gradle-home-kept-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.gradle-inputs.outputs.pin }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+      # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
+      # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
+      # tag reads only its own and the default branch's caches). Strict verification checks every
+      # file it uses, so a changed file fails the build.
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        id: deps
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ks-native-mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
+      - name: Tests
+        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed_mac == 'true' && contains(inputs.ci-tested, 'mac'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
+      # Not signed with a Developer ID yet: the dmg is ad-hoc signed, and the first open needs
+      # System Settings › Privacy & Security › Open Anyway.
+      - name: Build the dmg
+        env:
+          APPS: ${{ needs.version.outputs.modules }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
+        run: |
+          tasks=()
+          while IFS= read -r module; do tasks+=("$module:packageReleaseDmg"); done < <(jq -r '.[] | ."mac-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-build" ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+      - name: Collect
+        env:
+          APPS: ${{ needs.version.outputs.modules }}
+          BASE: ${{ needs.version.outputs.variant == 'dev' && format('{0}-dev-{1}', inputs.app-name, needs.version.outputs.dev_name) || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+          TAIL: macos-${{ matrix.arch }}.dmg
+        run: |
+          # desktop-collect script: begin
+          mkdir -p dist
+          while IFS='|' read -r module infix; do
+            dir="$(echo "${module#:}" | tr ':' '/')"
+            dmg="$(find "$dir/build/compose/binaries" -name '*.dmg' | sed -n '1p')"
+            [ -s "$dmg" ] || { echo "::error::No dmg under $dir/build/compose/binaries."; exit 1; }
+            cp "$dmg" "dist/$BASE${infix:+-$infix}-$TAIL"
+          done < <(jq -r '.[] | select((."mac-module" // "") != "") | "\(."mac-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+          # desktop-collect script: end
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.prod }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          node "$tool" --expected "$VERSION" "${mode[@]}" dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}macos-${{ matrix.arch }}
+          compression-level: 0 # installers are compressed already
+          path: dist/
+          if-no-files-found: error
+          # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
+          retention-days: ${{ needs.version.outputs.days }}
+
+      # AST-043: what was built, measured from the files themselves: bytes, SHA-256, entries,
+      # natives (renamed .bin ones too), the runtime class path, Gradle's native tasks, toolchain
+      # and cache state (specs/release-workflow.md, "Build evidence"). After the upload, so it
+      # never delays the files. A forbidden module fails the job, DEV or release.
+      - name: Build evidence
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          VARIANT: ${{ needs.version.outputs.variant }}
+          FORBIDDEN: ${{ inputs.forbidden-modules }}
+          BUDGETS: ${{ inputs.size-budgets }}
+          APPS: ${{ needs.version.outputs.modules }}
+          CACHE: >-
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
+            dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
+            native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
+            verification=strict
+        run: |
+          # build-evidence script: begin
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/build-evidence.mjs"
+          if [ ! -f "$tool" ]; then echo "::notice::no build-evidence.mjs in this ks-utility"; exit 0; fi
+          args=(--platform "$GITHUB_JOB" --variant "$VARIANT" --out "$KS_EVIDENCE/evidence.json" --root .)
+          for c in $CACHE; do args+=(--cache "$c"); done
+          for l in "$KS_EVIDENCE"/*.log; do if [ -f "$l" ]; then args+=(--gradle-log "$l"); fi; done
+          if [ -n "$FORBIDDEN" ]; then args+=(--forbidden "$FORBIDDEN"); fi
+          if [ -n "$BUDGETS" ]; then args+=(--budgets "$BUDGETS"); fi
+          if [ "$PROD" = true ]; then args+=(--report); fi
+          # The files as uploaded; a production rehearsal's signed APKs are sealed, so their originals.
+          files=()
+          for f in dist/* dist-aab/*; do case "$f" in *.sealed) ;; *) if [ -f "$f" ]; then files+=("$f"); fi ;; esac; done
+          if [ "${#files[@]}" -eq 0 ]; then for f in ${APK:-} ${TV_APK:-}; do files+=("$f"); done; fi
+          # A desktop build: the app image jpackage packed, per app.
+          if [ "$GITHUB_JOB" != android ]; then
+            key=windows-module; [ "$GITHUB_JOB" != mac ] || key=mac-module
+            while IFS='|' read -r module infix; do
+              base="$(echo "${module#:}" | tr ':' '/')/build/compose/binaries/main-release/app"
+              for d in "$base"/*; do if [ -d "$d" ]; then args+=(--app-image "$d|$infix"); fi; done
+            done < <(jq -r --arg k "$key" '.[] | select((.[$k] // "") != "") | "\(.[$k])|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+          fi
+          node "$tool" "${args[@]}" "${files[@]}"
+          # build-evidence script: end
+
+      # The checks of the dmg run here, on the Mac that built it, before the draft job takes the
+      # file: a release needs one macOS runner, not a second one that has to be waited for. They
+      # read the files as built; the draft job's SHA256SUMS and GitHub's digests are of the same
+      # files. A failure fails this job, so nothing is drafted. The app starts in a step without a
+      # token. A DEV build only reports, after its files are uploaded.
+      - name: The files to verify
+        id: verify-files
+        run: |
+          mkdir -p release/files
+          cp dist/*.dmg release/files/
+      - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify previous --previous previous --only "$KS_ONLY"
+      - name: Version and identity
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify identity --previous previous --only "$KS_ONLY"
+      - name: Install and start
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          # With a self-test gate, the released app itself must also end cleanly when asked to.
+          CLEAN_EXIT: ${{ contains(needs.version.outputs.self_test, ' mac ') && '--clean-exit' || '' }}
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: macos-${{ matrix.arch }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify start --only "$KS_ONLY" $CLEAN_EXIT
+
+      # The self-test gate (D61): a release holds no self-test, so the DEV build of the same commit is
+      # made here, after the release's files are uploaded and checked, and its installed app must
+      # report KS_SELFTEST PASS with every required step; otherwise this job fails and nothing is
+      # drafted. A DEV build tests the installer it just made.
+      - name: The DEV build for the self-test
+        if: contains(needs.version.outputs.self_test, ' mac ')
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          MODULE: ${{ inputs.mac-module }}
+          APP: ${{ inputs.app-name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-build script: begin
+          mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
+          if [ "$PROD" != true ]; then cp dist/*.dmg "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
+          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
+          rm -rf "$built"
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseDmg" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          file="$(find "$built" -name '*.dmg' | sed -n '1p')"
+          [ -s "$file" ] || { echo "::error::No DEV dmg under $built."; exit 1; }
+          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-macos-arm64.dmg"
+          # self-test-build script: end
+      - name: Self-test of the DEV build
+        id: self-test
+        if: contains(needs.version.outputs.self_test, ' mac ')
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          KS_TIMEOUT: ${{ inputs.self-test-timeout }}
+        run: |
+          out="$RUNNER_TEMP/ks-self-test/out"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only macos-arm64 \
+            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+      - name: The self-test's log and screenshots (a failure)
+        if: failure() && steps.self-test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-mac
+          path: ${{ runner.temp }}/ks-self-test/out/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed_mac == 'true' && contains(inputs.ci-tested, 'mac'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
+
+      # The run's evidence (both logs of a retried step, build-evidence.json), even after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ needs.version.outputs.prefix }}evidence-${{ github.job }}
+          path: ${{ runner.temp }}/ks-evidence/
+          if-no-files-found: ignore
+          retention-days: ${{ needs.version.outputs.days }}
+      # write-verification-metadata: this system's file, for the merge.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.write-verification-metadata && needs.version.outputs.prod != 'true'
+        with:
+          name: dev-verification-metadata-${{ github.job }}
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
+      - name: Gradle's cache is kept for these build files (DEV, mark)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
+      - name: Save the mark (DEV)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ${{ steps.gradle-home.outputs.cache-primary-key }}
+
+  # GitHub cancels a job that no hosted runner has taken after about 15 minutes, with only an
+  # annotation on the cancelled job. This job makes that a named failure with what to do. (No
+  # timeout in a workflow changes that wait: timeout-minutes counts from the job's start.)
+  mac-runner:
+    name: macOS runner
+    needs: [version, mac]
+    if: >-
+      !cancelled() && needs.version.outputs.mac == 'true' && needs.mac.result != 'success' && needs.mac.result != 'skipped' &&
+      needs.mac.outputs.started != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # A DEV build reports it and lets the other platforms finish (their files and checks stand;
+      # macOS is simply not built). A release or production rehearsal fails: it needs every platform.
+      - name: No macOS runner took the job
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+        run: |
+          message="No macOS runner took the job: GitHub gave up waiting (hosted macOS capacity, about 15 minutes). Nothing ran on a Mac and no test failed. Use 'Re-run failed jobs' when runners are free."
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PROD" = true ]; then echo "::error::$message"; exit 1; fi
+          echo "::warning::$message (DEV build: the other platforms are not affected)"
+
+  windows:
+    name: Windows
+    needs: [version, approve]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && (needs.version.outputs.release == 'true' || needs.version.outputs.prod != 'true'))) &&
+      needs.version.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      # ks-utility's release tools, first: the build steps retry through them (gradle-retry.mjs).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.node
+        with:
+          node-version: "24"
+      # Patient downloads: one network error must not make Gradle drop Maven Central, the plugin
+      # portal or the mirror for the rest of the build (then everything later is "not found").
+      - name: Gradle network settings
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          WRITE_METADATA: ${{ inputs.write-verification-metadata && needs.version.outputs.prod != 'true' }}
+        run: |
+          d="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$d"
+          cat >> "$d/gradle.properties" <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.retries=6
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          PROPS
+          # gradle-settings script: begin
+          # D45: every dependency, downloaded or restored, is checked against the app's
+          # gradle/verification-metadata.xml, and a mismatch fails the build (the user's
+          # gradle.properties wins over the app's). A production build reuses no compiled output.
+          echo "org.gradle.dependency.verification=strict" >> "$d/gradle.properties"
+          [ "$PROD" != true ] || echo "org.gradle.caching=false" >> "$d/gradle.properties"
+          # Every Gradle call goes through ks-gradle: one bounded retry of a dependency-resolution
+          # failure on an unchanged candidate (typescript/tools/gradle-retry.mjs, AST-030), both
+          # logs kept with this job's evidence.
+          mkdir -p "$RUNNER_TEMP/ks-evidence/$GITHUB_JOB"
+          echo "KS_EVIDENCE=$RUNNER_TEMP/ks-evidence/$GITHUB_JOB" >> "$GITHUB_ENV"
+          [ "$WRITE_METADATA" != true ] || echo "KS_WRITE_METADATA=true" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/ks-gradle" <<'SHIM'
+          #!/usr/bin/env bash
+          # ks-gradle <label> <command...>
+          label="$1"; shift
+          # The bash running this, for gradle-retry.mjs to run the command with (Windows: Git Bash's).
+          if command -v cygpath > /dev/null 2>&1; then KS_BASH="$(cygpath -w "$BASH")"; else KS_BASH="$BASH"; fi
+          export KS_BASH
+          extra=()
+          [ "${KS_WRITE_METADATA:-}" != true ] || extra=(--write-verification-metadata sha256 --no-configuration-cache)
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/gradle-retry.mjs"
+          if [ -f "$tool" ]; then exec node "$tool" --label "$label" --log-dir "$KS_EVIDENCE" -- "$@" ${extra[@]+"${extra[@]}"}; fi
+          set -o pipefail
+          "$@" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$KS_EVIDENCE/$label-attempt1.log"
+          SHIM
+          chmod +x "$RUNNER_TEMP/ks-gradle"
+          # gradle-settings script: end
+      # DEV builds on dev write Gradle's cache (dependencies, transforms and the build cache) when
+      # the build files or the ks-utility pin changed, and read it everywhere: writing it on every
+      # commit cost 16 to 38 s at the end of each job and most of the cache quota. A production
+      # build and its rehearsal use none of it (D45) and compile cleanly from source.
+      - name: ks-suite-check with the ks-utility submodule (AST-023)
+        env:
+          SUITE_ARGS: ${{ needs.version.outputs.suite_args }}
+        run: |
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/suite-check.mjs"
+          if ! grep -q -- --require-submodule "$tool" 2>/dev/null; then echo "::notice::this ks-utility's ks-suite-check has no --require-submodule"; exit 0; fi
+          # shellcheck disable=SC2086 # the arguments are words the version job wrote
+          node "$tool" . $SUITE_ARGS --require-submodule
+      - name: Gradle inputs
+        id: gradle-inputs
+        run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
+      - name: Gradle's cache is kept for these build files (DEV)
+        id: gradle-home
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ks-gradle-home-kept-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.gradle-inputs.outputs.pin }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+      # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
+      # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
+      # tag reads only its own and the default branch's caches). Strict verification checks every
+      # file it uses, so a changed file fails the build.
+      - name: Restore Gradle dependency downloads (read-only, PROD)
+        id: deps
+        if: needs.version.outputs.prod == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check Gradle dependency downloads cache (DEV)
+        id: gradle-deps
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
+          lookup-only: true
+      - name: The app's native cache folder
+        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        env:
+          NAME: ${{ inputs.native-cache-env }}
+        run: |
+          [[ "$NAME" =~ ^[A-Z][A-Z0-9_]*_CACHE(_DIR)?$ ]] || { echo "::error::native-cache-env must name a variable ending in _CACHE or _CACHE_DIR."; exit 1; }
+          echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
+      - name: Restore the native sources and builds
+        id: native
+        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ks-native-windows-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.native-cache-files) }}
+      - name: Tests
+        if: needs.version.outputs.prod == 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
+      # Not Authenticode-signed yet: SmartScreen warns on first run (More info › Run anyway).
+      - name: Build the msi
+        env:
+          APPS: ${{ needs.version.outputs.modules }}
+          DEV_NAME: ${{ needs.version.outputs.dev_name }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+          TMDB_API_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.TMDB_API_KEY || '' }}
+        run: |
+          tasks=()
+          # The app image too: the version check reads it, and not every app's msi makes one.
+          while IFS= read -r module; do tasks+=("$module:createReleaseDistributable" "$module:packageReleaseMsi"); done < <(jq -r '.[] | ."windows-module" // empty | select(. != "")' <<< "$APPS" | tr -d '\r')
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-build" ./gradlew "${tasks[@]}" "-PversionName=${{ needs.version.outputs.name }}" "-PversionCode=${{ needs.version.outputs.code }}" "-PksVariant=${{ needs.version.outputs.variant }}" ${DEV_NAME:+"-PksDevVersion=$DEV_NAME"} $KS_PROPS ${{ needs.version.outputs.prod == 'true' && '--no-build-cache' || '' }} ${TMDB_API_KEY:+--no-build-cache --no-configuration-cache}
+      - name: Collect
+        env:
+          APPS: ${{ needs.version.outputs.modules }}
+          BASE: ${{ needs.version.outputs.variant == 'dev' && format('{0}-dev-{1}', inputs.app-name, needs.version.outputs.dev_name) || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+        run: |
+          mkdir -p dist
+          while IFS='|' read -r module infix; do
+            dir="$(echo "${module#:}" | tr ':' '/')"
+            msi="$(find "$dir/build/compose/binaries" -name '*.msi' | sed -n '1p')"
+            [ -s "$msi" ] || { echo "::error::No msi under $dir/build/compose/binaries."; exit 1; }
+            cp "$msi" "dist/$BASE${infix:+-$infix}-windows-x64.msi"
+          done < <(jq -r '.[] | select((."windows-module" // "") != "") | "\(."windows-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+      # What the built files themselves report: a release stops here, before anything is
+      # published, on a DEV version or a version that is not the tag's. A DEV build fails on the same
+      # check, except for its own DEV version.
+      - name: Check the built version
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          VERSION: ${{ needs.version.outputs.name }}
+          RELEASE: ${{ needs.version.outputs.prod }}
+          APPS: ${{ needs.version.outputs.modules }}
+          BASE: ${{ needs.version.outputs.variant == 'dev' && format('{0}-dev-{1}', inputs.app-name, needs.version.outputs.dev_name) || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+          # A DEV build gets the same check, allowing for its own version only.
+          KS_DEV_VERSION: ${{ needs.version.outputs.dev_name }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/release-version.mjs"
+          # A rehearsal on a ks-utility tag from before this check takes it from dev.
+          if [ ! -f "$tool" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no release version check."; exit 1; }
+          mode=(); [ "$RELEASE" = true ] || mode=(--report)
+          # Each msi with the folder it was packed from.
+          bad=0
+          while IFS='|' read -r module infix; do
+            image="$(echo "${module#:}" | tr ':' '/')/build/compose/binaries/main-release/app"
+            node "$tool" --expected "$VERSION" "${mode[@]}" --app-image "$image" "dist/$BASE${infix:+-$infix}-windows-x64.msi" < /dev/null || bad=1
+          done < <(jq -r '.[] | select((."windows-module" // "") != "") | "\(."windows-module")|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+          exit "$bad"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}windows
+          compression-level: 0 # installers are compressed already
+          path: dist/
+          if-no-files-found: error
+          # A rehearsal is the DEV build the owner tests by hand: named dev-…, kept 14 days.
+          retention-days: ${{ needs.version.outputs.days }}
+
+      # AST-043: what was built, measured from the files themselves: bytes, SHA-256, entries,
+      # natives (renamed .bin ones too), the runtime class path, Gradle's native tasks, toolchain
+      # and cache state (specs/release-workflow.md, "Build evidence"). After the upload, so it
+      # never delays the files. A forbidden module fails the job, DEV or release.
+      - name: Build evidence
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          VARIANT: ${{ needs.version.outputs.variant }}
+          FORBIDDEN: ${{ inputs.forbidden-modules }}
+          BUDGETS: ${{ inputs.size-budgets }}
+          APPS: ${{ needs.version.outputs.modules }}
+          CACHE: >-
+            gradle-home=${{ needs.version.outputs.prod == 'true' && 'disabled' || (github.ref == 'refs/heads/dev' && steps.gradle-home.outputs.cache-hit != 'true' && 'read-write' || 'read-only') }}
+            build-cache=${{ needs.version.outputs.prod == 'true' && 'off' || 'on' }}
+            dependencies=${{ needs.version.outputs.prod == 'true' && (steps.deps.outputs.cache-matched-key != '' && 'restored-read-only' || 'downloaded') || 'gradle-home' }}
+            native=${{ steps.native.outputs.cache-hit == 'true' && 'hit' || (steps.native.outcome == 'success' && 'miss' || 'unused') }}
+            verification=strict
+        run: |
+          # build-evidence script: begin
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/build-evidence.mjs"
+          if [ ! -f "$tool" ]; then echo "::notice::no build-evidence.mjs in this ks-utility"; exit 0; fi
+          args=(--platform "$GITHUB_JOB" --variant "$VARIANT" --out "$KS_EVIDENCE/evidence.json" --root .)
+          for c in $CACHE; do args+=(--cache "$c"); done
+          for l in "$KS_EVIDENCE"/*.log; do if [ -f "$l" ]; then args+=(--gradle-log "$l"); fi; done
+          if [ -n "$FORBIDDEN" ]; then args+=(--forbidden "$FORBIDDEN"); fi
+          if [ -n "$BUDGETS" ]; then args+=(--budgets "$BUDGETS"); fi
+          if [ "$PROD" = true ]; then args+=(--report); fi
+          # The files as uploaded; a production rehearsal's signed APKs are sealed, so their originals.
+          files=()
+          for f in dist/* dist-aab/*; do case "$f" in *.sealed) ;; *) if [ -f "$f" ]; then files+=("$f"); fi ;; esac; done
+          if [ "${#files[@]}" -eq 0 ]; then for f in ${APK:-} ${TV_APK:-}; do files+=("$f"); done; fi
+          # A desktop build: the app image jpackage packed, per app.
+          if [ "$GITHUB_JOB" != android ]; then
+            key=windows-module; [ "$GITHUB_JOB" != mac ] || key=mac-module
+            while IFS='|' read -r module infix; do
+              base="$(echo "${module#:}" | tr ':' '/')/build/compose/binaries/main-release/app"
+              for d in "$base"/*; do if [ -d "$d" ]; then args+=(--app-image "$d|$infix"); fi; done
+            done < <(jq -r --arg k "$key" '.[] | select((.[$k] // "") != "") | "\(.[$k])|\(."file-infix")"' <<< "$APPS" | tr -d '\r')
+          fi
+          node "$tool" "${args[@]}" "${files[@]}"
+          # build-evidence script: end
+
+      # The checks of the msi run here, on the Windows runner that built it, before the draft job
+      # takes the file: one Windows runner per release (just like mac), saving a second runner
+      # spin-up and sequential wait after draft. The app starts in a step without a token.
+      - name: The files to verify
+        id: verify-files
+        run: |
+          mkdir -p release/files
+          cp dist/*.msi release/files/
+      - name: The previous release's files
+        if: needs.version.outputs.prod == 'true'
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify previous --previous previous --only "$KS_ONLY"
+      - name: Version and identity
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify identity --previous previous --only "$KS_ONLY"
+      - name: Install and start
+        if: ${{ !cancelled() && steps.verify-files.outcome == 'success' }}
+        env:
+          # With a self-test gate, the released app itself must also end cleanly when asked to.
+          CLEAN_EXIT: ${{ contains(needs.version.outputs.self_test, ' windows ') && '--clean-exit' || '' }}
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+          KS_APPS: ${{ needs.version.outputs.apps }}
+          KS_ONLY: windows-x64
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify start --only "$KS_ONLY" $CLEAN_EXIT
+
+      # The self-test gate (D61): a release holds no self-test, so the DEV build of the same commit is
+      # made here, after the release's files are uploaded and checked, and its installed app must
+      # report KS_SELFTEST PASS with every required step; otherwise this job fails and nothing is
+      # drafted. A DEV build tests the installer it just made.
+      - name: The DEV build for the self-test
+        if: contains(needs.version.outputs.self_test, ' windows ')
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
+          MODULE: ${{ inputs.windows-module }}
+          APP: ${{ inputs.app-name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-build script: begin
+          mkdir -p "$RUNNER_TEMP/ks-self-test/dev/files" "$RUNNER_TEMP/ks-self-test/out"
+          if [ "$PROD" != true ]; then cp dist/*.msi "$RUNNER_TEMP/ks-self-test/dev/files/"; exit 0; fi
+          dev="$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)"
+          built="$(tr ':' '/' <<< "${MODULE#:}")/build/compose/binaries"
+          rm -rf "$built"
+          "$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-self-test" ./gradlew "$MODULE:packageReleaseMsi" "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$dev" $KS_PROPS
+          file="$(find "$built" -name '*.msi' | sed -n '1p')"
+          [ -s "$file" ] || { echo "::error::No DEV msi under $built."; exit 1; }
+          cp "$file" "$RUNNER_TEMP/ks-self-test/dev/files/$APP-dev-$dev-windows-x64.msi"
+          # self-test-build script: end
+      - name: Self-test of the DEV build
+        id: self-test
+        if: contains(needs.version.outputs.self_test, ' windows ')
+        env:
+          KS_REPO: ${{ github.repository }}
+          KS_VERSION: ${{ needs.version.outputs.name }}
+          KS_TAG: ${{ needs.version.outputs.tag }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          KS_TIMEOUT: ${{ inputs.self-test-timeout }}
+        run: |
+          out="$RUNNER_TEMP/ks-self-test/out"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" selftest --dir "$RUNNER_TEMP/ks-self-test/dev" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only windows-x64 \
+            --app "$KS_APP" --required "$KS_REQUIRED" --timeout "$KS_TIMEOUT" --shots "$out" 2>&1 | tee "$out/self-test.log"
+      - name: The self-test's log and screenshots (a failure)
+        if: failure() && steps.self-test.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-windows
+          path: ${{ runner.temp }}/ks-self-test/out/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      # A DEV build tests after its files are uploaded: they can be tried meanwhile, and a red
+      # test still fails this job and the run.
+      - name: Tests after the upload (DEV)
+        if: needs.version.outputs.prod != 'true' && inputs.desktop-test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'windows'))
+        env:
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: '"$RUNNER_TEMP/ks-gradle" "$GITHUB_JOB-tests" ./gradlew ${{ inputs.desktop-test-tasks }} $KS_PROPS'
+
+      # The run's evidence (both logs of a retried step, build-evidence.json), even after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ needs.version.outputs.prefix }}evidence-${{ github.job }}
+          path: ${{ runner.temp }}/ks-evidence/
+          if-no-files-found: ignore
+          retention-days: ${{ needs.version.outputs.days }}
+      # write-verification-metadata: this system's file, for the merge.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.write-verification-metadata && needs.version.outputs.prod != 'true'
+        with:
+          name: dev-verification-metadata-${{ github.job }}
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep the native sources and builds
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ inputs.native-cache-paths }}
+            ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Save Gradle dependency downloads (for PROD read-only restore)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
+      - name: Gradle's cache is kept for these build files (DEV, mark)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
+      - name: Save the mark (DEV)
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/dev' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-gradle-home-kept
+          key: ${{ steps.gradle-home.outputs.cache-primary-key }}
+
+  # The self-test gate on Android and Google TV (D61): the app's instrumented self-test suite, a
+  # separate test APK that never ships, drives its DEV build on a headless emulator. It needs no
+  # build job, so it runs beside them; the draft waits for it. It holds no secret.
+  self-test-android:
+    name: Self-test ${{ matrix.platform }} (emulator)
+    needs: version
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.self_test_android != '' && needs.version.outputs.self_test_android != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.self_test_android || '[{"platform":"none"}]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+          fetch-depth: 1
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      # Patient downloads and strict dependency verification, as in the build jobs.
+      - name: Gradle settings
+        run: |
+          d="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$d"
+          cat >> "$d/gradle.properties" <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.retries=6
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          org.gradle.dependency.verification=strict
+          PROPS
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: true
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+      - name: Start the emulator
+        env:
+          IMAGE: ${{ matrix.image }}
+          DEVICE: ${{ matrix.device }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator "$IMAGE" > /dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | avdmanager create avd -n ks-self-test -k "$IMAGE" ${DEVICE:+-d "$DEVICE"} --force > /dev/null
+          nohup emulator -avd ks-self-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
+            { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
+      - name: Self-test of the DEV build
+        env:
+          TASKS: ${{ matrix.tasks }}
+          KS_APP: ${{ inputs.self-test-app || inputs.app-name }}
+          KS_REQUIRED: ${{ inputs.self-test-required }}
+          VERSION: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          KS_PROPS: ${{ needs.version.outputs.gradle_args }}
+        run: |
+          # self-test-android script: begin
+          tools="$RUNNER_TEMP/ks-utility-tools/typescript/tools"
+          out="$RUNNER_TEMP/ks-self-test/out"
+          mkdir -p "$out"
+          adb="${ANDROID_HOME:?}/platform-tools/adb"
+          "$adb" logcat -G 16M; "$adb" logcat -c
+          bad=0
+          # shellcheck disable=SC2086 # tasks and properties are words
+          node "$tools/gradle-retry.mjs" --label self-test --log-dir "$out" -- ./gradlew $TASKS "-PversionName=$VERSION" "-PversionCode=$CODE" -PksVariant=dev "-PksDevVersion=$VERSION-dev+$(git rev-parse HEAD | cut -c1-7)" $KS_PROPS || bad=1
+          # The suite prints its result line too; the app and its own copy are gone after the run.
+          "$adb" logcat -d -v raw > "$out/logcat.txt" || bad=1
+          tr -d '\r' < "$out/logcat.txt" | grep -E '^KS_SELFTEST ' | sort -u > "$RUNNER_TEMP/ks-self-test/result.txt" || true
+          node "$tools/run-selftest.mjs" --result "$RUNNER_TEMP/ks-self-test/result.txt" --app "$KS_APP" --required "$KS_REQUIRED" --platform android || bad=1
+          if [ "$bad" != 0 ]; then
+            "$adb" exec-out screencap -p > "$out/screen.png" || true
+            echo "::error::no KS_SELFTEST PASS of the DEV build; nothing is released without it."
+            exit 1
+          fi
+          # self-test-android script: end
+      - name: The self-test's log and screenshots (a failure)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}self-test-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/ks-self-test/out/
+            ${{ runner.temp }}/emulator.log
+            **/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+  # From here on, specs/release-workflow.md "Draft, verify, publish". The files the builds made
+  # become a draft release; the verify jobs check those exact files with a read-only token; only
+  # then, and with the owner's approval, is the draft published, with nothing rebuilt. A
+  # rehearsal (the DEV build) runs the same checks, which then only report, and creates nothing.
+  #
+  # It runs only when every platform the app has built, and only with a signed, verified APK.
+  draft:
+    name: Draft release
+    needs: [version, android, mac, windows, self-test-android]
+    if: >-
+      !cancelled() &&
+      needs.version.result == 'success' &&
+      (needs.self-test-android.result == 'success' || (needs.self-test-android.result == 'skipped' && (needs.version.outputs.self_test_android == '' || needs.version.outputs.self_test_android == '[]'))) &&
+      (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true')) &&
+      (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && needs.version.outputs.mac != 'true')) &&
+      (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.version.outputs.windows != 'true')) &&
+      (needs.version.outputs.prod != 'true' || (needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true') || (needs.android.outputs.signed == 'true' && needs.android.outputs.verified == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "{,dev-,rehearsal-}{android,android-aab,macos-*,windows}"
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: ks-utility's release tools
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          if [ ! -f "$tools/typescript/tools/release-seal.mjs" ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-seal.mjs" ] || { echo "::error::ks-utility $TOOLS_REF cannot seal files."; exit 1; }
+      # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
+      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      - name: Open the sealed files
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open dist
+
+      - name: Exactly the expected files
+        if: needs.version.outputs.prod == 'true'
+        env:
+          BASE: ${{ inputs.app-name }}-v${{ needs.version.outputs.name }}
+          APK_BASE: ${{ inputs.android-file-name != '' && inputs.android-file-name || format('{0}-v{1}', inputs.app-name, needs.version.outputs.name) }}
+          PHONE: ${{ needs.version.outputs.phone }}
+          TV: ${{ needs.version.outputs.tv }}
+          BUILD_AAB: ${{ inputs.build-aab }}
+          MAC: ${{ needs.version.outputs.mac }}
+          WINDOWS: ${{ needs.version.outputs.windows }}
+          APPS: ${{ needs.version.outputs.modules }}
+        run: |
+          # release-expected script: begin
+          expected=()
+          android=()
+          [ "$PHONE" != true ] || android+=("$APK_BASE")
+          [ "$TV" != true ] || android+=("$APK_BASE-google-tv")
+          for name in ${android[@]+"${android[@]}"}; do
+            expected+=("$name.apk")
+            [ "${BUILD_AAB:-}" != true ] || expected+=("$name.aab")
+          done
+          while IFS='|' read -r infix mac windows; do
+            [ "$MAC" != true ] || [ -z "$mac" ] || expected+=("$BASE${infix:+-$infix}-macos-arm64.dmg")
+            [ "$WINDOWS" != true ] || [ -z "$windows" ] || expected+=("$BASE${infix:+-$infix}-windows-x64.msi")
+          done < <(jq -r '.[] | "\(."file-infix")|\(."mac-module" // "")|\(."windows-module" // "")"' <<< "$APPS")
+          got="$(cd dist && ls -1 | sort)"
+          want="$(printf '%s\n' "${expected[@]}" | sort)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::Release files differ from the expected list."
+            echo "Expected:"; echo "$want"; echo "Got:"; echo "$got"
+            exit 1
+          fi
+          for f in "${expected[@]}"; do [ -s "dist/$f" ] || { echo "::error::$f is empty."; exit 1; }; done
+          # release-expected script: end
+
+      - name: SHA256SUMS
+        run: |
+          mkdir -p release/meta release/files
+          cp dist/* release/files/
+          (cd release/files && sha256sum $(ls | LC_ALL=C sort) > ../meta/SHA256SUMS && cat ../meta/SHA256SUMS)
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.version.outputs.prod == 'true'
+        with:
+          subject-path: release/files/*
+
+      - name: Create the draft release
+        if: needs.version.outputs.prod == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.draft_tag }}
+          CHECKED_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE: ${{ needs.version.outputs.release }}
+          NAME: ${{ inputs.display-name }}
+          VERSION: ${{ needs.version.outputs.name }}
+          PLATFORM: ${{ needs.version.outputs.platform }}
+          KS_UTILITY: ${{ needs.version.outputs.ks_utility }}
+          ANDROID: ${{ needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true' }}
+          MAC: ${{ needs.version.outputs.mac }}
+          WINDOWS: ${{ needs.version.outputs.windows }}
+          BETA: ${{ inputs.beta-platforms }}
+          LIMITS: ${{ inputs.known-limits }}
+          APPS: ${{ needs.version.outputs.apps }}
+          BASE: ${{ inputs.app-name }}-v${{ needs.version.outputs.name }}
+        run: |
+          # A draft left by an earlier run is replaced; a published release is never changed.
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$state" = true ] || { echo "::error::$TAG is already published; it is never changed. Make the next version instead."; exit 1; }
+            gh release delete "$TAG" --yes
+          fi
+          {
+            echo "Built on ks-utility $KS_UTILITY."
+            echo
+            [ "$ANDROID" != true ] || echo "- Android: signed with the suite's key, signature verified before publishing."
+            [ "$MAC" != true ] || echo "- macOS: not signed with an Apple Developer ID (open it with right-click, Open, the first time)."
+            [ "$WINDOWS" != true ] || echo "- Windows: not code-signed (SmartScreen may ask once)."
+            # release-beta script: begin
+            beta() { [[ " $BETA " == *" $1 "* ]]; }
+            note="accepted on automated checks (build, tests, install, start, uninstall), not yet tried by hand on real hardware."
+            if beta android && [[ "$PLATFORM" == all || "$PLATFORM" == android ]] && [ "$ANDROID" = true ]; then echo "- **Android: Beta**, $note"; fi
+            if beta google-tv && [[ "$PLATFORM" == all || "$PLATFORM" == google-tv ]] && [ "$ANDROID" = true ]; then echo "- **Google TV: Beta**, $note"; fi
+            # With several desktop apps, each one has its own line.
+            desktop() { # <platform label> <module field>
+              if [ -z "${APPS:-}" ]; then echo "- **$1: Beta**, $note"; return; fi
+              while IFS= read -r app; do echo "- **$1: Beta** ($app), $note"; done < <(jq -r --arg m "$2" '.[] | select((.[$m] // "") != "") | .name' <<< "$APPS" | tr -d '\r')
+            }
+            if beta mac && [ "$MAC" = true ]; then desktop macOS mac-module; fi
+            if beta windows && [ "$WINDOWS" = true ]; then desktop Windows windows-module; fi
+            # release-beta script: end
+            # release-apps script: begin
+            if [ -n "${APPS:-}" ]; then
+              while IFS='|' read -r app infix mac windows; do
+                files=()
+                [ "$MAC" != true ] || [ -z "$mac" ] || files+=("\`$BASE${infix:+-$infix}-macos-arm64.dmg\`")
+                [ "$WINDOWS" != true ] || [ -z "$windows" ] || files+=("\`$BASE${infix:+-$infix}-windows-x64.msi\`")
+                [ "${#files[@]}" -eq 0 ] || echo "- $app: ${files[*]}"
+              done < <(jq -r '.[] | "\(.name)|\(."file-infix")|\(."mac-module" // "")|\(."windows-module" // "")"' <<< "$APPS" | tr -d '\r')
+            fi
+            # release-apps script: end
+            # release-limits script: begin
+            while IFS= read -r line; do
+              line="${line%$'\r'}"; [ -n "${line//[[:space:]]/}" ] || continue
+              platform=""
+              if [[ "$line" =~ ^(android|google-tv|mac|windows):[[:space:]]*(.*)$ ]]; then platform="${BASH_REMATCH[1]}"; line="${BASH_REMATCH[2]}"; fi
+              case "$platform" in
+                "") echo "- Known limit: $line" ;;
+                android) [ "$ANDROID" != true ] || [[ "$PLATFORM" == google-tv ]] || echo "- Known limit (Android): $line" ;;
+                google-tv) [ "$ANDROID" != true ] || [[ "$PLATFORM" == android ]] || echo "- Known limit (Google TV): $line" ;;
+                mac) [ "$MAC" != true ] || echo "- Known limit (macOS): $line" ;;
+                windows) [ "$WINDOWS" != true ] || echo "- Known limit (Windows): $line" ;;
+              esac
+            done <<< "${LIMITS:-}"
+            # release-limits script: end
+            echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
+          } > notes.md
+          cat notes.md
+          # A release of one platform that is a beta says so in its title too.
+          tail=""; if [ "$PLATFORM" != all ] && [[ " $BETA " == *" $PLATFORM "* ]]; then tail=" (Beta)"; fi
+          case "$PLATFORM" in
+            all) title="$NAME $VERSION" ;;
+            android) title="$NAME for Android $VERSION" ;;
+            google-tv) title="$NAME for Google TV $VERSION" ;;
+            mac) title="$NAME for macOS $VERSION" ;;
+            windows) title="$NAME for Windows $VERSION" ;;
+          esac
+          title="$title$tail"
+          cp release/meta/SHA256SUMS release/files/SHA256SUMS
+          if [ "$RELEASE" = true ]; then
+            gh release create "$TAG" --draft --verify-tag --notes-file notes.md --generate-notes --title "$title" release/files/*
+          else
+            # A draft makes no tag, and this one is deleted after the verification. It names no
+            # target (so the default branch): GitHub refuses a workflow's token a release on a
+            # commit whose workflow files differ from the default branch's (HTTP 403).
+            { echo "**Production rehearsal. Never publish this draft.**"; echo; cat notes.md; } > rehearsal.md
+            gh release create "$TAG" --draft --notes-file rehearsal.md --title "Rehearsal (do not publish): $title" release/files/*
+          fi
+          # The draft is not downloaded, so a published file's download counter starts at 0. What is
+          # verified is the files as built, and GitHub's digest of every draft file must be theirs.
+          rm release/files/SHA256SUMS
+          id="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
+          # The checks read the tag the release would have (a rehearsal's draft has its own).
+          gh api "repos/$GH_REPO/releases/$id" | jq --arg tag "$CHECKED_TAG" '.tag_name = $tag' > release/meta/release.json
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
+
+      # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
+      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      - name: Seal the signed files again
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" seal release/files
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-files
+          compression-level: 0 # installers are compressed already
+          path: release/
+          if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.days }}
+      # Tiny (~2 KB) metadata-only artifact so publish avoids downloading 200+ MB of installers.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-meta
+          path: release/meta/
+          if-no-files-found: error
+          retention-days: ${{ needs.version.outputs.days }}
+
+  # The checks every release has, and the Android files: signing, identity, and an install on an
+  # emulator (over the previous release's APK). The app runs only in steps without a token.
+  # The app's size budgets. A job of its own, so a file over budget fails a DEV build and the
+  # files are still verified and kept; a release and a production rehearsal only report it.
+  sizes:
+    name: Size budgets
+    needs: [version, draft]
+    if: >-
+      !cancelled() &&
+      inputs.size-budgets != '' &&
+      needs.draft.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          sparse-checkout: specs/
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-files
+          path: ${{ runner.temp }}/ks-sizes
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: Each file against its budget
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          BUDGETS: ${{ inputs.size-budgets }}
+          PROD: ${{ needs.version.outputs.prod }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          tool="$tools/typescript/tools/size-check.mjs"
+          [ -f "$tool" ] || { echo "::error::ks-utility $TOOLS_REF has no size check; pin the version that has it."; exit 1; }
+          if node "$tool" "$BUDGETS" "$RUNNER_TEMP/ks-sizes/files" | tee -a "$GITHUB_STEP_SUMMARY"; then exit 0; fi
+          # (A production rehearsal's APKs are encrypted here, so they are not measured.)
+          [ "$PROD" != true ] || { echo "::warning::over the size budget (reported only; a DEV build fails on it)."; exit 0; }
+          exit 1
+
+  # The release files as drafted: SHA256SUMS, GitHub's digests, attestations and the updater. The
+  # Android checks run in their own job (below) as soon as the Android build is done.
+  verify-release:
+    name: Verify release files
+    needs: [version, draft]
+    if: >-
+      !cancelled() &&
+      needs.draft.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_VERSION: ${{ needs.version.outputs.name }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+      KS_APPS: ${{ needs.version.outputs.apps }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-files
+          path: release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: ks-utility's release tools
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
+      # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
+      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      - name: Open the sealed files
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open release/files
+      - name: Files and SHA256SUMS
+        if: ${{ !cancelled() }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify files
+      - name: Attestation of every file
+        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
+        env:
+          # The repository this workflow runs from, which is what signed.
+          SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in release/files/*; do
+            gh attestation verify "$f" -R "$KS_REPO" --signer-workflow "$SIGNER/.github/workflows/kotlin-app-release.yml" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" > /dev/null
+            echo "attested: $(basename "$f")"
+          done
+      - name: The updater, now and in the previous release
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify updater
+
+  # The Android files: identity and signing (against the previous release's APK) and an install
+  # and start on an emulator, from the Android job's own artifact, so the emulator starts when the
+  # APKs are ready instead of after the slowest desktop build (D45). The files are the ones the
+  # draft holds: the SHA-256 of each tested APK is an output, and Publish (and the ready summary)
+  # compare it with SHA256SUMS. The app runs only in steps without a token.
+  verify-android:
+    name: Verify Android (emulator)
+    needs: [version, android]
+    if: >-
+      !cancelled() &&
+      needs.android.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.tested.outputs.sums }}
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_VERSION: ${{ needs.version.outputs.name }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+      KS_APPS: ${{ needs.version.outputs.apps }}
+    steps:
+      # The emulator first: its image and tools install while the files download.
+      - name: Android emulator system image path
+        id: emu-path
+        run: echo "dir=${ANDROID_HOME:?}/system-images/android-34/google_apis/x86_64" >> "$GITHUB_OUTPUT"
+      # Read everywhere; written only by a DEV build on dev or main, never by a release (D45).
+      - name: Cache Android emulator system image
+        id: emu-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.emu-path.outputs.dir }}
+          key: ks-android-sysimg-34-google-apis-x86_64-v1
+      - name: Start the emulator
+        env:
+          IMAGE: "system-images;android-34;google_apis;x86_64"
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          if [ -d "$sdk/system-images/android-34/google_apis/x86_64" ] && [ -n "$(ls -A "$sdk/system-images/android-34/google_apis/x86_64" 2>/dev/null)" ]; then
+            (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator > /dev/null
+          else
+            (yes 2>/dev/null || true) | sdkmanager --install platform-tools emulator "$IMAGE" > /dev/null
+          fi
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | avdmanager create avd -n ks-verify -k "$IMAGE" --force > /dev/null
+          # Boots in the background while the files are downloaded and checked.
+          nohup emulator -avd ks-verify -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      # The APKs (and a DEV build's AABs, uploaded after them).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ needs.version.outputs.prefix }}android*
+          path: release/files
+          merge-multiple: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: ks-utility's release tools
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
+      # A production rehearsal keeps no production-signed file as an artifact: every APK and AAB
+      # that leaves a job is encrypted, with a key only this repository's jobs can make.
+      - name: Open the sealed files
+        if: needs.version.outputs.prefix == 'rehearsal-'
+        env:
+          KS_SEAL: ${{ secrets.KEYSTORE_BASE64 }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-seal.mjs" open release/files
+      - name: The files tested here
+        id: tested
+        run: |
+          (cd release/files && sha256sum $(ls | LC_ALL=C sort)) | tee "$RUNNER_TEMP/tested.sums"
+          echo "sums=$(awk '{printf "%s %s;", $1, $2}' "$RUNNER_TEMP/tested.sums")" >> "$GITHUB_OUTPUT"
+      - name: The previous release's files
+        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify previous --previous previous --only apk,aab
+      - name: Android identity and signing
+        if: ${{ !cancelled() }}
+        env:
+          CERT: ${{ needs.android.outputs.cert }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify identity --previous previous --only apk,aab --cert "$CERT"
+      - name: Install and start on an emulator
+        if: ${{ !cancelled() }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
+            { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
+          verify start --previous previous --only apk
+      - name: Keep the emulator system image (DEV)
+        if: ${{ !cancelled() && needs.version.outputs.prod != 'true' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && steps.emu-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.emu-path.outputs.dir }}
+          key: ks-android-sysimg-34-google-apis-x86_64-v1
+
+  # The ready-for-approval summary (AST-030): the candidate, its ks-utility pin, every platform's
+  # result, the SHA-256 of every file, runner waits, build, retry and verification times, and the
+  # one action that remains. It reads and decides nothing; a release's Publish waits for it (any
+  # result), so the owner sees it before approving.
+  ready:
+    name: Ready for approval
+    needs: [version, android, mac, mac-runner, windows, self-test-android, draft, sizes, verify-release, verify-android]
+    # always(): a macOS job GitHub cancelled for want of a runner must not cancel the summary.
+    if: ${{ always() && needs.version.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      at: ${{ steps.summary.outputs.at }}
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.draft.result == 'success'
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-meta
+          path: ${{ runner.temp }}/meta
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ needs.version.outputs.prefix }}evidence-*
+          path: ${{ runner.temp }}/evidence
+          merge-multiple: true
+      - name: Ready for approval
+        id: summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          MODE: ${{ needs.version.outputs.release == 'true' && 'release' || (needs.version.outputs.prod == 'true' && 'production' || 'dev') }}
+          APP: ${{ inputs.app-name }}
+          VERSION: ${{ needs.version.outputs.prod == 'true' && needs.version.outputs.name || needs.version.outputs.dev_name }}
+          PIN: ${{ needs.version.outputs.ks_utility }}
+          COMMIT: ${{ inputs.production-commit != '' && inputs.production-commit || github.sha }}
+          TESTED: ${{ needs.verify-android.outputs.sums }}
+        run: |
+          echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/approval-summary.mjs"
+          if [ ! -f "$tool" ]; then echo "::notice::no approval-summary.mjs in this ks-utility"; exit 0; fi
+          printf '%s' "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          # The run's jobs and steps, for the times (the API may refuse a token without actions: read).
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/jobs.json"
+          node "$tool" --mode "$MODE" --app "$APP" --version "$VERSION" --sha "$COMMIT" --pin "$PIN" \
+            --needs "$RUNNER_TEMP/needs.json" --jobs "$RUNNER_TEMP/jobs.json" --sums "$RUNNER_TEMP/meta/SHA256SUMS" \
+            --evidence "$RUNNER_TEMP/evidence" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --out "$RUNNER_TEMP/ready-for-approval.json" || echo "::warning::the summary could not be made"
+          # The Android files tested on the emulator against SHA256SUMS (Publish stops on a difference).
+          if [ -n "$TESTED" ] && [ -f "$RUNNER_TEMP/meta/SHA256SUMS" ]; then
+            IFS=';' read -r -a pairs <<< "$TESTED"
+            for p in "${pairs[@]}"; do
+              [ -n "${p// /}" ] || continue
+              if grep -qxF "${p%% *}  ${p#* }" "$RUNNER_TEMP/meta/SHA256SUMS"; then echo "emulator-tested = drafted: ${p#* }"; else echo "::warning::${p#* } as tested on the emulator is not in SHA256SUMS"; fi
+            done
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ready-for-approval
+          path: ${{ runner.temp }}/ready-for-approval.json
+          if-no-files-found: ignore
+          retention-days: ${{ needs.version.outputs.days }}
+
+  # write-verification-metadata (DEV): one gradle/verification-metadata.xml from Linux, macOS and
+  # Windows, for the app's writer to review and commit (D45).
+  verification-metadata:
+    name: Dependency verification metadata
+    needs: [version, android, mac, windows]
+    if: ${{ !cancelled() && inputs.write-verification-metadata && needs.version.outputs.prod != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dev-verification-metadata-*
+          path: ${{ runner.temp }}/per-system
+      - name: Merge
+        run: |
+          mkdir -p "$RUNNER_TEMP/merged/gradle"
+          mapfile -t files < <(find "$RUNNER_TEMP/per-system" -name verification-metadata.xml | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::no system wrote a verification file"; exit 1; }
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" merge "$RUNNER_TEMP/merged/gradle/verification-metadata.xml" "${files[@]}"
+          # Plugin files: Maven Central and the Gradle Plugin Portal serve some with different bytes; trust both (KU-061).
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/verification-metadata.mjs" markers "$RUNNER_TEMP/merged/gradle/verification-metadata.xml" --all
+          echo "Merged ${#files[@]} system file(s) into dev-verification-metadata: review the diff, then commit gradle/verification-metadata.xml." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-verification-metadata
+          path: ${{ runner.temp }}/merged/gradle/verification-metadata.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  # The owner's approval: with the environment "production" set up in the app's repository (the
+  # owner as required reviewer), a verified release waits here for that click.
+  publish:
+    name: Publish
+    needs: [version, draft, verify-release, verify-android, ready]
+    if: >-
+      !cancelled() &&
+      needs.version.outputs.release == 'true' &&
+      needs.draft.result == 'success' &&
+      needs.verify-release.result == 'success' &&
+      (needs.verify-android.result == 'success' || (needs.verify-android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true'))
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      KS_REPO: ${{ github.repository }}
+      KS_VERSION: ${{ needs.version.outputs.name }}
+      KS_TAG: ${{ needs.version.outputs.tag }}
+      KS_MODE: ${{ needs.version.outputs.prod != 'true' && '--report' || '' }}
+      KS_APPS: ${{ needs.version.outputs.apps }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}release-meta
+          path: release/meta
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.version.outputs.prefix }}ks-tools
+          path: ${{ runner.temp }}/ks-utility-tools
+      - name: ks-utility's release tools
+        env:
+          TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+        run: |
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          # A rehearsal on a ks-utility tag from before these tools takes them from dev.
+          if [ ! -f "$tools/typescript/tools/release-verify.mjs" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rm -rf "$tools"
+            git clone -q --depth 1 --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$tools"
+          fi
+          [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
+      # The emulator tested the Android artifact; it must be byte for byte what the draft holds.
+      - name: The Android files tested are the drafted ones
+        if: needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true'
+        env:
+          TESTED: ${{ needs.verify-android.outputs.sums }}
+        run: |
+          # tested-sums script: begin
+          [ -n "$TESTED" ] || { echo "::error::the Android checks recorded no files"; exit 1; }
+          IFS=';' read -r -a pairs <<< "$TESTED"
+          n=0
+          for p in "${pairs[@]}"; do
+            [ -n "${p// /}" ] || continue
+            sha="${p%% *}"; file="${p#* }"
+            grep -qxF "$sha  $file" release/meta/SHA256SUMS || { echo "::error::$file as tested on the emulator ($sha) is not in SHA256SUMS"; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" -gt 0 ] || { echo "::error::the Android checks recorded no files"; exit 1; }
+          echo "$n Android file(s): tested on the emulator and drafted are the same bytes."
+          # tested-sums script: end
+      - name: How long the approval took
+        env:
+          READY_AT: ${{ needs.ready.outputs.at }}
+        run: |
+          if [ -n "$READY_AT" ]; then
+            waited=$(( $(date +%s) - READY_AT ))
+            echo "Approval: $((waited / 60)) min $((waited % 60)) s after the ready-for-approval summary." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: The draft still holds the verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify unchanged
+      # The in-app update signature (specs/app-update.md, "Signed updates"): made only here,
+      # after the approval, over the verified SHA256SUMS. The key and the token that uploads are
+      # in different steps. Without the key, or on a ks-utility pin from before signing, the
+      # release goes out unsigned and the apps hand it to the system.
+      - name: Sign SHA256SUMS
+        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
+        env:
+          KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+        run: |
+          unsigned() {
+            echo "::warning::SHA256SUMS is not signed ($1): the apps hand this update to the system, as a drag install."
+            echo "SHA256SUMS is not signed: $1. The apps hand this update to the system, as a drag install." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/update-sign.mjs"
+          [ -n "$KS_UPDATE_KEY" ] || unsigned "no KS_UPDATE_KEY in the environment production"
+          [ -f "$tool" ] || unsigned "the app's ks-utility pin cannot sign"
+          node "$tool" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
+      - name: Attach the signature
+        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ ! -f release/meta/SHA256SUMS.sig ] || gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLATFORM: ${{ needs.version.outputs.platform }}
+        run: |
+          # A platform's own release is not "latest" (releases/latest stays the last release of
+          # all platforms, which apps without platform tags read).
+          if [ "$PLATFORM" = all ]; then latest=--latest; else latest=--latest=false; fi
+          gh release edit "$KS_TAG" --draft=false --prerelease=false "$latest"
+      - name: The releases API shows it published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify published
+      - name: Record the download baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify baseline
+
+  # A release that failed its verification leaves no draft behind (the tag stays: tags are never
+  # moved; after a fix, the next version gets a new tag). A production rehearsal's draft is always
+  # deleted, and it made no tag.
+  discard:
+    name: Delete the draft
+    needs: [version, draft, verify-release, verify-android]
+    if: >-
+      always() &&
+      needs.version.outputs.prod == 'true' &&
+      (needs.version.outputs.release != 'true' ||
+      contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.draft_tag }}
+          RELEASE: ${{ needs.version.outputs.release }}
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+            if [ "$RELEASE" = true ]; then
+              echo "::error::$TAG failed its verification; the draft release was deleted."
+            else
+              echo "::notice::The rehearsal's draft was deleted."
+            fi
+          fi
+          if gh release view "$TAG" --json isDraft > /dev/null 2>&1 && [ "$RELEASE" != true ]; then
+            echo "::error::The rehearsal's draft $TAG is still there; delete it by hand."; exit 1
+          fi
+          if [ "$RELEASE" != true ] && [ -n "$(git ls-remote --tags "https://github.com/$GH_REPO.git" "refs/tags/$TAG")" ]; then
+            echo "::error::The rehearsal made the tag $TAG."; exit 1
+          fi

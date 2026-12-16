@@ -1,0 +1,13 @@
+#!/bin/sh
+. "$AST_SHIMS/_lib.sh"; guard "$@"
+f=$(fault_for); w=${f% *}; s=${f#* }
+case "$w" in
+  fail) echo "[rm#$n] injected failure" >> "$AST_LOG"; exit 1;;
+  before) killparent "$s"; exit 137;;
+  mid) # remove only the executable (half of a recursive delete), then die
+       for a in "$@"; do case "$a" in -*) ;; *) /bin/rm -rf "$a/Contents/MacOS" 2>/dev/null;; esac; done
+       killparent "$s"; exit 137;;
+esac
+/bin/rm "$@"; rc=$?
+[ "$w" = after ] && killparent "$s"
+exit $rc

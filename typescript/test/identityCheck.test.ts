@@ -1,0 +1,105 @@
+// The commit identity guard (typescript/tools/identity-check.mjs), against a disposable repository,
+// and how ci.yml picks the new commits it judges.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+// @ts-ignore: a plain JavaScript module
+import { ALLOWED_EMAIL, messageProblems } from "../tools/identity-check.mjs";
+
+const tool = fileURLToPath(new URL("../tools/identity-check.mjs", import.meta.url));
+const workflow = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), "ks-identity-"));
+  const git = (args: string[], env: Record<string, string> = {}) => {
+    const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", ...env } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git(["init", "-q", "-b", "dev"]);
+  const commit = (message: string, author = ALLOWED_EMAIL, committer = author, committerName = "c") => {
+    git(["commit", "-q", "--allow-empty", "-m", message], { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: author, GIT_COMMITTER_NAME: committerName, GIT_COMMITTER_EMAIL: committer });
+    return git(["rev-parse", "HEAD"]);
+  };
+  const check = (...args: string[]) => spawnSync(process.execPath, [tool, ...args], { cwd: dir, encoding: "utf8" });
+  return { dir, git, commit, check };
+}
+
+test("only the owner's commits pass, and only the range given is judged", () => {
+  const r = repo();
+  const old = r.commit("old\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+  const good = r.commit("feat: a thing\n\nWhy it is so.");
+  assert.equal(r.check(`${old}..${good}`).status, 0, "older history does not count");
+  assert.match(r.check(`${good}..${good}`).stdout, /OK, 0 commit/);
+
+  const other = r.commit("fix: b", "someone@example.com", ALLOWED_EMAIL);
+  const byAuthor = r.check(`${good}..${other}`);
+  assert.equal(byAuthor.status, 1);
+  assert.match(byAuthor.stdout, /the author is someone@example\.com/);
+  assert.doesNotMatch(byAuthor.stdout, /the committer is/);
+
+  const web = r.commit("fix: c", ALLOWED_EMAIL, "noreply@github.com");
+  assert.match(r.check(`${other}..${web}`).stdout, /the committer is noreply@github\.com/);
+  const button = r.commit("feat: merged on GitHub (#1)", ALLOWED_EMAIL, "noreply@github.com", "GitHub");
+  assert.equal(r.check(`${web}..${button}`).status, 0, "GitHub's merge button, the owner as author");
+  const byGitHub = r.commit("feat: not the owner's", "noreply@github.com", "noreply@github.com", "GitHub");
+  assert.match(r.check(`${button}..${byGitHub}`).stdout, /the author is noreply@github\.com/);
+  const credited = r.commit("feat: merged (#2)\n\nCo-authored-by: A <a@example.com>", ALLOWED_EMAIL, "noreply@github.com", "GitHub");
+  assert.equal(r.check(`${byGitHub}..${credited}`).status, 1, "a squash that credits another still fails");
+  assert.equal(r.check(`${good}..${other}`, "--email", "someone@example.com").status, 1, "the committer is still another");
+
+  const trailer = r.commit("fix: d\n\nCo-Authored-By: A Person <a@example.com>");
+  assert.match(r.check(`${credited}..${trailer}`).stdout, /Co-Authored-By trailer/);
+});
+
+test("a merge's own commits are judged through the range, not GitHub's merge ref", () => {
+  const r = repo();
+  const base = r.commit("base");
+  r.git(["checkout", "-q", "-b", "work"]);
+  const head = r.commit("feat: work");
+  r.git(["checkout", "-q", "dev"]);
+  r.git(["merge", "-q", "--no-ff", "-m", "Merge", "work"], { GIT_AUTHOR_NAME: "g", GIT_AUTHOR_EMAIL: "noreply@github.com", GIT_COMMITTER_NAME: "g", GIT_COMMITTER_EMAIL: "noreply@github.com" });
+  assert.equal(r.check(`${base}..${head}`).status, 0);
+  assert.equal(r.check(`${base}..HEAD`).status, 1, "the merge commit itself would fail");
+});
+
+test("bad arguments and an unreadable range are no pass", () => {
+  const r = repo();
+  const c = r.commit("a");
+  for (const args of [[], [c], ["--all"], [`${c}..${c}`, "extra"], [`${c}..${c}`, "--email"], [`${"d".repeat(40)}..${c}`]]) assert.equal(r.check(...args).status, 2, args.join(" "));
+});
+
+test("AI attribution in its usual forms, and messages that only name a tool", () => {
+  for (const m of [
+    "x\n\nCo-authored-by: Copilot <c@github.com>", "x\n\nClaude-Session: https://claude.ai/code/abc", "x\n\nGenerated with [Claude Code](https://claude.com/claude-code)",
+    "x\n\n🤖 Generated with Claude Code", "x\n\nAssisted-by: Codex", "x\n\nMade using Cursor", "x\n\nmail noreply@anthropic.example",
+  ]) assert.notDeepEqual(messageProblems(m), [], m);
+  for (const m of ["docs: update CLAUDE.md", "fix: the text cursor stays put", "ci: reject Co-Authored-By trailers", "feat: files created by the user", "docs: rules generated by CLAUDE.md"]) assert.deepEqual(messageProblems(m), [], m);
+});
+
+test("ci.yml judges a pull request's own commits and a push's new ones", { skip: process.platform === "win32" }, () => {
+  const ci = workflow("ci.yml");
+  assert.match(ci, /BASE: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}\n\s+HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  assert.match(ci, /if: github\.event_name != 'workflow_dispatch'/);
+  const script = ci.slice(ci.indexOf("# identity script: begin"), ci.indexOf("# identity script: end")).replace("typescript/tools/identity-check.mjs", `"${tool}"`);
+  const r = repo();
+  const old = r.commit("old\n\nCo-Authored-By: x <x@example.com>");
+  r.git(["update-ref", "refs/remotes/origin/main", old]);
+  const next = r.commit("new");
+  const run = (BASE: string, HEAD: string) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd: r.dir, encoding: "utf8", env: { PATH: process.env.PATH, BASE, HEAD } });
+  assert.match(run(old, next).stdout, /OK, 1 commit/);
+  assert.match(run("0".repeat(40), next).stdout, /OK, 1 commit/, "a new branch: what main does not have");
+  assert.match(run("d".repeat(40), next).stdout, /OK, 1 commit/, "a rewritten branch");
+  assert.equal(run(next, r.commit("bad", "x@example.com")).status, 1);
+});
+
+test("the automatic ks-utility move commits as the owner", () => {
+  const bump = workflow("ks-utility-bump.yml");
+  assert.match(bump, /git config user\.name "Kumar Sumit"\n\s+git config user\.email "coding\.kumarsumit@gmail\.com"/);
+  assert.equal(ALLOWED_EMAIL, "coding.kumarsumit@gmail.com");
+  assert.doesNotMatch(bump, /github-actions\[bot\]/);
+});

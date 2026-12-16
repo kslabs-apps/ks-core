@@ -1,0 +1,99 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mkv-av1-hdr10.mkv",
+  "kind": "valid",
+  "size": 7092,
+  "sha256": "06b0980dcd3d91d2342261e9cfb262dec6de5724a4a897b440e29104c489bed3",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "matroska",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info",
+      "Tracks",
+      "Tags",
+      "Cluster",
+      "Cues"
+    ],
+    "clusterCount": 1,
+    "tracksBeforeFirstCluster": true,
+    "segmentSizeKnown": true,
+    "codecIds": [
+      {
+        "trackNumber": 1,
+        "codecId": "V_AV1"
+      }
+    ]
+  },
+  "container": {
+    "kind": "matroska",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "av1",
+      "codecTag": null,
+      "containerCodecId": "V_AV1",
+      "profile": "Main",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 6371,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 917000,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p10le",
+        "bitDepth": 10,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": "bt2020",
+          "transfer": "smpte2084",
+          "matrix": "bt2020nc",
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": "bt2020",
+          "transfer": "smpte2084",
+          "matrix": "bt2020nc",
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "hdr10",
+          "pq": true,
+          "hlg": false,
+          "masteringDisplay": true,
+          "contentLightLevel": true,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": 1000,
+          "maxAverageLight": 400
+        }
+      }
+    }
+  ],
+  "chapters": []
+}

@@ -1,0 +1,22 @@
+public final class com/ks/utility/json/Json {
+	public static final field INSTANCE Lcom/ks/utility/json/Json;
+	public final fun parse (Ljava/lang/String;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/json/Json$JsonNumber {
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lcom/ks/utility/json/Json$JsonNumber;
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public abstract interface annotation class com/ks/utility/json/KsUtilityInternal : java/lang/annotation/Annotation {
+}
+

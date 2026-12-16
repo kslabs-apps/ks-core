@@ -1,0 +1,102 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "m4b-chapters.m4b",
+  "kind": "valid",
+  "size": 5146,
+  "sha256": "8078f21f74bc3dbcc2e231419a8289c72ceedb8414b6329371842e247ed128da",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "free",
+      "mdat",
+      "moov"
+    ],
+    "fragmented": false,
+    "moovBeforeMdat": false
+  },
+  "container": {
+    "kind": "mp4",
+    "ffprobeFormat": "mov,mp4,m4a,3gp,3g2,mj2",
+    "brand": "M4A ",
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 2
+  },
+  "tags": {
+    "title": "Chaptered"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": "mp4a",
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "und",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3496,
+      "firstTimestampUs": -23220,
+      "lastTimestampUs": 998458,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    },
+    {
+      "index": 1,
+      "kind": "data",
+      "codec": "bin_data",
+      "codecTag": "text",
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": null,
+      "keyframeCount": null,
+      "payloadBytes": null,
+      "firstTimestampUs": null,
+      "lastTimestampUs": null
+    }
+  ],
+  "chapters": [
+    {
+      "startUs": 0,
+      "endUs": 400000,
+      "title": "One"
+    },
+    {
+      "startUs": 400000,
+      "endUs": 700000,
+      "title": "Two"
+    },
+    {
+      "startUs": 700000,
+      "endUs": 1000000,
+      "title": "Three"
+    }
+  ]
+}

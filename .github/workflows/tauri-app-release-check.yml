@@ -1,0 +1,356 @@
+name: Tauri app release, check (shared)
+
+# The first half of the KS-Suite Tauri apps' release (ks-download-manager, ks-forge): which
+# version a run releases, and the checks before anything is built. Each app's own
+# .github/workflows/release.yml calls it as its first job, at @main (specs/release-workflow.md, "Which version an app calls"), then runs
+# its own build jobs (they differ too much to share: signing, bundled programs, the extension,
+# self-tests), then calls tauri-app-release-publish.yml.
+#
+# Two ways in, as for the Kotlin apps (specs/release-workflow.md):
+#   Tag push     vX.Y.Z (every platform) or <platform>-vX.Y.Z (mac, windows, chrome: one).
+#                The tag must be on main and higher than every earlier tag of the same
+#                platform and every plain tag.
+#   Manual run   A rehearsal of the version and platform given; nothing is attested or
+#                published, and "the tag is on main" is not checked.
+# See specs/release-workflow.md, "Tauri apps".
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Rehearsal only: the version, X.Y.Z (a manual run passes its input). A tag run ignores it."
+        type: string
+        default: ""
+      production-commit:
+        description: "Production rehearsal (a manual run): a full commit SHA on dev or main. variant is prod; the publish workflow drafts, verifies and deletes; no tag, no publish."
+        type: string
+        default: ""
+      platform:
+        description: "Rehearsal only: all, or one platform from `platforms`, as its tag would. A tag run takes it from the tag."
+        type: string
+        default: "all"
+      platforms:
+        description: "The platform prefixes the app's tags may have, space-separated, from mac, windows, chrome."
+        type: string
+        default: "mac windows"
+      changelog:
+        description: "The changelog that must have a dated section '## [<heading>] - YYYY-MM-DD' for the release. Empty: not checked."
+        type: string
+        default: "CHANGELOG.md"
+      set-version:
+        description: "A command run in the app's checkout with KS_TAG set, which checks or writes the version (e.g. node scripts/set-version.mjs \"$KS_TAG\"). Empty: none."
+        type: string
+        default: ""
+      require-main:
+        description: "A tag release must point at a commit on main (the suite's release cycle)."
+        type: boolean
+        default: true
+      node-version:
+        type: string
+        default: "26"
+      ci-workflow:
+        description: "DEV builds only: the app's CI workflow file (e.g. ci.yml). When a successful run of it exists for this commit, the output ci-passed is true and the app's DEV build jobs may leave out the tests that CI runs in full on the same system. Empty: ci-passed is false."
+        type: string
+        default: ""
+    outputs:
+      tag:
+        description: "The tag released (or rehearsed): v1.2.0, mac-v1.2.0."
+        value: ${{ jobs.check.outputs.tag }}
+      version:
+        description: "1.2.0"
+        value: ${{ jobs.check.outputs.version }}
+      platform:
+        description: "all, mac, windows or chrome."
+        value: ${{ jobs.check.outputs.platform }}
+      heading:
+        description: "The version as people see it: 1.2.0, macOS 1.2.0, Windows 1.2.0, Chrome 1.2.0."
+        value: ${{ jobs.check.outputs.heading }}
+      rehearsal:
+        description: "true for a manual run."
+        value: ${{ jobs.check.outputs.rehearsal }}
+      ks-utility:
+        description: "The ks-utility version the app is built on (v0.19.0), for the release notes."
+        value: ${{ jobs.check.outputs.ks_utility }}
+      variant:
+        description: "dev for a manual run (the DEV build: the app builds its DEV variant, e.g. tauri build --config tauri.dev.conf.json), prod for a tag."
+        value: ${{ jobs.check.outputs.variant }}
+      production-commit:
+        description: "The production rehearsal's commit (empty otherwise): the app's build jobs check it out, and it is passed to the publish workflow."
+        value: ${{ jobs.check.outputs.production_commit }}
+      ci-passed:
+        description: "true for a DEV build whose commit already has a successful run of ci-workflow (a push or a manual run): the app's DEV build jobs may skip the tests that run in full in that CI, on the same system. Always false for a release and a production rehearsal, which test again."
+        value: ${{ jobs.check.outputs.ci_passed }}
+      ci-passed-mac:
+        description: "As ci-passed, for the app's macOS build job: true only when a macOS job of that CI run passed. An app whose routine CI uses no Mac tests on macOS in its DEV build."
+        value: ${{ jobs.check.outputs.ci_passed_mac }}
+      dev-version:
+        description: "The DEV build's version, X.Y.Z-dev+<commit> (empty for a release); its files are named <app>-dev-<dev-version>-<platform>.<ext>."
+        value: ${{ jobs.check.outputs.dev_version }}
+
+env:
+  # The shared repository the tools and tags come from: the one line here to edit when it moves to
+  # another owner (specs/release-workflow.md, "When a repository moves").
+  KS_UTILITY_REPO: kslabs-apps/ks-utility
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ci_passed: ${{ steps.ci.outputs.passed || 'false' }}
+      ci_passed_mac: ${{ steps.ci.outputs.passed_mac || 'false' }}
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      platform: ${{ steps.v.outputs.platform }}
+      heading: ${{ steps.v.outputs.heading }}
+      rehearsal: ${{ steps.v.outputs.rehearsal }}
+      ks_utility: ${{ steps.suite.outputs.ks_utility }}
+      variant: ${{ steps.variant.outputs.variant }}
+      dev_version: ${{ steps.variant.outputs.dev_version }}
+      production_commit: ${{ steps.variant.outputs.production_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.production-commit || '' }}
+      # The app builds a production rehearsal with its production signing, so only a commit of
+      # this repository's own dev or main may be given.
+      - name: The production rehearsal's commit
+        if: github.event_name == 'workflow_dispatch' && inputs.production-commit != ''
+        env:
+          COMMIT: ${{ inputs.production-commit }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::production-commit must be a full commit SHA."; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/dev 2>/dev/null || git merge-base --is-ancestor "$COMMIT" origin/main ||
+            { echo "::error::$COMMIT is not on dev or main."; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      # ks-utility's tests run this script on its own (typescript/test/tauriRelease.test.ts).
+      - name: The tag is a release tag, higher than the tags before it
+        id: v
+        env:
+          KS_EVENT: ${{ github.event_name }}
+          KS_REF_NAME: ${{ github.ref_name }}
+          KS_INPUT_VERSION: ${{ inputs.version }}
+          KS_INPUT_PLATFORM: ${{ inputs.platform }}
+          KS_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          git tag -l > "$RUNNER_TEMP/tags.txt"
+          KS_TAGS_FILE="$RUNNER_TEMP/tags.txt" node --input-type=module -e '
+            // release-tag script: begin
+            import { readFileSync, appendFileSync } from "node:fs";
+            const env = process.env;
+            const NAMES = { mac: "macOS", windows: "Windows", chrome: "Chrome" };
+            const allowed = (env.KS_PLATFORMS ?? "").split(/\s+/).filter(Boolean);
+            const fail = (m) => { console.log(`::error::${m}`); process.exit(1); };
+            for (const p of allowed) if (!(p in NAMES)) fail(`platforms: "${p}" is not one of ${Object.keys(NAMES).join(", ")}`);
+            const re = new RegExp(`^(?:(${allowed.join("|") || "(?!)"})-)?v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$`);
+            const parse = (t) => { const m = re.exec(t); return m && { platform: m[1] ?? "all", v: [+m[2], +m[3], +m[4]] }; };
+            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            const rehearsal = env.KS_EVENT === "workflow_dispatch";
+            let tag;
+            if (rehearsal) {
+              const p = env.KS_INPUT_PLATFORM || "all";
+              if (p !== "all" && !allowed.includes(p)) fail(`platform "${p}" is not one of: all ${allowed.join(" ")}`);
+              tag = (p === "all" ? "" : `${p}-`) + `v${(env.KS_INPUT_VERSION ?? "").trim().replace(/^v/, "")}`;
+              console.log(`::notice::Rehearsal of ${tag}: no attestation, no release.`);
+            } else tag = env.KS_REF_NAME ?? "";
+            const me = parse(tag);
+            if (!me) fail(`"${tag}" is not a release tag: vX.Y.Z${allowed.map((p) => ` or ${p}-vX.Y.Z`).join("")}`);
+            for (const t of readFileSync(env.KS_TAGS_FILE, "utf8").split("\n").map((s) => s.trim())) {
+              const o = t && t !== tag ? parse(t) : null;
+              if (!o) continue;
+              const counts = me.platform === "all" || o.platform === "all" || o.platform === me.platform;
+              if (counts && cmp(o.v, me.v) >= 0) fail(`${tag} must be higher than ${t}`);
+            }
+            const version = me.v.join(".");
+            const heading = me.platform === "all" ? version : `${NAMES[me.platform]} ${version}`;
+            const out = `tag=${tag}\nversion=${version}\nplatform=${me.platform}\nheading=${heading}\nrehearsal=${rehearsal}\n`;
+            if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, out); else process.stdout.write(out);
+            // release-tag script: end
+          '
+
+      # ks-suite-check (specs/suite-check.md): the suite rules that code can check, from
+      # ks-utility's newest tag, which the app's pin must also be. A failure stops the release
+      # and the rehearsal alike.
+      - name: ks-suite-check
+        id: suite
+        run: |
+          # The ks-utility version the app is built on, for the release notes: the tag of the
+          # submodule's commit (Kotlin), or the git tag in package.json and Cargo.toml (Tauri).
+          if [ -n "$(git ls-tree HEAD ks-utility 2>/dev/null)" ]; then
+            sha=$(git ls-tree HEAD ks-utility | awk '{print $3}')
+            pin=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            [ -n "$pin" ] || pin="commit ${sha:0:7}"
+          else
+            pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|.*tag *= *")v[0-9]+\.[0-9]+\.[0-9]+' 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ $//' || true)
+            # A DEV build on a ks-utility dev commit: "commit abc1234".
+            [ -n "$pin" ] || pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | head -n 1 | sed -E 's/^(.{7}).*/commit \1/' || true)
+          fi
+          # With the commit: "v0.18.4 (7dabd4a)".
+          if [ -z "${sha:-}" ] && [ -n "$pin" ] && [ "${pin#* }" = "$pin" ]; then
+            sha=$(git ls-remote --tags "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$pin^{}" | awk '{print $1}')
+          fi
+          [ -z "${sha:-}" ] || [ "${pin#commit }" != "$pin" ] || pin="$pin (${sha:0:7})"
+          echo "ks_utility=${pin:-unknown}" >> "$GITHUB_OUTPUT"
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ -n "$newest" ] || { echo "::error::could not read ks-utility's tags"; exit 1; }
+          # The check comes from ks-utility's newest tag. A DEV build (manual run) whose submodule
+          # is pinned at ks-utility's dev head, to try unreleased ks-utility work before it is
+          # tagged, takes the check from dev instead, and that commit is accepted as the pin.
+          from="$newest"; extra=()
+          newest_commit=$(git ls-remote "https://github.com/$KS_UTILITY_REPO.git" "refs/tags/$newest^{}" | awk '{print $1}')
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            extra+=(--rehearsal)
+            app_pin=$(git ls-tree HEAD ks-utility 2>/dev/null | awk '{print $3}')
+            # A Tauri app: a commit in package.json ("ks-utility.git#<sha>") or Cargo.toml (rev = "<sha>").
+            [ -n "$app_pin" ] || app_pin=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -ho -E 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' 2>/dev/null | grep -oE '[0-9a-f]{7,40}$' | sort -u | head -n 1 || true)
+            if [ -n "$app_pin" ] && [ "$app_pin" != "$newest_commit" ]; then
+              # Accepted when the pin is a commit on ks-utility's dev that is ahead of the newest tag.
+              git clone -q --branch dev "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-dev"
+              if git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$app_pin" HEAD 2>/dev/null \
+                 && git -C "$RUNNER_TEMP/ks-utility-dev" merge-base --is-ancestor "$newest_commit" "$app_pin"; then
+                from=dev; extra+=(--dev-commit "$(git -C "$RUNNER_TEMP/ks-utility-dev" rev-parse "$app_pin^{commit}")")
+                echo "::notice::DEV build on ks-utility dev (${app_pin:0:7}, ahead of $newest), not a release."
+              fi
+            fi
+          fi
+          git clone -q --depth 1 --branch "$from" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-newest"
+          node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/suite-check.mjs" . --newest "$newest" --newest-commit "$newest_commit" "${extra[@]}"
+
+      # A manual run is the DEV build (the suite's release cycle, "DEV and PROD side by side").
+      - name: DEV or production
+        id: variant
+        env:
+          KS_VERSION: ${{ steps.v.outputs.version }}
+          KS_REHEARSAL: ${{ steps.v.outputs.rehearsal }}
+          KS_COMMIT: ${{ inputs.production-commit }}
+        run: |
+          # A release has no DEV version at all: dev_version stays empty.
+          if [ "$KS_REHEARSAL" = true ] && [ -z "$KS_COMMIT" ]; then
+            echo "variant=dev"; echo "dev_version=$KS_VERSION-dev+${GITHUB_SHA:0:7}"; echo "production_commit="
+          else
+            echo "variant=prod"; echo "dev_version="
+            if [ "$KS_REHEARSAL" = true ]; then echo "production_commit=$KS_COMMIT"; else echo "production_commit="; fi
+          fi >> "$GITHUB_OUTPUT"
+
+      # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
+      # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,
+      # still running, an unreadable answer) and the DEV build runs its tests itself.
+      - name: CI of this commit
+        id: ci
+        if: steps.variant.outputs.variant == 'dev' && inputs.ci-workflow != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI: ${{ inputs.ci-workflow }}
+        run: |
+          # ci-passed script: begin
+          jq_filter='[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""'
+          url="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" --jq "$jq_filter" || true)"
+          checked_sha="$GITHUB_SHA"
+          if [[ "$url" != https://* ]]; then
+            head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+            code_sha="$(git log -1 --format=%H -- ':!specs/**' ':(glob,exclude)**/*.md' ':!docs/**' 2>/dev/null || true)"
+            if [[ "$code_sha" =~ ^[0-9a-f]{40}$ ]] && [ -n "$head_sha" ] && [ "$code_sha" != "$head_sha" ]; then
+              docs_only=true
+              if diff_files="$(git -c core.quotePath=false diff --name-only "$code_sha" HEAD 2>/dev/null)"; then
+                while IFS= read -r path; do
+                  [ -n "$path" ] || continue
+                  case "$path" in
+                    specs/* | docs/* | *.md) ;;
+                    *) docs_only=false; break ;;
+                  esac
+                done <<< "$diff_files"
+              else
+                docs_only=false
+              fi
+              if [ "$docs_only" = true ]; then
+                url="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$code_sha&status=success&per_page=20" --jq "$jq_filter" || true)"
+                checked_sha="$code_sha"
+              fi
+            fi
+          fi
+          if [[ "$url" == https://* ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            # An app's routine CI uses no Mac (D62): a green run counts for the macOS tests only when a
+            # macOS job of that run passed. Any doubt and the Mac build tests.
+            macs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${url##*/}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success" and any(.labels[]?; test("macos"; "i")))] | length' || true)"
+            if [[ "$macs" =~ ^[1-9][0-9]*$ ]]; then
+              echo "passed_mac=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::no macOS job passed in that run: a macOS build runs its tests itself."
+            fi
+            if [ "$checked_sha" = "$GITHUB_SHA" ]; then
+              echo "::notice::$CI passed for this commit ($url): the DEV build leaves out the tests it ran."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests: passed in [$CI]($url) for this commit." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::notice::$CI passed for ${checked_sha:0:7} ($url) and only docs/specs changed since: the DEV build leaves out the tests it ran."
+              [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests: passed in [$CI]($url) for ${checked_sha:0:7} (docs/specs only since)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
+          fi
+          # ci-passed script: end
+
+      - name: The tagged commit is on main
+        if: github.event_name == 'push' && inputs.require-main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main. Fast-forward main and tag there."
+            exit 1
+          fi
+
+      - name: The changelog has a dated section for this release
+        if: inputs.changelog != ''
+        env:
+          KS_CHANGELOG: ${{ inputs.changelog }}
+          KS_HEADING: ${{ steps.v.outputs.heading }}
+        run: |
+          [ -f "$KS_CHANGELOG" ] || { echo "::error::$KS_CHANGELOG is missing."; exit 1; }
+          # The line starts with exactly "## [<heading>] - " and ends with a date.
+          if ! tr -d '\r' < "$KS_CHANGELOG" | awk -v h="## [$KS_HEADING] - " \
+               'substr($0, 1, length(h)) == h && substr($0, length(h) + 1) ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { f = 1 } END { exit !f }'; then
+            echo "::error::$KS_CHANGELOG needs a line '## [$KS_HEADING] - YYYY-MM-DD'."
+            exit 1
+          fi
+
+      - name: The app's own version check
+        if: inputs.set-version != ''
+        env:
+          KS_TAG: ${{ steps.v.outputs.tag }}
+          KS_SET_VERSION: ${{ inputs.set-version }}
+        run: eval "$KS_SET_VERSION"
+
+  # A production rehearsal waits here for the owner's approval (the environment "production", as a
+  # release waits before publishing) before the app builds its production variant: the app's build
+  # jobs need this workflow, so they start only after it. Every other run skips it.
+  approve:
+    name: Approve the production rehearsal
+    needs: check
+    if: needs.check.outputs.production_commit != ''
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - name: The environment asks for an approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n="$(gh api "repos/$GH_REPO/environments/production" --jq '[.protection_rules[] | select(.type == "required_reviewers")] | length')"
+          [ "$n" -gt 0 ] || { echo "::error::the environment production has no required reviewer; a production rehearsal needs one."; exit 1; }

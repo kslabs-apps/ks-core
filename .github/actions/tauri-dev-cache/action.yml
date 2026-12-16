@@ -1,0 +1,38 @@
+name: Tauri DEV build caches
+description: >-
+  A Tauri app's build job calls this right after checkout and the Rust toolchain, at
+  kslabs-apps/ks-utility/.github/actions/tauri-dev-cache@main (specs/release-workflow.md,
+  "Faster Tauri DEV builds"). In a DEV build it keeps the Cargo registry and target folder
+  (Swatinem/rust-cache) and, on Windows, the WiX tools Tauri downloads for an .msi, between
+  runs. A release and a production rehearsal get no cache at all, so they build from clean
+  sources. Pass the check workflow's `variant` output.
+
+inputs:
+  variant:
+    description: "The check workflow's `variant` output: dev or prod. Only dev is cached."
+    required: true
+  workspaces:
+    description: "Cargo workspaces, as rust-cache's `workspaces` input (path -> target folder)."
+    default: "src-tauri -> target"
+  cache-on-failure:
+    description: "Keep the cache when the build fails, so a retry is quicker."
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Cargo registry and target folder
+      if: inputs.variant == 'dev'
+      uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        # One cache per workflow and job, written by runs on dev only.
+        save-if: ${{ github.ref == 'refs/heads/dev' }}
+    - name: WiX tools
+      if: inputs.variant == 'dev' && runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # Where Tauri's bundler keeps the WiX it downloads for an .msi.
+        path: ~\AppData\Local\tauri
+        key: ks-wix-${{ runner.os }}-${{ runner.arch }}-v1

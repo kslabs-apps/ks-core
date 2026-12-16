@@ -1,0 +1,57 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "flac-stereo-tags.flac",
+  "kind": "valid",
+  "size": 39843,
+  "sha256": "da283cea0702c04560de0431864d86b663df4830e3faf72a5202ffa5673dce95",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "container": {
+    "kind": "flac",
+    "ffprobeFormat": "flac",
+    "brand": null,
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {
+    "title": "Tone 440",
+    "artist": "KS Test Artist",
+    "album": "Fixtures",
+    "date": "2026"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "flac",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 44,
+      "keyframeCount": 44,
+      "payloadBytes": 31513,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 998458,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": 16
+      }
+    }
+  ],
+  "chapters": []
+}

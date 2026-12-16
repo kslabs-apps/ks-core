@@ -1,0 +1,87 @@
+public final class com/ks/utility/selftest/Box {
+	public fun <init> (Ljava/lang/String;FFFFLjava/util/List;ZZ)V
+	public synthetic fun <init> (Ljava/lang/String;FFFFLjava/util/List;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBottom ()F
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getHeight ()F
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLayered ()Z
+	public final fun getLeft ()F
+	public final fun getRight ()F
+	public final fun getScrollable ()Z
+	public final fun getTop ()F
+	public final fun getWidth ()F
+}
+
+public final class com/ks/utility/selftest/LayoutAudit {
+	public static final field INSTANCE Lcom/ks/utility/selftest/LayoutAudit;
+	public final fun audit (Lcom/ks/utility/selftest/Box;Lcom/ks/utility/selftest/Box;FF)Ljava/util/List;
+	public static synthetic fun audit$default (Lcom/ks/utility/selftest/LayoutAudit;Lcom/ks/utility/selftest/Box;Lcom/ks/utility/selftest/Box;FFILjava/lang/Object;)Ljava/util/List;
+	public final fun englishInHindi (Ljava/util/Collection;Ljava/util/Collection;)Ljava/util/List;
+	public static synthetic fun englishInHindi$default (Lcom/ks/utility/selftest/LayoutAudit;Ljava/util/Collection;Ljava/util/Collection;ILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class com/ks/utility/selftest/LayoutIssue {
+	public fun <init> (Lcom/ks/utility/selftest/LayoutProblem;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getProblem ()Lcom/ks/utility/selftest/LayoutProblem;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/selftest/LayoutProblem : java/lang/Enum {
+	public static final field EMPTY Lcom/ks/utility/selftest/LayoutProblem;
+	public static final field OUTSIDE_PARENT Lcom/ks/utility/selftest/LayoutProblem;
+	public static final field OUTSIDE_WINDOW Lcom/ks/utility/selftest/LayoutProblem;
+	public static final field OVERLAP Lcom/ks/utility/selftest/LayoutProblem;
+	public static final field SQUEEZED Lcom/ks/utility/selftest/LayoutProblem;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/selftest/LayoutProblem;
+	public static fun values ()[Lcom/ks/utility/selftest/LayoutProblem;
+}
+
+public final class com/ks/utility/selftest/SelfTestEnvironment {
+	public static final field Companion Lcom/ks/utility/selftest/SelfTestEnvironment$Companion;
+	public static final field DEFAULT_TIMEOUT_SECONDS I
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
+	public final fun getOut ()Ljava/lang/String;
+	public final fun getShots ()Ljava/lang/String;
+	public final fun getTimeoutMillis ()J
+}
+
+public final class com/ks/utility/selftest/SelfTestEnvironment$Companion {
+	public final fun read (Ljava/util/Map;Ljava/lang/String;I)Lcom/ks/utility/selftest/SelfTestEnvironment;
+	public static synthetic fun read$default (Lcom/ks/utility/selftest/SelfTestEnvironment$Companion;Ljava/util/Map;Ljava/lang/String;IILjava/lang/Object;)Lcom/ks/utility/selftest/SelfTestEnvironment;
+}
+
+public final class com/ks/utility/selftest/SelfTestResult {
+	public static final field Companion Lcom/ks/utility/selftest/SelfTestResult$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun fail (Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun fail$default (Lcom/ks/utility/selftest/SelfTestResult;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun finish (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/lang/String;
+	public static synthetic fun finish$default (Lcom/ks/utility/selftest/SelfTestResult;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun getPassedSteps ()Ljava/util/List;
+	public final fun pass (Ljava/io/File;)Ljava/lang/String;
+	public final fun progress (Ljava/lang/String;)V
+	public final fun step (Ljava/lang/String;)V
+}
+
+public final class com/ks/utility/selftest/SelfTestResult$Companion {
+	public final fun platform (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun platform$default (Lcom/ks/utility/selftest/SelfTestResult$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/selftest/SelfTestSandbox : java/lang/AutoCloseable {
+	public static final field Companion Lcom/ks/utility/selftest/SelfTestSandbox$Companion;
+	public fun close ()V
+	public final fun getRoot ()Ljava/nio/file/Path;
+	public final fun resolve (Ljava/lang/String;)Ljava/nio/file/Path;
+}
+
+public final class com/ks/utility/selftest/SelfTestSandbox$Companion {
+	public final fun create (Ljava/lang/String;Ljava/nio/file/Path;)Lcom/ks/utility/selftest/SelfTestSandbox;
+	public static synthetic fun create$default (Lcom/ks/utility/selftest/SelfTestSandbox$Companion;Ljava/lang/String;Ljava/nio/file/Path;ILjava/lang/Object;)Lcom/ks/utility/selftest/SelfTestSandbox;
+}
+

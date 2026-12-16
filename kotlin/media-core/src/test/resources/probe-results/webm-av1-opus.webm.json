@@ -1,0 +1,4 @@
+{"schema":"ks-media-probe/1","file":"webm-av1-opus.webm","ok":true,"container":"WEBM","brand":"webm","durationUs":1008000,"sizeBytes":11394,"title":null,"writingApp":"Lavf","layoutIssues":[],"tracks":[
+  {"id":1,"type":"VIDEO","codec":"AV1","codecTag":"V_AV1","language":null,"name":null,"default":false,"forced":false,"durationUs":1000000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":{"width":128,"height":96,"displayWidth":128,"displayHeight":96,"frameRate":12.000000048,"bitDepth":8,"hdr":"SDR","colour":{"primaries":null,"transfer":null,"matrix":null,"fullRange":false,"masteringDisplay":false,"maxCll":null,"maxFall":null},"dolbyVision":null},"audio":null},
+  {"id":2,"type":"AUDIO","codec":"OPUS","codecTag":"A_OPUS","language":null,"name":null,"default":false,"forced":false,"durationUs":1008000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":null,"audio":{"sampleRate":48000,"channels":2,"bitDepth":null}}
+]}

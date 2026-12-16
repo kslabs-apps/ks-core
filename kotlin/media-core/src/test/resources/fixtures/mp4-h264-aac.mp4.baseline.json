@@ -1,0 +1,116 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mp4-h264-aac.mp4",
+  "kind": "valid",
+  "size": 11857,
+  "sha256": "ea5befb00f510858297f551ded91367ad8bdef817f816cc092a475667a3ebbe3",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "free",
+      "mdat",
+      "moov"
+    ],
+    "fragmented": false,
+    "moovBeforeMdat": false
+  },
+  "container": {
+    "kind": "mp4",
+    "ffprobeFormat": "mov,mp4,m4a,3gp,3g2,mj2",
+    "brand": "isom",
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 2
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "h264",
+      "codecTag": "avc1",
+      "containerCodecId": null,
+      "profile": "High",
+      "level": 10,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "und",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 6549,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 916667,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": null
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": null
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": "mp4a",
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3488,
+      "firstTimestampUs": -23220,
+      "lastTimestampUs": 998458,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

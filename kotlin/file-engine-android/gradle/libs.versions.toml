@@ -1,0 +1,12 @@
+# Versions for ks-utility:file-engine-android. AGP and the Android SDK levels stay in step with
+# playback-engine (kotlin/playback-engine/gradle/libs.versions.toml).
+[versions]
+agp = "9.5.2"
+# AGP's built-in Kotlin compiles with this Kotlin Gradle plugin (file-engine's Kotlin).
+kotlin = "2.4.21"
+androidCompileSdk = "37"
+androidMinSdk = "26"
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

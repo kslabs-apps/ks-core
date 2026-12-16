@@ -1,0 +1,351 @@
+// ks-suite-check (typescript/tools/suite-check.mjs) on small apps made in a temporary folder.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { deflateRawSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
+// @ts-ignore: a plain JavaScript module
+import { suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const langTool = join(here, "../tools/lang.mjs");
+
+function write(root: string, path: string, text: string) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+const HEAD = "| ID | Found | Platform | Issue | Status | Fixed in | Test |\n|---|---|---|---|---|---|---|\n";
+/** An issue ledger; each row is [ID, Found, Status] (the other columns are filled in). */
+function ledger(rows: string[][]): string {
+  return `---\ntype: Reference\n---\n\n# Issues\n\n${HEAD}${rows.map(([id, found, status]) => `| ${id} | ${found} | all | Something broke | ${status} | abc1234 | a test |\n`).join("")}`;
+}
+
+/** A Kotlin app that keeps every rule. */
+function goodApp(): string {
+  const root = mkdtempSync(join(tmpdir(), "ks-suite-"));
+  for (const p of PLATFORM_FOLDERS) write(root, `${p}/README.md`, "x");
+  write(root, "mobile/android/build.gradle.kts", 'android { defaultConfig { versionName = providers.gradleProperty("versionName").get() } }\n');
+  write(root, "desktop/mac/build.gradle.kts", 'compose.desktop { application { nativeDistributions { macOS { iconFile.set(file("icon.icns")) } } } }\n');
+  write(root, "gradle/libs.versions.toml", '[libraries]\ncompose = "org.jetbrains.compose:compose:1.0"\n');
+  write(root, "shared/src/Updates.kt", "import com.ks.utility.appupdate.AppUpdate\nval x = AppUpdate\n");
+  write(root, "shared/lang/en.json", '{\n  "app.title": "KS App"\n}\n');
+  write(root, "shared/lang/hi.json", '{\n  "app.title": "KS ऐप"\n}\n');
+  write(root, "specs/issues.md", ledger([]));
+  return root;
+}
+
+const check = (root: string, newest: { tag: string; commit: string } | null = null) => suiteCheck(root, { newest, langTool }) as string[];
+
+test("an app that keeps every rule passes", () => {
+  assert.deepEqual(check(goodApp()), []);
+});
+
+test("each rule fails on its own", () => {
+  const cases: [string, (root: string) => void, RegExp][] = [
+    ["platform folder", (r) => write(r, "x", "") /* replaced below */, /platform folder mobile\/ios/],
+    ["version", (r) => write(r, "mobile/android/build.gradle.kts", 'android { defaultConfig { versionName = "1.2.0"; versionCode = 10200 } }'), /hardcoded version/],
+    ["dev version", (r) => write(r, "desktop/mac/build.gradle.kts", 'val v = providers.gradleProperty("ksDevVersion").orNull\n'), /ksDevVersion without ksVariant/],
+    ["foreign id", (r) => write(r, "mobile/android/build.gradle.kts", 'android { defaultConfig { applicationId = "org.example.app" } }'), /does not start with com\.ks\./],
+    ["dev id", (r) => write(r, "desktop/mac/build.gradle.kts", 'macOS { bundleID = "com.ks.app.dev" }'), /DEV or debug ID/],
+    ["msi", (r) => write(r, "desktop/windows/build.gradle.kts", 'nativeDistributions { targetFormats(TargetFormat.Msi); windows { iconFile.set(file("a.ico")) } }'), /without upgradeUuid/],
+    ["tauri name", (r) => write(r, "shared/src-tauri/tauri.conf.json", '{"productName": "KS App DEV", "identifier": "com.ks.app"}'), /is a DEV name/],
+    ["tauri version", (r) => write(r, "shared/src-tauri/tauri.conf.json", '{"version": "1.2.0"}'), /version "1.2.0" is committed/],
+    ["cargo version", (r) => write(r, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "1.2.0"\n'), /version "1.2.0" is committed/],
+    ["sdk", (r) => write(r, "gradle/libs.versions.toml", '[libraries]\nc = "com.google.firebase:firebase-crashlytics:1"\n'), /firebase-crashlytics/],
+    ["robot", (r) => write(r, "mobile/android/src/main/res/drawable/ic_launcher_foreground.xml", '<path android:pathData="M31,63.928c0,0 6.4,-11 12.1,-13.1"/>'), /default robot/],
+    ["kotlin icon", (r) => write(r, "desktop/windows/build.gradle.kts", "compose.desktop { application { nativeDistributions { } } }"), /default Kotlin icon/],
+    ["language", (r) => write(r, "shared/lang/hi.json", "{}"), /language-file check fails/],
+    ["updater", (r) => write(r, "shared/src/Updates.kt", "val x = 1"), /ks-utility's updater/],
+  ];
+  for (const [name, spoil, why] of cases) {
+    const root = goodApp();
+    if (name === "platform folder") {
+      // Remove mobile/ios by making a new app without it.
+      const r2 = mkdtempSync(join(tmpdir(), "ks-suite-"));
+      for (const p of PLATFORM_FOLDERS.filter((p: string) => p !== "mobile/ios")) write(r2, `${p}/README.md`, "x");
+      assert.ok(check(r2).some((p) => why.test(p)), name);
+      continue;
+    }
+    spoil(root);
+    const problems = check(root);
+    assert.ok(problems.some((p) => why.test(p)), `${name}: ${problems.join(" | ")}`);
+  }
+});
+
+test("macOS is Apple silicon only: no Intel or universal build, in workflows and package scripts", () => {
+  const w = ".github/workflows/release.yml";
+  const bad: [string, string, RegExp][] = [
+    [w, "    with:\n      mac-intel: true\n", /mac-intel: true/],
+    [w, "      mac-intel: ${{ inputs.intel }}\n", /mac-intel/],
+    [w, "    runs-on: macos-15-intel\n", /Intel macOS runner/],
+    [w, "          - triple: x86_64-apple-darwin\n", /Intel or universal macOS target/],
+    [w, '          f="$P-macos-arm64.dmg $P-macos-x64.dmg"\n', /Intel or universal macOS file/],
+    ["package.json", '{"scripts": {"mac": "tauri build --target universal-apple-darwin"}}', /universal/],
+  ];
+  for (const [path, text, why] of bad) {
+    const root = goodApp();
+    write(root, path, text);
+    assert.ok(check(root).some((p) => why.test(p)), text);
+  }
+  const root = goodApp();
+  write(root, w, "      mac-intel: false\n    runs-on: macos-15\n# was macos-15-intel\n          - triple: aarch64-apple-darwin\n");
+  write(root, "shared/src/Platforms.kt", 'val intel = "macos-x64"\n');
+  assert.deepEqual(check(root), []);
+});
+
+test("Windows stops being a beta only with the owner's recorded pass", () => {
+  const w = ".github/workflows/release.yml";
+  const app = (value: string | null, progress = "") => {
+    const root = goodApp();
+    write(root, w, `    with:\n      windows-module: ":desktop:windows"\n${value === null ? "" : `      beta-platforms: ${value}\n`}`);
+    if (progress) write(root, "specs/progress.md", progress);
+    return check(root).filter((p) => /beta-platforms/.test(p));
+  };
+  assert.deepEqual(app(null), [], "a beta by default");
+  assert.deepEqual(app('"windows mac"'), []);
+  assert.equal(app('""').length, 1);
+  assert.equal(app("mac").length, 1);
+  assert.equal(app('""', "Windows is untested by hand. Windows hands-on pass: pending\n").length, 1);
+  assert.deepEqual(app('""', "# Progress\n\n- **Windows hands-on pass:** 2026-12-01, v1.4.0 on the owner's PC.\n"), []);
+  assert.deepEqual(app('""', "Windows hands-on pass: 2026-12-01\n"), []);
+  const several = goodApp();
+  write(several, w, '    with:\n      desktop-apps: |\n        [{"name": "A", "windows-module": ":desktop:windows"}]\n      beta-platforms: ""\n');
+  assert.equal(check(several).filter((p) => /beta-platforms/.test(p)).length, 1, "a Windows app inside desktop-apps");
+  const noWindows = goodApp();
+  write(noWindows, w, '    with:\n      beta-platforms: ""\n');
+  assert.deepEqual(check(noWindows), [], "no Windows build");
+});
+
+test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
+  const root = goodApp();
+  write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#v0.13.2"}}');
+  write(root, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", tag = "v0.14.0" }\n');
+  const sha = "c".repeat(40);
+  write(root, "shared/package-lock.json", `{"packages": {"node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-utility.git#${sha}"}}}`);
+  write(root, "shared/src-tauri/Cargo.lock", `source = "git+https://github.com/kslabs-apps/ks-utility?tag=v0.14.0#${sha}"\n`);
+  const problems = check(root, { tag: "v0.14.0", commit: sha }).filter((p) => /pins ks-utility/.test(p));
+  assert.equal(problems.length, 1, problems.join(" | "));
+  assert.match(problems[0], /shared\/package\.json pins ks-utility v0\.13\.2, not the newest tag v0\.14\.0/);
+  write(root, "shared/package.json", '{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#v0.14.0"}}');
+  assert.deepEqual(check(root, { tag: "v0.14.0", commit: sha }), []);
+});
+
+test("the shared workflows are called at @main; @dev only in a rehearsal", () => {
+  const root = goodApp();
+  const call = (ref: string) => write(root, ".github/workflows/release.yml", `jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@${ref}\n`);
+  call("main");
+  assert.deepEqual(check(root), []);
+  call("v0.17.0");
+  const tag = check(root);
+  assert.equal(tag.length, 1, tag.join(" | "));
+  assert.match(tag[0], /release\.yml calls ks-utility's kotlin-app-release\.yml at @v0\.17\.0; use @main/);
+  call("dev");
+  assert.equal(check(root).length, 1, "a release never runs @dev");
+  assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), [], "a rehearsal may");
+});
+
+test("the same rules hold under the suite's new owner", () => {
+  const root = goodApp();
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@v0.17.0\n");
+  assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.17\.0; use @main/);
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main\n");
+  assert.deepEqual(check(root), []);
+  write(root, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://github.com/kslabs-apps/ks-jaiplayer.git\n');
+  assert.match(check(root).join(" | "), /jaiplayer is another app's repository/);
+});
+
+test("an app without an updater says so, with a reason", () => {
+  const root = goodApp();
+  write(root, "shared/src/Updates.kt", "val x = 1");
+  write(root, "ks-suite-check.json", '{"no-updater": "no in-app updater yet: an open owner question"}');
+  assert.deepEqual(check(root), []);
+  write(root, "ks-suite-check.json", '{"no-updater": ""}');
+  assert.ok(check(root).some((p) => /needs its reason/.test(p)));
+  write(root, "ks-suite-check.json", '{"skip-icons": "x"}');
+  assert.ok(check(root).some((p) => /not an exception the check knows/.test(p)));
+});
+
+test("a DEV build may pin ks-utility's dev head; a release may not", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const root = goodApp();
+  const git = (...a: string[]) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8" });
+  git("init", "-q");
+  write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kslabs-apps/ks-utility.git\n');
+  const devHead = "1".repeat(40);
+  git("update-index", "--add", "--cacheinfo", `160000,${devHead},ks-utility`);
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "pin");
+  const newest = { tag: "v0.19.0", commit: "2".repeat(40) };
+  assert.ok(suiteCheck(root, { newest, langTool }).some((p: string) => /pins ks-utility 1111111, not the newest tag v0\.19\.0/.test(p)), "a release needs the newest tag");
+  assert.ok(suiteCheck(root, { newest, langTool, allowDev: true }).some((p: string) => /not the newest tag/.test(p)), "a rehearsal without --dev-commit too");
+  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: devHead }), [], "a DEV build on ks-utility dev passes");
+  assert.ok(suiteCheck(root, { newest, langTool, devCommit: devHead }).some((p: string) => /not the newest tag/.test(p)), "dev-commit counts only in a rehearsal");
+});
+
+test("a Tauri app may pin a ks-utility dev commit in a DEV build only", () => {
+  const root = goodApp();
+  const sha = "abcdef1234567890abcdef1234567890abcdef12";
+  write(root, "shared/package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-utility.git#${sha}"}}`);
+  write(root, "shared/src-tauri/Cargo.toml", `[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", rev = "${sha.slice(0, 7)}" }\n`);
+  write(root, "shared/package-lock.json", `{"packages": {"node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-utility.git#${sha}"}}}`);
+  write(root, "shared/src-tauri/Cargo.lock", `source = "git+https://github.com/kslabs-apps/ks-utility?rev=${sha.slice(0, 7)}#${sha}"\n`);
+  const newest = { tag: "v0.19.0", commit: "2".repeat(40) };
+  const release = suiteCheck(root, { newest, langTool });
+  assert.equal(release.filter((p: string) => /pins ks-utility commit abcdef1/.test(p)).length, 2, release.join(" | "));
+  assert.deepEqual(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }), [], "a DEV build on ks-utility dev passes");
+  write(root, "shared/src-tauri/Cargo.toml", '[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-utility", branch = "dev" }\n');
+  assert.ok(suiteCheck(root, { newest, langTool, allowDev: true, devCommit: sha }).some((p: string) => /branch dev/.test(p)), "never a branch");
+});
+
+test("an app depends on ks-utility's published modules only, and on no other app", () => {
+  const root = goodApp();
+  write(root, "gradle/libs.versions.toml", '[libraries]\na = { module = "com.ks:utility" }\nb = { module = "com.ks:utility-app-update" }\nc = { module = "com.ks:utility-lang" }\nd = { module = "com.ks:playback-engine" }\ne = { module = "com.ks:utility-applock-android" }\n');
+  write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kslabs-apps/ks-utility.git\n');
+  assert.deepEqual(check(root), []);
+  write(root, "shared/build.gradle.kts", 'dependencies { implementation("com.ks:utility-json") }\n');
+  write(root, ".gitmodules", '[submodule "p"]\n\tpath = p\n\turl = https://github.com/kslabs-apps/jaiplayer.git\n');
+  const problems = check(root);
+  assert.equal(problems.length, 2, problems.join(" | "));
+  assert.match(problems.join(" | "), /com\.ks:utility-json is not a module apps use/);
+  assert.match(problems.join(" | "), /jaiplayer is another app's repository/);
+});
+
+test("ks-utility names no app's package", () => {
+  const root = mkdtempSync(join(tmpdir(), "ks-utility-check-"));
+  write(root, "package.json", '{"name": "ks-utility"}');
+  write(root, "specs/issues.md", ledger([]));
+  write(root, "kotlin/x/src/main/kotlin/com/ks/utility/A.kt", "package com.ks.utility.a\n");
+  write(root, "kotlin/x/build/generated/com/ks/someapp/B.kt", "package com.ks.someapp\n");
+  write(root, "typescript/tools/t.mjs", "// com.ks.someapp\n");
+  assert.deepEqual(check(root), []);
+  write(root, "kotlin/x/src/main/kotlin/com/ks/utility/B.kt", "import com.ks.jaiplayer.player.X\n");
+  write(root, "kotlin/x/src/main/kotlin/com/ks/streamflix/C.kt", "class C\n");
+  const problems = check(root);
+  assert.equal(problems.length, 2, problems.join(" | "));
+  assert.match(problems.join(" | "), /names com\.ks\.jaiplayer/);
+  assert.match(problems.join(" | "), /package of com\.ks\.streamflix/);
+  assert.deepEqual(suiteCheck(fileURLToPath(new URL("../..", import.meta.url))), [], "this repository itself");
+});
+
+// issue: KU-034
+test("the issue ledger passes when it is whole, and fails on each of its rules", () => {
+  const T = "shared/src/test/kotlin/ATest.kt";
+  const marker = (ids: string, below = "@Test fun a() {}") => `import x\n${"//"} issue: ${ids}\n${below}\n`;
+  const row = (id = "AB-001", found = "2026-12-04 08:07", status = "fixed") => [id, found, status];
+  /** The ledger problems of an app with these rows, this test file and these extra ledger lines. */
+  const app = (rows: string[][], test = "", extra = "", config = "") => {
+    const root = goodApp();
+    write(root, "specs/issues.md", ledger(rows) + extra);
+    if (test) write(root, T, test);
+    if (config) write(root, "ks-suite-check.json", config);
+    return check(root);
+  };
+  const fails = (problems: string[], why: RegExp, name: string) => assert.ok(problems.some((p) => why.test(p)), `${name}: ${problems.join(" | ")}`);
+
+  assert.deepEqual(app([]), [], "an empty ledger passes");
+  assert.deepEqual(app([row(), row("AB-002", "2026-12-04 --:--", "open"), row("AB-003", "2026-12-03 10:00", "manual"), row("AB-004", "2026-12-03 10:00", "upstream"), row("AB-005", "2026-12-03 10:00", "won't fix")], marker("AB-001")), [], "a passing ledger");
+  assert.deepEqual(app([row(), row("AB-002")], marker("AB-001, AB-002")), [], "one marker, two IDs");
+  assert.deepEqual(app([row()], "# issue: AB-001\ndef test_a(): pass\n"), [], "a # marker in a test folder file");
+
+  const none = goodApp();
+  rmSync(join(none, "specs/issues.md"));
+  fails(check(none), /specs\/issues\.md is missing/, "missing ledger");
+  fails(app([row()], "", "| AB-009 | 2026-12-04 08:07 | all | too few columns |\n"), /4 columns, not 7/, "a malformed row");
+  fails(app([row("XX-1")]), /is not <PREFIX>-<NNN>/, "a bad ID");
+  fails(app([row("AB-001", "2026-12-04 08:07", "open"), row("CD-002", "2026-12-04 08:07", "open")]), /does not use the repository's prefix AB/, "another prefix");
+  fails(app([row("AB-001", "2026-12-04 08:07", "open"), row("AB-001", "2026-12-04 08:08", "open")]), /AB-001 is repeated/, "a repeated ID");
+  fails(app([row("AB-001", "2026-12-04 08:07", "done")]), /Status "done" is not one of/, "a status");
+  fails(app([row("AB-001", "2026-12-04", "open")]), /Found "2026-12-04" is not YYYY-MM-DD HH:MM/, "a time");
+  fails(app([row("AB-001", "yesterday 8:07", "open")]), /Found "yesterday 8:07"/, "a date");
+  fails(app([row()]), /AB-001 is fixed but no test carries/, "a fixed row with no marker");
+  fails(app([row()], marker("AB-002")), /issue marker AB-002 is not in specs\/issues\.md/, "a marker for no row");
+  for (const off of ["@Ignore", "@Disabled", "#[ignore]", "a.skip(1)", "xit('a')", "xdescribe('a')"]) {
+    fails(app([row()], marker("AB-001", `${off}\n@Test fun a() {}`)), /is switched off/, off);
+  }
+  assert.deepEqual(app([row()], marker("AB-001", "@Test fun a() {}\n\n\n\n@Ignore")), [], "an @Ignore beyond the three lines is another test's");
+  assert.deepEqual(app([row("AB-001", "2026-12-04 08:07", "open")], marker("AB-001")), [], "an open row may have a marker too");
+
+  // The prefix: from the first ID, or from ks-suite-check.json while the ledger is empty.
+  fails(app([row("AB-001", "2026-12-04 08:07", "open")], "", "", '{"issue-prefix": "CD"}'), /IDs start with AB, but ks-suite-check\.json says "issue-prefix": "CD"/, "prefix mismatch");
+  assert.deepEqual(app([], "", "", '{"issue-prefix": "AB"}'), [], "issue-prefix is a known key");
+  fails(app([], marker("AB-001")), /no rows to read the prefix from/, "markers but no prefix");
+  assert.ok(!app([], marker("AB-001"), "", '{"issue-prefix": "AB"}').some((p) => /prefix/.test(p)), "the configured prefix is enough");
+
+  // What counts as a test file: a test folder, *.test.ts, *_test.rs; not other files or build folders.
+  const where = (path: string) => {
+    const root = goodApp();
+    write(root, "specs/issues.md", ledger([row()]));
+    write(root, path, marker("AB-001"));
+    return check(root).some((p) => /is fixed but no test carries/.test(p));
+  };
+  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/src/androidHostTest/A.kt", "a/src/androidUnitTest/A.kt", "a/src/androidInstrumentedTest/A.kt", "a/src/iosTest/A.kt", "a/src/futureTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x_test.rs"]) {
+    assert.equal(where(path), false, `${path} is a test file`);
+  }
+  for (const path of ["a/src/main/A.kt", "a/build/test/A.kt", "a/node_modules/test/A.kt", "ks-utility/test/A.kt", "a/x.ts"]) {
+    assert.equal(where(path), true, `${path} is not a test file`);
+  }
+});
+
+test("this repository's own issue ledger is whole", () => {
+  assert.deepEqual(issueLedgerProblems(fileURLToPath(new URL("../..", import.meta.url))), []);
+});
+
+/** A ZIP file (what an APK, AAB or jar is): entries stored or deflated. */
+function zip(entries: Record<string, Buffer | string>, deflate = true): Buffer {
+  const parts: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(entries)) {
+    const raw = Buffer.from(content), data = deflate ? deflateRawSync(raw) : raw, n = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26);
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(deflate ? 8 : 0, 10);
+    head.writeUInt32LE(data.length, 20); head.writeUInt32LE(raw.length, 24); head.writeUInt16LE(n.length, 28); head.writeUInt32LE(offset, 42);
+    parts.push(local, n, data); central.push(head, n);
+    offset += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
+
+test("the no-ffmpeg artifact scan: a clean APK passes; FFmpeg, libav and libVLC fail", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-art-"));
+  const put = (name: string, bytes: Buffer) => { writeFileSync(join(dir, name), bytes); return join(dir, name); };
+  const clean = put("clean.apk", zip({ "classes.dex": "dex 035 media-core", "lib/arm64-v8a/libks_media.so": "own code", "res/a.xml": "<a/>" }));
+  assert.deepEqual(artifactProblems([clean]), []);
+
+  const named = put("named.apk", zip({ "lib/arm64-v8a/libavcodec.so": "x", "lib/arm64-v8a/libswscale-7.so": "x" }));
+  const n = artifactProblems([named]);
+  assert.equal(n.length, 2, n.join(" | "));
+  assert.match(n[0], /named\.apk!\/lib\/arm64-v8a\/libavcodec\.so: a file named like/);
+
+  // Renamed library: found by its text, inside a deflated entry and in a jar inside an AAB.
+  const renamed = put("renamed.apk", zip({ "lib/x/libplayer.so": "\0\0libavformat.so.60\0" }));
+  assert.match(artifactProblems([renamed])[0], /contains the text "libavformat"/);
+  const aab = put("app.aab", zip({ "base/lib/engine.jar": zip({ "a/b.so": "xx libvlc_new xx" }), "base/ok.txt": "ok" }, false));
+  assert.match(artifactProblems([aab])[0], /app\.aab!\/base\/lib\/engine\.jar!\/a\/b\.so: contains the text "libvlc"/);
+
+  // Programs and plain files (an MSI or DMG content folder, a Tauri sidecar).
+  mkdirSync(join(dir, "dmg/Contents/MacOS"), { recursive: true });
+  writeFileSync(join(dir, "dmg/Contents/MacOS/ffmpeg-aarch64-apple-darwin"), "binary");
+  writeFileSync(join(dir, "dmg/Contents/MacOS/app"), "ok");
+  writeFileSync(join(dir, "dmg/ffprobe.exe"), "binary");
+  writeFileSync(join(dir, "dmg/notes.bin"), "ffmpeg version 6.1");
+  const d = artifactProblems([join(dir, "dmg")]);
+  assert.equal(d.length, 3, d.join(" | "));
+  assert.deepEqual(artifactProblems([join(dir, "missing.apk")]), [`${join(dir, "missing.apk")}: not found`]);
+  rmSync(dir, { recursive: true });
+});
+
+test("the no-ffmpeg setting is a boolean, and off by default", () => {
+  const root = goodApp();
+  assert.deepEqual(check(root), []);
+  write(root, "ks-suite-check.json", '{"no-ffmpeg": true}');
+  assert.deepEqual(check(root), []);
+  write(root, "ks-suite-check.json", '{"no-ffmpeg": "yes"}');
+  assert.ok(check(root).some((p) => /"no-ffmpeg" is true or false/.test(p)));
+});

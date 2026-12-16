@@ -1,0 +1,55 @@
+name: Playback UI
+
+# Builds and tests kotlin/playback-ui, when it, the engine it stands on or the shared texts
+# change (specs/playback-ui.md).
+on:
+  push:
+    branches: [dev]
+    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
+  pull_request:
+    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/playback-ui
+
+jobs:
+  test:
+    name: API, tests and both libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' || job.status != 'success' }}
+      - name: Public API unchanged, language files, tests and both libraries
+        run: ../playback-engine/gradlew -p . apiCheck check desktopTest assemble
+      - name: The screens the tests drew
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: player-screens
+          path: kotlin/playback-ui/build/screens
+          if-no-files-found: ignore
+          retention-days: 14

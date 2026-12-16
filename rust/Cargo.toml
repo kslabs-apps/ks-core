@@ -1,0 +1,25 @@
+[package]
+name = "ks-utility"
+# Placeholder: apps pin a git commit, so this number is never used.
+version = "0.0.0"
+description = "KS-Suite: common generic utility functions (Rust part)"
+authors = ["Kumar Sumit"]
+license = "MIT"
+edition = "2024"
+publish = false
+
+# Standard library only, except the one optional dependency below (see specs/dependencies.md,
+# "Ed25519 verification for signed updates"): verification only, no features, behind `signed-update`.
+[dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true }
+
+[features]
+default = []
+signed-update = ["dep:ed25519-dalek"]
+# The clean-room media module (specs/plan-media-engine.md, phase 1): probe, merge, TS to MP4.
+# Standard library only: the feature adds no dependency.
+media = []
+# The self-test helpers (specs/self-test.md, D61): a temporary sandbox folder, the result line, Windows
+# path forms. Standard library only: the feature adds no dependency. Never in a production build:
+# an app turns it on only from its own DEV feature (`ks-selftest = ["ks-utility/ks-selftest"]`).
+ks-selftest = []

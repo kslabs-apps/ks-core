@@ -1,0 +1,106 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "ts-h264-aac.ts",
+  "kind": "valid",
+  "size": 15040,
+  "sha256": "b7676f4c494d82acd5749e158518bffe08b74272c7ce69a40fe3ad5fa25559b0",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "container": {
+    "kind": "mpegts",
+    "ffprobeFormat": "mpegts",
+    "brand": null,
+    "durationUs": 1023222,
+    "startTimeUs": 1400000,
+    "trackCount": 2
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "h264",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": "High",
+      "level": 10,
+      "durationUs": 1000000,
+      "startTimeUs": 1423222,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 6690,
+      "firstTimestampUs": 1423222,
+      "lastTimestampUs": 2339889,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": null
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": null
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 766256,
+      "startTimeUs": 1400000,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3803,
+      "firstTimestampUs": 1400000,
+      "lastTimestampUs": 2421689,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

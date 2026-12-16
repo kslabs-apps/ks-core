@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fault "pgrep:N:confirm": the new app confirms in the instant after the script's Nth look (KU-074).
+. "$AST_SHIMS/_lib.sh"
+f=$(fault_for); w=${f% *}
+if [ "$w" = confirm ]; then
+  state="$AST_ROOT/Applications/.Player.app.update-state"
+  echo "confirmed $(sed -n 's/^nonce //p' "$state")" >> "$state"
+  echo "[pgrep#$n] the app confirmed" >> "$AST_LOG"
+fi
+exec /usr/bin/pgrep "$@"

@@ -1,0 +1,33 @@
+{
+  "name": "ks-utility",
+  "version": "0.0.0",
+  "private": true,
+  "description": "KS-Suite: common generic utility functions (TypeScript part)",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./typescript/src/index.ts",
+    "./app-update": "./typescript/src/appUpdate.ts",
+    "./format": "./typescript/src/format.ts",
+    "./lang": "./typescript/src/lang/index.ts",
+    "./theme": "./typescript/src/theme.ts",
+    "./lang/common/en.json": "./lang/common/en.json",
+    "./lang/common/hi.json": "./lang/common/hi.json",
+    "./lang/hindi-terms.json": "./lang/hindi-terms.json"
+  },
+  "files": [
+    "typescript/src",
+    "typescript/tools",
+    "lang"
+  ],
+  "scripts": {
+    "test": "node --test \"typescript/test/*.test.ts\"",
+    "test:media-fixtures": "node --test tools/media-fixtures/test/",
+    "check:lang": "node typescript/tools/lang.mjs check",
+    "translate": "node typescript/tools/lang.mjs translate lang/common"
+  },
+  "engines": {
+    "node": ">=23.6"
+  }
+}

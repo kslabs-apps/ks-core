@@ -1,0 +1,450 @@
+#!/usr/bin/env node
+// ks-suite-check: the suite rules that code can check, run on one app's checkout by the shared
+// release workflows (kotlin-app-release.yml, tauri-app-release-check.yml) before anything is
+// built (specs/suite-check.md). Node's standard library only.
+//
+//   node <ks-utility>/typescript/tools/suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]]
+//   node <ks-utility>/typescript/tools/suite-check.mjs <app dir> --artifacts <built file or folder>...
+//
+// Prints one line per problem (with ::error:: for GitHub) and exits 1 when there is any.
+// `--newest` and `--newest-commit` are ks-utility's newest tag and its commit; without them the
+// pin is not checked. `--rehearsal` also accepts calls of ks-utility's shared workflows at @dev,
+// and with `--dev-commit <sha>` (ks-utility's dev head) a pin there. `--require-submodule` fails a
+// Kotlin app whose ks-utility submodule is not checked out (the pin rules: typescript/tools/pin-check.mjs).
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
+import { basename, dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pinProblems } from "./pin-check.mjs";
+import { appCapabilityProblems, utilityCapabilityProblems } from "./capability-check.mjs";
+
+export const PLATFORM_FOLDERS = ["tv/google-tv", "desktop/mac", "desktop/windows", "mobile/android", "mobile/ios"];
+
+/** Folders never looked into: build output, dependencies, and the ks-utility copy itself. */
+const SKIP = new Set([".git", "build", ".gradle", "node_modules", "target", "dist", "graphify-out", "ks-utility", ".idea", ".kotlin"]);
+
+/** Analytics, crash-reporting and ad SDKs, by a name that appears in a dependency declaration. */
+export const TRACKING_SDKS = [
+  "firebase-analytics", "firebase-crashlytics", "crashlytics", "firebase-perf", "google-analytics", "play-services-analytics",
+  "play-services-ads", "admob", "sentry", "bugsnag", "mixpanel", "amplitude", "segment-analytics", "analytics-kotlin",
+  "appcenter", "posthog", "datadog", "newrelic", "flurry", "appsflyer", "com.adjust", "applovin", "ironsource",
+  "unity-ads", "unityads", "facebook-android-sdk", "facebook-core", "chartboost", "vungle", "instabug", "raygun",
+  "rollbar", "honeybadger", "@sentry/", "react-ga", "ga4", "plausible", "matomo", "logrocket", "fullstory", "hotjar",
+];
+
+/** File names of FFmpeg/libav/libVLC libraries and programs (the "no-ffmpeg" artifact scan). */
+export const MEDIA_LIBRARY_NAMES = [
+  /^(lib)?(avcodec|avformat|avutil|swscale|swresample|avfilter|avdevice|postproc)([-._]\d+)*\.(so|dylib|dll|a|lib)(\.\d+)*$/i,
+  /^(lib)?vlc(core)?([-._]\d+)*\.(so|dylib|dll|a|lib)(\.\d+)*$/i,
+  /^(ffmpeg|ffprobe|ffplay)([-_.][\w.-]*)?(\.exe)?$/i,
+];
+
+/** Strings that FFmpeg, libav and libVLC libraries and programs carry in their bytes. */
+export const MEDIA_LIBRARY_STRINGS = ["libavcodec", "libavformat", "libavutil", "libswscale", "libswresample", "libavfilter", "libvlc", "FFmpeg version", "ffmpeg version"];
+
+/** The line in an app's specs/progress.md that records the owner's test on a real Windows PC. */
+export const WINDOWS_PASS = /^[\s>*-]*(?:\*\*)?Windows hands-on pass(?:\*\*)?:(?:\*\*)?\s*\d{4}-\d{2}-\d{2}\b/m;
+
+/** How a workflow or script builds for, or asks for, an Intel Mac. */
+export const INTEL_MAC = [
+  [/macos-\d+-intel|macos-1[345]-large|macos-13\b/, "is an Intel macOS runner"],
+  [/x86_64-apple-darwin|universal-apple-darwin/, "is an Intel or universal macOS target"],
+  [/macos-(x64|x86_64|intel|universal)\b[^\s"']*/, "is an Intel or universal macOS file"],
+];
+
+/** SHA-256 of Tauri's own template icons (tauri-cli's app template and create-tauri-app). */
+export const TAURI_DEFAULT_ICONS = new Set([
+  "aaa96d0c53b756b77c7f46aeb72290f42256c786c69be68f6bcdeb9c7492a48e", "d151f11e325f7502de0c739a2e51697aa569fd4701ae6e11fae1a3b4c7d5f157",
+  "1f3689f6374b0553996fdc99743799216703835070145d7f0e6ec11e6280139e", "eeebf55d8ffe07348786b9057af253e3ca08c56b6a8f8893826381430e3c0b7b",
+  "2998b41d0c9278b08e8b3874e094920034fe983a46053c9d62764225f58ab7b0", "69194785eef4323955af73b0c03362ac0804db056c2424f9715076cabc0ed103",
+  "1535d355994f8ee82da91384d2a29e04d5b4440f3e6051b5c8b06e7a62283693", "3dc10493b7de48a61de58f768f8a5708d3a44a068c148cedf0502b9b9b71ba5d",
+  "e38ca88e1d5490f3dcbc3c3fa525f7fcb7b80fff3cb2f3a4eb1b2d018c0915c1", "6413bfe9d546e5225fc9256a0ecec48df3a1272ea4bdc91c15b8e000222a95d3",
+  "b5d93c8ec365c08b11bd006e46a46e227c681d30bb295af3d017573bfc752a83",
+]);
+
+/** The robot of Android Studio's launcher-icon template (ic_launcher_foreground.xml). */
+const ANDROID_ROBOT = "M31,63.928c0,0 6.4,-11 12.1,-13.1";
+
+const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility(\/app-update)?["']/];
+
+/** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
+export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-applock-android", "utility-lang", "utility-theme", "utility-selftest"]);
+
+function files(root) {
+  const out = [];
+  const walk = (dir) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(join(dir, e.name)); } else if (e.isFile()) out.push(join(dir, e.name));
+    }
+  };
+  walk(root);
+  return out;
+}
+
+const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+const sha256 = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+
+/** The names after com.ks. that are ks-utility's own (its packages and internal Gradle groups). */
+const OWN_PACKAGES = new Set(["utility", "playbackengine", "playbackui"]);
+
+/** Sources of ks-utility that apps build, which must know no app. */
+const UTILITY_SOURCES = /^(kotlin\/.*\.(kt|kts|java|xml|pro|toml|c|cc|cpp|h|m)|rust\/src\/.*\.rs|typescript\/src\/.*\.ts)$/;
+
+/**
+ * ks-utility's one rule of its own (the shared player screen plan, U10): nothing it ships names
+ * an app's package. Dependencies run one way, from an app to ks-utility.
+ */
+export function utilityProblems(root) {
+  const problems = [];
+  for (const f of files(root)) {
+    const path = relative(root, f).replaceAll("\\", "/");
+    if (!UTILITY_SOURCES.test(path)) continue;
+    const folder = /(?:^|\/)com\/ks\/([a-z0-9_]+)\//.exec(path);
+    if (folder && folder[1] !== "utility") problems.push(`${path}: a file in the package of com.ks.${folder[1]}; ks-utility holds no app's code`);
+    for (const m of read(f).matchAll(/\b(?:com\.ks\.|com\/ks\/|Java_com_ks_)([a-z][a-z0-9]*)/g)) {
+      if (OWN_PACKAGES.has(m[1])) continue;
+      problems.push(`${path}: names com.ks.${m[1]}, an app's package; ks-utility knows no app`);
+    }
+  }
+  return [...new Set(problems)];
+}
+
+/** The statuses an issue row may have (the suite's specs/issue-tracking.md). */
+export const ISSUE_STATUSES = ["open", "fixed", "manual", "upstream", "won't fix"];
+
+/** Folders whose files are tests: `test`, `tests`, and any source set named <something>Test (androidHostTest, desktopTest, commonTest, ...). */
+const isTestFolder = (name) => name === "test" || name === "tests" || /^[a-z][A-Za-z0-9]*Test$/.test(name);
+const TEST_FILE = /(\.test\.(ts|js)|_test\.rs)$/;
+const ISSUE_ID = /^[A-Z]{2,3}-\d{3}$/;
+/** A marker on a line of its own: `// issue: JP-014` or `# issue: JP-014, JP-015`. */
+const MARKER = /^\s*(?:\/\/|#)\s*issue:\s*([A-Z]{2,3}-\d{3}(?:\s*,\s*[A-Z]{2,3}-\d{3})*)\s*$/;
+const SWITCHED_OFF = /@Ignore\b|@Disabled\b|#\[ignore\]|\.skip\(|\bxit\(|\bxdescribe\(/;
+
+/** Markers in the test files of `root`: [{ id, file, line, off }]. */
+function issueMarkers(root) {
+  const out = [];
+  for (const f of files(root)) {
+    const path = relative(root, f).replaceAll("\\", "/");
+    if (!TEST_FILE.test(path) && !path.split("/").slice(0, -1).some(isTestFolder)) continue;
+    const lines = read(f).split("\n");
+    lines.forEach((text, i) => {
+      const m = MARKER.exec(text);
+      if (!m) return;
+      const off = lines.slice(i + 1, i + 4).some((l) => SWITCHED_OFF.test(l));
+      for (const id of m[1].split(",")) out.push({ id: id.trim(), file: path, line: i + 1, off });
+    });
+  }
+  return out;
+}
+
+/**
+ * The "Issue ledger" rule (the suite's specs/issue-tracking.md): specs/issues.md is a table of
+ * issues, every `fixed` one has a test that carries its ID in an `// issue: XX-NNN` comment, and
+ * no test with a marker is switched off. An empty ledger passes. `prefix`: from
+ * ks-suite-check.json "issue-prefix", used when the ledger has no rows yet.
+ */
+export function issueLedgerProblems(root, prefix = null) {
+  const path = join(root, "specs/issues.md");
+  if (!existsSync(path)) return ["specs/issues.md is missing (every repository keeps its issue ledger; an empty one passes)"];
+  const problems = [];
+  const rows = [];
+  read(path).split("\n").forEach((line, i) => {
+    if (!/^\s*\|/.test(line)) return;
+    const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    if (cells.every((c) => /^:?-+:?$/.test(c)) || cells[0] === "ID") return;
+    rows.push({ cells, n: i + 1 });
+  });
+  const at = (r) => `specs/issues.md line ${r.n}`;
+  for (const r of rows) if (r.cells.length !== 7) problems.push(`${at(r)}: ${r.cells.length} columns, not 7 (ID, Found, Platform, Issue, Status, Fixed in, Test)`);
+  const good = rows.filter((r) => r.cells.length === 7);
+  const first = good.map((r) => ISSUE_ID.exec(r.cells[0])).find(Boolean);
+  const want = first ? first[0].split("-")[0] : prefix;
+  if (prefix && first && prefix !== want) problems.push(`specs/issues.md: IDs start with ${want}, but ks-suite-check.json says "issue-prefix": "${prefix}"`);
+  const seen = new Set();
+  const fixed = [];
+  for (const r of good) {
+    const [id, found, , , status] = r.cells;
+    if (!ISSUE_ID.test(id)) problems.push(`${at(r)}: ID "${id}" is not <PREFIX>-<NNN>`);
+    else if (want && id.split("-")[0] !== want) problems.push(`${at(r)}: ID ${id} does not use the repository's prefix ${want}`);
+    if (seen.has(id)) problems.push(`${at(r)}: ID ${id} is repeated`);
+    seen.add(id);
+    if (!/^\d{4}-\d{2}-\d{2} (\d{2}:\d{2}|--:--)$/.test(found)) problems.push(`${at(r)}: Found "${found}" is not YYYY-MM-DD HH:MM (or YYYY-MM-DD --:--)`);
+    if (!ISSUE_STATUSES.includes(status)) problems.push(`${at(r)}: Status "${status}" is not one of ${ISSUE_STATUSES.join(", ")}`);
+    else if (status === "fixed") fixed.push(id);
+  }
+  const markers = issueMarkers(root);
+  const marked = new Set(markers.map((m) => m.id));
+  for (const id of fixed) if (!marked.has(id)) problems.push(`${id} is fixed but no test carries "// issue: ${id}"`);
+  for (const m of markers) {
+    if (!seen.has(m.id)) problems.push(`${m.file}:${m.line}: issue marker ${m.id} is not in specs/issues.md`);
+    if (m.off) problems.push(`${m.file}:${m.line}: the test of ${m.id} is switched off (@Ignore, @Disabled, #[ignore], .skip(, xit( or xdescribe()`);
+  }
+  if (!first && !prefix && markers.length > 0) problems.push('specs/issues.md has no rows to read the prefix from, but tests carry issue markers; set "issue-prefix" in ks-suite-check.json');
+  return [...new Set(problems)];
+}
+
+const ZIP_LIKE = /\.(zip|jar|apk|aab|aar|apks|war|msix|appx|nupkg|xpi|crx)$/i;
+const MAX_INFLATED = 512 * 1024 * 1024;
+
+/** The entries of a ZIP file (name and bytes), read through its central directory; [] when it is not one. */
+function zipEntries(buf) {
+  const out = [];
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return out;
+  let n = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  while (n-- > 0 && p + 46 <= buf.length && buf.readUInt32LE(p) === 0x02014b50) {
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32), local = buf.readUInt32LE(p + 42);
+    const name = buf.toString("utf8", p + 46, p + 46 + nameLen);
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/") || local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) continue;
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const raw = buf.subarray(start, start + size);
+    let data = null;
+    try { data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: MAX_INFLATED }) : null; } catch { data = null; }
+    out.push({ name, data });
+  }
+  return out;
+}
+
+/** What in one blob of bytes (named `name`) is an FFmpeg or libVLC library; recurses into ZIP-like files. */
+function scanBytes(name, buf, depth, problems) {
+  const base = name.split("/").pop();
+  const isZip = depth < 4 && buf.length > 22 && buf.readUInt32LE(0) === 0x04034b50;
+  if (MEDIA_LIBRARY_NAMES.some((re) => re.test(base))) problems.push(`${name}: a file named like an FFmpeg/libav/libVLC library or program`);
+  else if (!isZip) {
+    const hit = MEDIA_LIBRARY_STRINGS.find((s) => buf.includes(s));
+    if (hit) problems.push(`${name}: contains the text "${hit}", which only FFmpeg/libav/libVLC code carries`);
+  }
+  if (isZip) {
+    for (const e of zipEntries(buf)) if (e.data) scanBytes(`${name}!/${e.name}`, e.data, depth + 1, problems);
+  }
+}
+
+/**
+ * The "no-ffmpeg" artifact scan (specs/clean-room.md, plan-media-engine.md section 7): the problems of
+ * built files and folders (APK, AAB, jar, zip, and the extracted contents of a DMG or MSI): a library
+ * or program named like FFmpeg, libav or libVLC, or one that carries their library names in its bytes.
+ * ZIP-like files are opened (entries and files inside entries); other files are read as bytes.
+ */
+export function artifactProblems(paths) {
+  const problems = [];
+  const one = (path, shown) => {
+    let st;
+    try { st = statSync(path); } catch { problems.push(`${shown}: not found`); return; }
+    if (st.isDirectory()) { for (const f of readdirSync(path)) one(join(path, f), `${shown}/${f}`); return; }
+    scanBytes(shown, readFileSync(path), ZIP_LIKE.test(path) ? 0 : 3, problems);
+  };
+  for (const p of paths) one(p, p.replaceAll("\\", "/"));
+  return problems;
+}
+
+/** Whether `root` is ks-utility itself. */
+const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.json"))).name === "ks-utility"; } catch { return false; } };
+
+/** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
+export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
+  if (isUtility(root)) {
+    const kotlin = files(root).map((f) => relative(root, f).replaceAll("\\", "/")).filter((f) => f.startsWith("kotlin/"));
+    return [...utilityProblems(root), ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
+  }
+  const problems = [];
+  const all = files(root);
+  const rel = (f) => relative(root, f);
+  const named = (re) => all.filter((f) => re.test(basename(f)));
+
+  // 1. The five platform folders.
+  for (const p of PLATFORM_FOLDERS) {
+    if (!existsSync(join(root, p)) || !statSync(join(root, p)).isDirectory()) problems.push(`platform folder ${p}/ is missing (every app has all five)`);
+  }
+
+  // 2. No version in the build files: versions come from the tag.
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f);
+    for (const re of [/\bversionName\s*=\s*"\d/, /\bversionCode\s*=\s*\d/, /\bpackageVersion\s*=\s*"\d/, /^\s*version\s*=\s*"\d/m]) {
+      if (re.test(t)) problems.push(`${rel(f)}: a hardcoded version (${re.source}); versions come from the tag (-PversionName, -PversionCode)`);
+    }
+  }
+  for (const f of all.filter((f) => /^(tauri\.conf\.json|package\.json|manifest\.json)$/.test(basename(f)))) {
+    let v;
+    try { v = JSON.parse(read(f)).version; } catch { continue; }
+    if (typeof v === "string" && v !== "0.0.0" && (basename(f) !== "manifest.json" || /"manifest_version"/.test(read(f)))) {
+      problems.push(`${rel(f)}: version "${v}" is committed; keep 0.0.0, the release writes the tag's version`);
+    }
+  }
+  for (const f of named(/^Cargo\.toml$/)) {
+    const pkg = /\[package\][^[]*?^\s*version\s*=\s*"([^"]+)"/ms.exec(read(f));
+    if (pkg && pkg[1] !== "0.0.0") problems.push(`${rel(f)}: version "${pkg[1]}" is committed; keep 0.0.0, the release writes the tag's version`);
+  }
+
+  // The DEV version belongs to the DEV variant only: a build file that reads ksDevVersion
+  // without ksVariant would give a release the DEV version.
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f);
+    if (/["']ksDevVersion["']/.test(t) && !/["']ksVariant["']/.test(t)) {
+      problems.push(`${rel(f)}: reads ksDevVersion without ksVariant; use the DEV version only when ksVariant is "dev"`);
+    }
+  }
+
+  // Production identities written as they are: com.ks.<app>, never a DEV one (the release
+  // verifies the built files; this stops the same mistake before anything is built).
+  const idProblem = (id) => !id.startsWith("com.ks.") ? "does not start with com.ks." : /\.(dev|debug)$/.test(id) ? "is a DEV or debug ID" : null;
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f).replace(/^\s*\/\/.*$/gm, "");
+    for (const m of t.matchAll(/\b(applicationId|bundleID)\s*=\s*"([^"$]*)"/g)) {
+      const why = idProblem(m[2]);
+      if (why) problems.push(`${rel(f)}: ${m[1]} "${m[2]}" ${why}`);
+    }
+    if (/TargetFormat\.Msi\b/.test(t) && !/upgradeUuid/.test(t)) problems.push(`${rel(f)}: an msi without upgradeUuid does not update the installed app`);
+  }
+  for (const f of named(/^tauri\.conf\.json$/)) {
+    let c;
+    try { c = JSON.parse(read(f)); } catch { continue; }
+    if (typeof c.identifier === "string" && idProblem(c.identifier)) problems.push(`${rel(f)}: identifier "${c.identifier}" ${idProblem(c.identifier)}`);
+    if (typeof c.productName === "string" && /\b(DEV|debug)\b/i.test(c.productName)) problems.push(`${rel(f)}: productName "${c.productName}" is a DEV name; it belongs in the DEV config`);
+  }
+
+  // macOS builds are Apple silicon only: no workflow or package script builds or asks for an
+  // Intel or universal macOS file. Source code may still name x64 (an updater on an Intel Mac).
+  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)) || basename(f) === "package.json")) {
+    const t = read(f).replace(/^\s*#.*$/gm, "");
+    for (const m of t.matchAll(/^\s*mac-intel\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
+      if (!/^["']?false["']?$/.test(m[1])) problems.push(`${rel(f)}: mac-intel: ${m[1]}; macOS builds are Apple silicon (arm64) only, remove it`);
+    }
+    for (const [re, what] of INTEL_MAC) {
+      const m = re.exec(t);
+      if (m) problems.push(`${rel(f)}: "${m[0]}" ${what}; macOS builds are Apple silicon (arm64) only`);
+    }
+  }
+
+  // Windows is a beta until the owner has tested the app by hand on a real PC: the release
+  // labels it so by default, and turning that off needs the pass recorded in specs/progress.md.
+  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
+    const t = read(f).replace(/^\s*#.*$/gm, "");
+    // `windows-module`, as an input of its own or inside `desktop-apps`.
+    const windows = /\bwindows-module["']?\s*:\s*["']?:/.test(t) || (/tauri-app-release-publish\.yml/.test(t) && /windows/i.test(t));
+    if (!windows) continue;
+    for (const m of t.matchAll(/^\s*beta-platforms\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
+      const value = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      if (value.split(/\s+/).includes("windows") || WINDOWS_PASS.test(read(join(root, "specs/progress.md")))) continue;
+      problems.push(`${rel(f)}: beta-platforms ${m[1] || '""'} leaves Windows out, but specs/progress.md records no "Windows hands-on pass: YYYY-MM-DD" by the owner`);
+    }
+  }
+
+  // 3. No analytics, crash-reporting or ad SDK.
+  const deps = all.filter((f) => /(\.gradle\.kts|libs\.versions\.toml|^package\.json|^Cargo\.toml)$/.test(basename(f)));
+  for (const f of deps) {
+    const t = read(f).toLowerCase();
+    for (const sdk of TRACKING_SDKS) if (t.includes(sdk)) problems.push(`${rel(f)}: "${sdk}" looks like an analytics, crash-reporting or ad SDK; the suite has none`);
+  }
+
+  // 4. No default framework icon.
+  for (const f of named(/^ic_launcher.*\.xml$/)) if (read(f).includes(ANDROID_ROBOT)) problems.push(`${rel(f)}: Android's default robot icon; use the app's own`);
+  for (const f of named(/\.gradle\.kts$/)) {
+    const t = read(f);
+    if (/nativeDistributions\s*\{/.test(t) && !/iconFile/.test(t)) problems.push(`${rel(f)}: nativeDistributions without an iconFile ships the default Kotlin icon`);
+  }
+  for (const f of all.filter((f) => /\.(png|ico|icns)$/i.test(f) && /(^|\/)icons\//.test(rel(f)))) {
+    if (TAURI_DEFAULT_ICONS.has(sha256(f))) problems.push(`${rel(f)}: Tauri's default icon; use the app's own`);
+  }
+
+  // 5. The language files pass the check.
+  const langDirs = [...new Set(named(/^en\.json$/).map(dirname))].filter((d) => existsSync(join(d, "hi.json")));
+  const chrome = [...new Set(all.filter((f) => /\/_locales\/en\/messages\.json$/.test(f)).map((f) => dirname(dirname(f))))];
+  if (langDirs.length === 0 && chrome.length === 0) problems.push("no language files (en.json and hi.json) found");
+  else if (langTool) {
+    const args = [langTool, "check", ...langDirs, ...chrome.flatMap((c) => ["--chrome", c])];
+    try {
+      execFileSync(process.execPath, args, { stdio: "pipe", encoding: "utf8" });
+    } catch (e) {
+      const out = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim().split("\n").slice(0, 20).join("\n  ");
+      problems.push(`the language-file check fails:\n  ${out}`);
+    }
+  }
+
+  // 6. Updates come from ks-utility's updater. The one exception an app may state, with its
+  // reason, in ks-suite-check.json: {"no-updater": "..."} (an app with no in-app updater at all).
+  let exceptions = {};
+  try { exceptions = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}"); } catch { problems.push("ks-suite-check.json is not valid JSON"); }
+  for (const k of Object.keys(exceptions)) if (k !== "no-updater" && k !== "issue-prefix" && k !== "no-ffmpeg" && k !== "ks-utility-modules") problems.push(`ks-suite-check.json: "${k}" is not an exception the check knows (only "no-updater"; "issue-prefix", "no-ffmpeg" and "ks-utility-modules" are settings)`);
+  const modulesSetting = exceptions["ks-utility-modules"];
+  if ("ks-utility-modules" in exceptions && !(Array.isArray(modulesSetting) && modulesSetting.every((x) => typeof x === "string"))) problems.push('ks-suite-check.json: "ks-utility-modules" is a list of module names, e.g. ["utility", "archive-engine"]');
+  if ("no-ffmpeg" in exceptions && typeof exceptions["no-ffmpeg"] !== "boolean") problems.push('ks-suite-check.json: "no-ffmpeg" is true or false');
+  const noUpdater = typeof exceptions["no-updater"] === "string" && exceptions["no-updater"].trim().length > 0;
+  if ("no-updater" in exceptions && !noUpdater) problems.push('ks-suite-check.json: "no-updater" needs its reason as text');
+  const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
+  if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
+    problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
+  }
+
+  // 6b. The issue ledger and its regression-test markers.
+  problems.push(...issueLedgerProblems(root, typeof exceptions["issue-prefix"] === "string" ? exceptions["issue-prefix"] : null));
+
+  // 6c. The capabilities the app takes: every com.ks: coordinate is a ks-utility module, a test kit
+  // stays in tests, an Android-only module in Android targets, and, when the app lists the modules it
+  // takes, nothing outside them and what they bring (typescript/tools/capability-check.mjs, AST-045).
+  problems.push(...appCapabilityProblems(
+    named(/\.gradle\.kts$/).map((f) => ({ path: rel(f).replaceAll("\\", "/"), text: read(f) })),
+    read(join(root, "gradle/libs.versions.toml")),
+    Array.isArray(modulesSetting) ? modulesSetting.filter((x) => typeof x === "string") : null,
+  ));
+
+  // Only ks-utility's published modules, and no other app's repository as a dependency
+  // (specs/plan-modules.md).
+  for (const f of deps) {
+    for (const m of read(f).matchAll(/["']com\.ks:(utility[\w-]*)/g)) {
+      if (!PUBLIC_MODULES.has(m[1])) problems.push(`${rel(f)}: com.ks:${m[1]} is not a module apps use (com.ks:${[...PUBLIC_MODULES].join(", com.ks:")})`);
+    }
+  }
+  for (const m of read(join(root, ".gitmodules")).matchAll(/url\s*=\s*\S*(?:kumasumit|kslabs-apps)\/([\w-]+?)(?:\.git)?\/?\s*$/gm)) {
+    if (m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-utility)`);
+  }
+
+  // 7. The ks-utility pin: the declarations the app's stack must make, all the newest tag
+  // (typescript/tools/pin-check.mjs, AST-023).
+  problems.push(...pinProblems(root, all, { newest, allowDev, devCommit, requireSubmodule }));
+
+  // 8. The app's workflows call ks-utility's shared workflows at @main, which is always the
+  //    newest release (ks-utility's main moves only with a tag), so there is nothing to bump and
+  //    no token that may change workflow files. A rehearsal may also call @dev, to try a change
+  //    to a shared workflow before it is tagged.
+  for (const f of all.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel(f)))) {
+    for (const m of read(f).matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
+      if (m[2] === "main" || (allowDev && m[2] === "dev")) continue;
+      problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @main, always the newest release${allowDev ? " (@dev only in a rehearsal)" : ""}`);
+    }
+  }
+  return [...new Set(problems)];
+}
+
+function main(argv) {
+  const [root, ...rest] = argv;
+  const at = rest.indexOf("--artifacts");
+  if (root && at >= 0) {
+    let on = false;
+    try { on = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}")["no-ffmpeg"] === true; } catch { /* the main check reports it */ }
+    if (!on) { console.log('ks-suite-check: artifact scan off ("no-ffmpeg" is not true in ks-suite-check.json).'); return 0; }
+    const problems = artifactProblems(rest.slice(at + 1));
+    for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
+    console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s) in the built files.` : "ks-suite-check: built files OK (no FFmpeg, libav or libVLC).");
+    return problems.length ? 1 : 0;
+  }
+  if (!root) { console.error("usage: suite-check.mjs <app dir> [--newest <tag> --newest-commit <sha>] [--rehearsal [--dev-commit <sha>]] [--require-submodule]"); return 2; }
+  const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
+  const tag = opt("--newest");
+  const commit = opt("--newest-commit");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
+  for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
+  console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s).` : "ks-suite-check: OK.");
+  return problems.length ? 1 : 0;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));

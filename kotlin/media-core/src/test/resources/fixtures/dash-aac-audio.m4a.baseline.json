@@ -1,0 +1,71 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "dash-aac-audio.m4a",
+  "kind": "valid",
+  "size": 5039,
+  "sha256": "7a2e73e13b871081ca481437af83c2f6df3c0307eb47f23286419ef05967540a",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "moov",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+      "mfra"
+    ],
+    "fragmented": true,
+    "moovBeforeMdat": true
+  },
+  "container": {
+    "kind": "mp4",
+    "ffprobeFormat": "mov,mp4,m4a,3gp,3g2,mj2",
+    "brand": "iso5",
+    "durationUs": 1023220,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": "mp4a",
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1023220,
+      "startTimeUs": 0,
+      "language": "und",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3488,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 1021678,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

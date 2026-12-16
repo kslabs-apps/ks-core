@@ -1,0 +1,267 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mkv-oversized-element.mkv",
+  "kind": "hostile",
+  "size": 21185,
+  "sha256": "3ffc895caff5a905a824c3382eef98b886ed1945b47bbb122d1a2946ab58ea14",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "matroska",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info"
+    ],
+    "clusterCount": 0,
+    "tracksBeforeFirstCluster": false,
+    "segmentSizeKnown": true,
+    "codecIds": []
+  },
+  "container": {
+    "kind": "matroska",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1023000,
+    "startTimeUs": 0,
+    "trackCount": 7
+  },
+  "tags": {
+    "title": "KS multitrack fixture – बहु-ट्रैक"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "h264",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": "High",
+      "level": 10,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 6549,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 917000,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1023000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": "English stereo",
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3488,
+      "firstTimestampUs": -23000,
+      "lastTimestampUs": 998000,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    },
+    {
+      "index": 2,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1023000,
+      "startTimeUs": 0,
+      "language": "hin",
+      "title": "हिन्दी",
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 2267,
+      "firstTimestampUs": -23000,
+      "lastTimestampUs": 998000,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 1,
+        "channelLayout": "mono",
+        "bitDepth": null
+      }
+    },
+    {
+      "index": 3,
+      "kind": "audio",
+      "codec": "opus",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1008000,
+      "startTimeUs": 0,
+      "language": "fra",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 51,
+      "keyframeCount": 51,
+      "payloadBytes": 5240,
+      "firstTimestampUs": -7000,
+      "lastTimestampUs": 994000,
+      "audio": {
+        "sampleRate": 48000,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    },
+    {
+      "index": 4,
+      "kind": "subtitle",
+      "codec": "subrip",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 950000,
+      "startTimeUs": 100000,
+      "language": "eng",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 2,
+      "keyframeCount": 2,
+      "payloadBytes": 44,
+      "firstTimestampUs": 100000,
+      "lastTimestampUs": 600000,
+      "subtitle": {
+        "format": "text"
+      }
+    },
+    {
+      "index": 5,
+      "kind": "subtitle",
+      "codec": "ass",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 950000,
+      "startTimeUs": 100000,
+      "language": "hin",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 2,
+      "keyframeCount": 2,
+      "payloadBytes": 122,
+      "firstTimestampUs": 100000,
+      "lastTimestampUs": 600000,
+      "subtitle": {
+        "format": "text"
+      }
+    },
+    {
+      "index": 6,
+      "kind": "subtitle",
+      "codec": "webvtt",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 950000,
+      "startTimeUs": 100000,
+      "language": "fra",
+      "title": "Français (forcé)",
+      "default": false,
+      "forced": true,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 2,
+      "keyframeCount": 2,
+      "payloadBytes": 39,
+      "firstTimestampUs": 100000,
+      "lastTimestampUs": 600000,
+      "subtitle": {
+        "format": "text"
+      }
+    }
+  ],
+  "chapters": [
+    {
+      "startUs": 0,
+      "endUs": 350000,
+      "title": "Intro"
+    },
+    {
+      "startUs": 350000,
+      "endUs": 700000,
+      "title": "परिचय"
+    },
+    {
+      "startUs": 700000,
+      "endUs": 1000000,
+      "title": "Outro"
+    }
+  ]
+}

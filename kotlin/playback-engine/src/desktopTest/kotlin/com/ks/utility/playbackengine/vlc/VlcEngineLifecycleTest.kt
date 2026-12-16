@@ -1,0 +1,130 @@
+package com.ks.utility.playbackengine.vlc
+
+import com.ks.utility.playbackengine.player.MediaRef
+import com.ks.utility.playbackengine.player.PlaybackStatus
+import com.ks.utility.playbackengine.player.PlayerError
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The engine's own order of things, with a stand-in for libVLC: no VLC and no media needed. */
+class VlcEngineLifecycleTest {
+    /** Answers every call with nothing; [on] says otherwise for a call by name. */
+    private class FakeVlc(private val on: (String, Array<Any?>) -> Any? = { _, _ -> null }) {
+        val stops = AtomicInteger()
+        @Volatile var format: LibVlc.FormatCallback? = null
+        @Volatile var lockFrame: LibVlc.LockCallback? = null
+
+        val lib = Proxy.newProxyInstance(LibVlc::class.java.classLoader, arrayOf(LibVlc::class.java)) { _, method, args ->
+            val a: Array<Any?> = args?.let { Array(it.size) { i -> it[i] } } ?: emptyArray()
+            when (method.name) {
+                "libvlc_video_set_format_callbacks" -> format = a[1] as LibVlc.FormatCallback
+                "libvlc_video_set_callbacks" -> lockFrame = a[1] as LibVlc.LockCallback
+                "libvlc_media_player_stop" -> stops.incrementAndGet()
+            }
+            on(method.name, a) ?: when (method.returnType) {
+                Pointer::class.java -> if (method.name in setOf("libvlc_new", "libvlc_media_player_new", "libvlc_media_new_location", "libvlc_media_new_path")) Pointer(1) else null
+                Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Float.TYPE -> 0f
+                else -> null
+            }
+        } as LibVlc
+
+        val loaded = LoadedVlc(lib, "3.0.0", VlcLocation(File(".")))
+    }
+
+    private fun until(what: String, test: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!test()) {
+            check(System.nanoTime() < end) { "Timed out waiting for $what" }
+            Thread.sleep(5)
+        }
+    }
+
+    @Test fun stopKeepsTheFrameBuffersUntilLibVlcHasStopped() {
+        val stopping = CountDownLatch(1)
+        val mayStop = CountDownLatch(1)
+        val block = java.util.concurrent.atomic.AtomicBoolean()
+        val vlc = FakeVlc { name, _ ->
+            if (name == "libvlc_media_player_stop" && block.get()) {
+                stopping.countDown()
+                mayStop.await(10, TimeUnit.SECONDS)
+            }
+            null
+        }
+        val engine = VlcPlayerEngine.of(vlc.loaded)
+        try {
+            until("the callbacks") { vlc.format != null && vlc.lockFrame != null }
+            val chroma = Memory(4).apply { write(0, "I420".toByteArray(), 0, 4) }
+            fun sizes(v: Int) = Memory(24).apply { clear(); setInt(0, v); setInt(16, v) }
+            vlc.format!!.invoke(null, chroma, sizes(64), sizes(32), Memory(12), Memory(12))
+            assertEquals(64, engine.frames.width)
+            block.set(true)
+
+            engine.stop()
+            assertTrue(stopping.await(10, TimeUnit.SECONDS), "libVLC was not asked to stop")
+            // libVLC has not stopped yet: it may still decode into a buffer.
+            assertTrue(engine.frames.holdsBuffers, "the buffers were freed while libVLC could write to them")
+            assertEquals(0, engine.frames.width)
+            assertNull(engine.frames.frameToDraw())
+            val planes = Memory(3L * Native.POINTER_SIZE)
+            vlc.lockFrame!!.invoke(null, planes)
+            assertNotNull(planes.getPointer(0))
+
+            mayStop.countDown()
+            until("the buffers to be freed") { !engine.frames.holdsBuffers }
+        } finally {
+            mayStop.countDown()
+            engine.release()
+        }
+    }
+
+    @Test fun aStreamThatStaysOpeningIsReportedAsTimedOut(): Unit = runBlocking {
+        val vlc = FakeVlc { name, _ -> if (name == "libvlc_media_player_get_state") LibVlc.STATE_OPENING else null }
+        val engine = VlcPlayerEngine.of(vlc.loaded, openTimeoutMs = 300)
+        try {
+            engine.open(MediaRef("http://127.0.0.1:9/never.m3u8", "stalls"))
+            val state = withTimeout(15_000) { engine.state.first { it.status == PlaybackStatus.Error } }
+            assertEquals(PlayerError.Network, state.error)
+            assertTrue(state.timedOut)
+            assertFalse(state.buffering)
+            until("libVLC to be stopped") { vlc.stops.get() >= 2 }
+            // The error stays, and the next media starts afresh.
+            Thread.sleep(500)
+            assertEquals(PlaybackStatus.Error, engine.state.value.status)
+            engine.open(MediaRef("http://127.0.0.1:9/next.m3u8", "next"))
+            assertFalse(engine.state.value.timedOut)
+            assertEquals(PlaybackStatus.Opening, engine.state.value.status)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test fun aLocalFileHasNoOpeningLimit(): Unit = runBlocking {
+        val vlc = FakeVlc { name, _ -> if (name == "libvlc_media_player_get_state") LibVlc.STATE_OPENING else null }
+        val engine = VlcPlayerEngine.of(vlc.loaded, openTimeoutMs = 50)
+        try {
+            engine.open(MediaRef(File("film.mkv").toURI().toString(), "slow disk"))
+            Thread.sleep(800)
+            assertEquals(PlaybackStatus.Opening, engine.state.value.status)
+            assertNull(engine.state.value.error)
+        } finally {
+            engine.release()
+        }
+    }
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "m4a-aac-tags.m4a",
+  "kind": "valid",
+  "size": 4667,
+  "sha256": "9b185be56eb77cba44eaeb61679b855ca60f9881a880e6907495b309547959c6",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "topLevel": [
+      "ftyp",
+      "moov",
+      "free",
+      "mdat"
+    ],
+    "fragmented": false,
+    "moovBeforeMdat": true
+  },
+  "container": {
+    "kind": "mp4",
+    "ffprobeFormat": "mov,mp4,m4a,3gp,3g2,mj2",
+    "brand": "M4A ",
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 1
+  },
+  "tags": {
+    "title": "सुबह का गाना (Morning)",
+    "artist": "KS Test Artist",
+    "album": "Fixtures",
+    "genre": "Synthetic",
+    "date": "2026",
+    "track": "3/10"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "aac",
+      "codecTag": "mp4a",
+      "containerCodecId": null,
+      "profile": "LC",
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "und",
+      "title": null,
+      "default": true,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 45,
+      "keyframeCount": 45,
+      "payloadBytes": 3488,
+      "firstTimestampUs": -23220,
+      "lastTimestampUs": 998458,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

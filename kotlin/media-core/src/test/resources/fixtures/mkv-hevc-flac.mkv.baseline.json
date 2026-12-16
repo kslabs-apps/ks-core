@@ -1,0 +1,131 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mkv-hevc-flac.mkv",
+  "kind": "valid",
+  "size": 41719,
+  "sha256": "c2c8c301b37bb4158c6c66f5a900289f2a39a84269188b080f3b55485da3dab4",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "structure": {
+    "docType": "matroska",
+    "segmentChildren": [
+      "SeekHead",
+      "Void",
+      "Info",
+      "Tracks",
+      "Tags",
+      "Cluster",
+      "Cues"
+    ],
+    "clusterCount": 2,
+    "tracksBeforeFirstCluster": true,
+    "segmentSizeKnown": true,
+    "codecIds": [
+      {
+        "trackNumber": 1,
+        "codecId": "V_MPEGH/ISO/HEVC"
+      },
+      {
+        "trackNumber": 2,
+        "codecId": "A_FLAC"
+      }
+    ]
+  },
+  "container": {
+    "kind": "matroska",
+    "ffprobeFormat": "matroska,webm",
+    "brand": null,
+    "durationUs": 1000000,
+    "startTimeUs": 0,
+    "trackCount": 2
+  },
+  "tags": {},
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "hevc",
+      "codecTag": null,
+      "containerCodecId": "V_MPEGH/ISO/HEVC",
+      "profile": "Main",
+      "level": 30,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 12,
+      "keyframeCount": 2,
+      "payloadBytes": 6620,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 917000,
+      "video": {
+        "width": 128,
+        "height": 96,
+        "frameRate": "12/1",
+        "pixelFormat": "yuv420p",
+        "bitDepth": 8,
+        "sampleAspectRatio": "1:1",
+        "rotation": 0,
+        "colour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "bitstreamColour": {
+          "primaries": null,
+          "transfer": null,
+          "matrix": null,
+          "range": "tv"
+        },
+        "hdr": {
+          "summary": "sdr",
+          "pq": false,
+          "hlg": false,
+          "masteringDisplay": false,
+          "contentLightLevel": false,
+          "dolbyVision": false,
+          "hdr10Plus": false,
+          "maxContentLight": null,
+          "maxAverageLight": null
+        }
+      }
+    },
+    {
+      "index": 1,
+      "kind": "audio",
+      "codec": "flac",
+      "codecTag": null,
+      "containerCodecId": "A_FLAC",
+      "profile": null,
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 0,
+      "language": "eng",
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 44,
+      "keyframeCount": 44,
+      "payloadBytes": 31513,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 998000,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 2,
+        "channelLayout": "stereo",
+        "bitDepth": 16
+      }
+    }
+  ],
+  "chapters": []
+}

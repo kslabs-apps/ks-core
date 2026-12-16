@@ -1,0 +1,57 @@
+{
+  "schema": "ks-media-baseline/1",
+  "file": "mp3-id3.mp3",
+  "kind": "valid",
+  "size": 4461,
+  "sha256": "9a111917684b3f509fa0e38f49e46be6afaae0e2d8a735b4747f2e0bcda7444f",
+  "oracle": {
+    "tool": "ffprobe",
+    "version": "9.0.2",
+    "ok": true
+  },
+  "container": {
+    "kind": "mp3",
+    "ffprobeFormat": "mp3",
+    "brand": null,
+    "durationUs": 1000000,
+    "startTimeUs": 25057,
+    "trackCount": 1
+  },
+  "tags": {
+    "title": "MP3 tone",
+    "artist": "KS Test Artist",
+    "album": "Fixtures",
+    "track": "1"
+  },
+  "tracks": [
+    {
+      "index": 0,
+      "kind": "audio",
+      "codec": "mp3",
+      "codecTag": null,
+      "containerCodecId": null,
+      "profile": null,
+      "level": null,
+      "durationUs": 1000000,
+      "startTimeUs": 25057,
+      "language": null,
+      "title": null,
+      "default": false,
+      "forced": false,
+      "hearingImpaired": false,
+      "attachedPicture": false,
+      "packetCount": 40,
+      "keyframeCount": 40,
+      "payloadBytes": 4180,
+      "firstTimestampUs": 0,
+      "lastTimestampUs": 1018776,
+      "audio": {
+        "sampleRate": 44100,
+        "channels": 1,
+        "channelLayout": "mono",
+        "bitDepth": null
+      }
+    }
+  ],
+  "chapters": []
+}

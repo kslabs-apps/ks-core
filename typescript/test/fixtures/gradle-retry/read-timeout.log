@@ -1,0 +1,11 @@
+> Task :mobile:android:mergeReleaseResources
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':shared:compileKotlinDesktop'.
+> Could not resolve all files for configuration ':shared:desktopCompileClasspath'.
+   > Could not download skiko-awt-runtime-macos-arm64-0.9.4.jar (org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.9.4)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/skiko/skiko-awt-runtime-macos-arm64/0.9.4/skiko-awt-runtime-macos-arm64-0.9.4.jar'.
+         > Read timed out
+
+BUILD FAILED in 2m 9s

@@ -1,0 +1,5 @@
+{"schema":"ks-media-probe/1","file":"mp4-mov-text-subtitle.mp4","ok":true,"container":"MP4","brand":"isom","durationUs":1000000,"sizeBytes":12499,"title":null,"writingApp":null,"layoutIssues":["MOOV_AT_END"],"tracks":[
+  {"id":1,"type":"VIDEO","codec":"H264","codecTag":"avc1","language":null,"name":null,"default":true,"forced":false,"durationUs":1000000,"sizeBytes":6549,"bitRate":52392,"sampleCount":12,"encrypted":false,"video":{"width":128,"height":96,"displayWidth":128,"displayHeight":96,"frameRate":12.000000000,"bitDepth":8,"hdr":"SDR","colour":null,"dolbyVision":null},"audio":null},
+  {"id":2,"type":"AUDIO","codec":"AAC","codecTag":"mp4a","language":null,"name":null,"default":true,"forced":false,"durationUs":1000000,"sizeBytes":3488,"bitRate":27270,"sampleCount":45,"encrypted":false,"video":null,"audio":{"sampleRate":44100,"channels":2,"bitDepth":null}},
+  {"id":3,"type":"SUBTITLE","codec":"MOV_TEXT","codecTag":"tx3g","language":"eng","name":null,"default":true,"forced":false,"durationUs":950000,"sizeBytes":52,"bitRate":437,"sampleCount":4,"encrypted":false,"video":null,"audio":null}
+]}

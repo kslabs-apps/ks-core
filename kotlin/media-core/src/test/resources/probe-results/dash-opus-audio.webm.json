@@ -1,0 +1,3 @@
+{"schema":"ks-media-probe/1","file":"dash-opus-audio.webm","ok":true,"container":"WEBM","brand":"webm","durationUs":1008000,"sizeBytes":4732,"title":null,"writingApp":"Lavf","layoutIssues":[],"tracks":[
+  {"id":1,"type":"AUDIO","codec":"OPUS","codecTag":"A_OPUS","language":null,"name":null,"default":false,"forced":false,"durationUs":1008000,"sizeBytes":null,"bitRate":null,"sampleCount":null,"encrypted":false,"video":null,"audio":{"sampleRate":48000,"channels":2,"bitDepth":null}}
+]}

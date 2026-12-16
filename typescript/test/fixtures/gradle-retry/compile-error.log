@@ -1,0 +1,11 @@
+> Task :shared:compileKotlinDesktop FAILED
+e: file:///home/runner/work/app/shared/src/commonMain/kotlin/App.kt:12:5 Unresolved reference 'foo'.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':shared:compileKotlinDesktop'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+BUILD FAILED in 48s

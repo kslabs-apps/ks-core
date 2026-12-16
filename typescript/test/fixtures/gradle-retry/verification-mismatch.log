@@ -1,0 +1,9 @@
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':shared:compileKotlinDesktop'.
+> Dependency verification failed for configuration ':shared:desktopCompileClasspath'
+  One artifact failed verification: commons-compress-1.27.1.jar (org.apache.commons:commons-compress:1.27.1) from repository MavenRepo
+  This can indicate that a dependency has been compromised. Please carefully verify the checksums.
+
+BUILD FAILED in 31s

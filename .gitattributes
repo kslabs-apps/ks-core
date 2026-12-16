@@ -1,0 +1,2 @@
+# Shell scripts are embedded in the apps and run by sh: never CRLF, also on a Windows checkout.
+*.sh text eol=lf
