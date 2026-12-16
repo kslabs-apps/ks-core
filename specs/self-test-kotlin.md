@@ -30,7 +30,7 @@ The line is exactly the one in [Self-test helpers](self-test.md) (`self-test.md`
 
 Plain rectangles, so it works for Compose Desktop (`onGloballyPositioned`), `ComposeTestRule` (`SemanticsNode.boundsInRoot`) and a `uiautomator dump` (`bounds="[l,t][r,b]"`). The app builds a tree of `Box(id, left, top, right, bottom, children)` and passes the window box and the root box. It reports, as `LayoutIssue(problem, id, detail)`:
 
-- `OUTSIDE_WINDOW`, `OUTSIDE_PARENT`: a box beyond the window or its parent by more than the tolerance (1 px default). The children of a `scrollable` box are not checked against it (they are still checked against the window, so pass only what should be on screen).
+- `OUTSIDE_WINDOW`, `OUTSIDE_PARENT`: a box beyond the window or its parent by more than the tolerance (1 px default). The descendants of a `scrollable` box are not checked against the window (or directly against the scrollable box itself); non-scrollable children inside it are still checked against their own parent.
 - `EMPTY` (no width or height) and `SQUEEZED` (narrower or lower than `minSize`, 4 px default; the "one letter per line" case shows as a narrow text box).
 - `OVERLAP`: two siblings overlapping by more than the tolerance in both directions, unless the parent is `layered`.
 
