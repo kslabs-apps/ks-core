@@ -2,7 +2,7 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
-## [Unreleased]
+## [0.32.1] - 2026-12-17
 
 ### Fixed
 
