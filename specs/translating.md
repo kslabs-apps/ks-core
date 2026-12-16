@@ -83,4 +83,4 @@ prints, for the shared catalogue and each folder, every language's translated ke
 ## Adding a language to an app
 1. `translate <dir> --lang <code>` (with `--memory` for the other apps), translate, save; or send `export-xliff` to a translator and `import-xliff` the result.
 2. Run the app's tests (the language-file check) and test the screens, on TV at every size for a TV app.
-3. Add the code to the app's languages (`supported` in TypeScript, `locales_config.xml` on Android) when the owner decides the language is good enough, and commit to `dev`.
+3. Add the code to the app's languages (`supported` in TypeScript, `locales_config.xml` on Android) when the owner decides the language is good enough, and merge it into `main`.

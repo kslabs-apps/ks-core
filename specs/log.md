@@ -1,4 +1,5 @@
 # 2026-12-16
+* **Update**: [Shared release workflow](release-workflow.md), [How apps use it](usage.md) and [ks-suite-check](suite-check.md) (D53, for `v0.32.0`): one branch, `main`; production runs take the newest tag's tools; the move to a new tag is a pull request. Tested locally only.
 * **Creation**: [Self-test helpers](self-test.md), [Self-test helpers for Kotlin apps](self-test-kotlin.md) and [App lock for Android](applock-android.md), with its exception in [Dependencies](dependencies.md) (on `dev`, untagged).
 * **Update**: [Shared release workflow](release-workflow.md) and [Issues](issues.md) (on `dev`, untagged): one Mac job per release, no Mac on a push, self-test gate, commit identity check, the owner named once per workflow; fixed `KU-078`. Tested locally only: a rehearsal of one Kotlin and one Tauri app at `@dev` comes before the tag.
 * **Update**: [Issues](issues.md) (`v0.31.2`): fixed `KU-077` (the move to a new tag failed when Maven Central answered 429: every Kotlin build asks Google's mirror of Maven Central before Central itself; a tag is announced to one app a minute; a failed move prints the repositories' answers).

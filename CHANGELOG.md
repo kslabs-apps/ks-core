@@ -15,6 +15,13 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Changed
 
 - **No push or pull request starts a Mac job.** The macOS tests run on the developer's Mac before a tag, or by hand on GitHub. A release whose CI had no Mac job runs its macOS tests itself.
+- **One branch, `main` (decision D53).** The shared workflows, tools and this repository's own checks need no `dev` branch any more.
+  - A production rehearsal runs from `main`, on a commit of `main`. A manual run on any other branch is always a DEV build.
+  - A DEV build may pin any commit on ks-utility's `main`. A release or production rehearsal needs the newest tag and takes every release tool from it.
+  - A production run says so when the shared release workflow is newer than the newest tag.
+  - The automatic move to a new tag opens or updates a pull request into `main` (branch `feat/ks-utility`) instead of pushing, as the owner when the caller passes `KS_APPS_DISPATCH_TOKEN`; without it, an issue gives the link. A Tauri app's commit pin becomes the tag that holds it.
+  - ks-suite-check accepts a shared workflow at `@feat/...` or `@fix/...` in a DEV build, no longer at `@dev`.
+  - DEV build caches are written from `main` only. A push to `main` here is not tested again when the pull request passed on the same tree.
 - The automatic move to a new ks-utility tag commits with the owner's identity.
 
 ### Fixed

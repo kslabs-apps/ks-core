@@ -18,7 +18,7 @@ nothing by themselves. MAJOR: a breaking change to anything these two specs list
 changed call, field, error code meaning or security rule, or a new `PlayerError` value, since hosts
 match them all). MINOR: an addition that breaks no host. PATCH: a
 fix. `playback-v1.0.0` is made only with a stable production release and the owner's approval; until
-then a host pins a `dev` commit, in DEV builds only.
+then a host pins a commit of `main`, in DEV builds only.
 
 ## Pinned streams
 
