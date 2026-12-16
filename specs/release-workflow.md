@@ -126,6 +126,9 @@ From `v0.22.0`. A repository that ships two desktop programs (`ks-streamflix`: i
 | `former` | `true` for the one app that was released before the repository had several |
 | `renamed-from` | Former app only: its one earlier product name, so the rename passes the identity check. Its bundle ID and UpgradeCode still never change |
 | `own-files-since` | Former app only: the tag of the first published release whose installed copies take only their own file |
+| `self-test` | `true` when this app has a built-in self-test (`self-test` gate) |
+| `self-test-app` | Optional app id of the `KS_SELFTEST` result line for this app (default: `self-test-app` or `app-name`) |
+| `self-test-required` | Optional required-steps file for this app (default: `self-test-required`) |
 
 - **Build.** One Gradle run per system packages every app; each msi's version is read from its own app image. Each app needs its own bundle ID, UpgradeCode, name and icons in its build files, and DEV ones.
 - **Release.** The draft must hold each app's files and no other; `SHA256SUMS` and the attestations cover each. The notes name each app's files, and a beta system's label appears once per app. `beta-platforms` is still one list for the repository.
@@ -335,7 +338,7 @@ From `v0.32.0` (D61). Off until an app asks for it. A release can require that t
 - A failure fails the job, in a DEV build too, and nothing is drafted. The artifact `self-test-<platform>` then holds the log and the app's screenshots for 14 days. On a pass no picture is kept.
 - The steps that start an app hold no token.
 - A platform that is built but not named gets a warning. An unknown name, a missing `selftest-required.json` or missing Gradle tasks stop the run at its start.
-- Not possible yet with `desktop-apps`: each app needs its own id and steps.
+- With `desktop-apps`, mark each desktop app that has a self-test with `"self-test": true` (and, where it differs from the workflow inputs, `"self-test-app"` and `"self-test-required"`). Only the marked apps' DEV installers are built and tested.
 - An app that stays in the notification area when its window is closed says so with `"tray": true` in its `ks-suite.json`. On Windows it must then stay up 5 seconds more and is stopped; on macOS it is asked to quit by its bundle id, then by SIGTERM if it has not ended after 5 seconds. The released program has no test switch for this.
 
 **Tauri:** the gate is part of `verify-installer`. The app builds its DEV installer too and adds:

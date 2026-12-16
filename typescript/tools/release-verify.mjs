@@ -459,6 +459,32 @@ async function staysUp(what, command, args, cleanExit = false, quit = {}) {
 
 const SELFTEST_EXIT = { 1: "it failed, or a required step did not run", 2: "bad arguments, or it did not start", 124: "it timed out" };
 
+const appFor = (f, target, apps) => (apps && ["dmg", "msi", "exe"].includes(target.kind) ? apps.find((a) => a["file-infix"] === infixOf(f, apps)) : null);
+
+/** Which desktop files (`{ f, target }`) to self-test, with each file's `{ app, required }` options, and missing-file problems. */
+export function selfTestTargets(files, apps, o) {
+  const problems = [];
+  const tested = apps ? files.filter(({ f, target }) => appFor(f, target, apps)?.["self-test"] === true) : files;
+  if (tested.length === 0) problems.push("no desktop file to self-test");
+  if (apps) {
+    const wantPlatform = (a) => {
+      const hasMac = Boolean(a["mac-module"]);
+      const hasWin = Boolean(a["windows-module"]);
+      if (!o.only) return hasMac || hasWin;
+      return ((o.only.includes("dmg") || o.only.includes("macos-arm64")) && hasMac)
+        || ((o.only.includes("msi") || o.only.includes("exe") || o.only.includes("windows-x64")) && hasWin);
+    };
+    for (const a of apps.filter((x) => x["self-test"] === true && wantPlatform(x))) {
+      if (!tested.some(({ f, target }) => appFor(f, target, apps) === a)) problems.push(`${a.name}: no desktop file to self-test`);
+    }
+  }
+  const targets = tested.map(({ f, target }) => {
+    const app = appFor(f, target, apps);
+    return { f, target, opts: app ? { ...o, app: app["self-test-app"] ?? o.app, required: app["self-test-required"] ?? o.required } : o };
+  });
+  return { targets, problems };
+}
+
 /** Runs the built-in self-test of the installed DEV program `exe` (run-selftest.mjs, specs/self-test.md). */
 export function selfTestProblems(what, exe, o, runner = fileURLToPath(new URL("./run-selftest.mjs", import.meta.url))) {
   const args = [runner, exe, ...["app", "required", "timeout", "shots", "alias-env"].flatMap((k) => (o[k] ? [`--${k}`, o[k]] : []))];
@@ -635,7 +661,6 @@ export async function command(name, o) {
   const wanted = () => all().filter((x) => !o.only || o.only.includes(x.target.kind) || o.only.includes(x.target.platform));
   // Several desktop apps in one release: which one a file is for, and a release as that app sees it.
   const apps = o.apps ? parseApps(o.apps) : null;
-  const appFor = (f, target) => (apps && ["dmg", "msi", "exe"].includes(target.kind) ? apps.find((a) => a["file-infix"] === infixOf(f, apps)) : null);
   const mine = (app) => (r) => (app ? appRelease(r, apps, app) : r);
   const api = (path) => JSON.parse(run("gh", ["api", path]));
   const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
@@ -663,7 +688,7 @@ export async function command(name, o) {
     const modules = new Map();
     for (const { f, target } of all().filter((x) => x.target.kind !== "aab")) {
       await attempt(`${f}: the updater`, async () => {
-        const app = appFor(f, target);
+        const app = appFor(f, target, apps);
         const own = mine(app);
         const previous = previousRelease(list, o.version, target, updater, own);
         const found = updaterProblems(updater, own(release), list.map(own), repo, target, f, o.version, previous?.version ?? null, "this updater");
@@ -684,7 +709,7 @@ export async function command(name, o) {
     const list = releases();
     for (const { f, target } of wanted()) {
       await attempt(`${f}: the previous release`, async () => {
-        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target, apps)));
         if (!previous) { console.log(`${f}: no previous release`); return []; }
         const dir = join(o.previous, f);
         mkdirSync(dir, { recursive: true });
@@ -696,7 +721,7 @@ export async function command(name, o) {
   } else if (name === "identity") {
     if (wanted().length === 0) problems.push("no file of this runner's kinds in the release");
     for (const { f, target } of wanted()) {
-      const app = appFor(f, target);
+      const app = appFor(f, target, apps);
       await attempt(f, async () => fileProblems(join(filesDir, f), target.kind, o.version, previousFile(f), o.cert, app, o.report));
     }
   } else if (name === "start") {
@@ -709,14 +734,15 @@ export async function command(name, o) {
   } else if (name === "selftest") {
     if (!o.app || !o.required) throw new Error("--app and --required are needed");
     const files = wanted().filter((x) => ["dmg", "msi", "exe"].includes(x.target.kind));
-    if (files.length === 0) problems.push("no desktop file to self-test");
-    for (const { f, target } of files) {
+    const { targets, problems: missing } = selfTestTargets(files, apps, o);
+    problems.push(...missing);
+    for (const { f, target, opts } of targets) {
       const file = join(filesDir, f);
       await attempt(f, async () => {
         // A production build holds no self-test, and one is never run on a production app's data.
         const { name: product } = readIdentity(file, target.kind);
         if (!/\bDEV\b/.test(product ?? "")) return [`${f}: "${product}" is not a DEV build; the self-test runs only on one`];
-        return target.kind === "dmg" ? startDmg(file, o.version, selfTestUse(o)) : startWindows(file, target.kind, o.version, selfTestUse(o));
+        return target.kind === "dmg" ? startDmg(file, o.version, selfTestUse(opts)) : startWindows(file, target.kind, o.version, selfTestUse(opts));
       });
     }
   } else if (name === "unchanged") {
@@ -734,7 +760,7 @@ export async function command(name, o) {
       // The releases as the checks saw them, before this one was published.
       const list = releases();
       const downloaded = all().flatMap(({ f, target }) => {
-        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target)));
+        const previous = previousRelease(list, o.version, target, updater, mine(appFor(f, target, apps)));
         return previous ? [{ release: previous.release.tag_name, file: previous.asset }] : [];
       });
       const text = `${JSON.stringify(downloadBaseline(release, downloaded), null, 2)}\n`;

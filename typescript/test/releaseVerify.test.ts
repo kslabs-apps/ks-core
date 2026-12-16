@@ -11,7 +11,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -499,4 +499,22 @@ test("the self-test gate: the runner's exit code decides, and only a DEV install
   const o = { dir: folder({ "ks-app-v1.2.0.apk": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
   await assert.rejects(command("selftest", o), /--app and --required/);
   assert.match((await command("selftest", { ...o, app: "ks-app", required: "r.json" })).join(), /no desktop file to self-test/);
+
+  const appsList = [
+    { name: "KS App Server", "file-infix": "server", "mac-module": ":desktop:mac", "windows-module": ":desktop:windows", "bundle-id": "com.ks.app", "self-test": true, "self-test-app": "ks-server", "self-test-required": "server/req.json" },
+    { name: "KS App", "file-infix": "", "mac-module": ":desktop:mac:client", "windows-module": ":desktop:windows:client", "bundle-id": "com.ks.app.client" },
+  ];
+  const files = [
+    { f: "ks-app-dev-1.2.0-dev+abc1234-server-macos-arm64.dmg", target: { kind: "dmg", platform: "macos-arm64" } },
+    { f: "ks-app-dev-1.2.0-dev+abc1234-macos-arm64.dmg", target: { kind: "dmg", platform: "macos-arm64" } },
+  ];
+  const picked = selfTestTargets(files, appsList, { app: "ks-app", required: "r.json", only: "macos-arm64" });
+  assert.deepEqual(picked.problems, []);
+  assert.equal(picked.targets.length, 1);
+  assert.equal(picked.targets[0].f, "ks-app-dev-1.2.0-dev+abc1234-server-macos-arm64.dmg");
+  assert.equal(picked.targets[0].opts.app, "ks-server");
+  assert.equal(picked.targets[0].opts.required, "server/req.json");
+  const missingServer = selfTestTargets([files[1]], appsList, { app: "ks-app", required: "r.json", only: "macos-arm64" });
+  assert.match(missingServer.problems.join(), /no desktop file to self-test/);
+  assert.match((await command("selftest", { dir: folder({ "ks-app-dev-1.2.0-dev+abc1234-macos-arm64.dmg": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0", only: "macos-arm64", app: "ks-app", required: "r.json", apps: JSON.stringify(appsList) })).join(), /no desktop file to self-test/);
 });

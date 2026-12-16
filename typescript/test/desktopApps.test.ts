@@ -48,6 +48,13 @@ test("desktop-apps is checked, with every reason it is wrong", () => {
   bad([server, { ...client, name: "KS App DEV" }], /adds " DEV" itself/);
   bad([server, { ...client, former: true }], /only one app can be "former"/);
   bad([server, { ...client, "renamed-from": "X" }], /belongs to the former app/);
+  bad([server, { ...client, "self-test": "yes" }], /"self-test" is true or false/);
+  bad([server, { ...client, "self-test-app": "ks-client" }], /belongs to a self-tested app/);
+  bad([server, { ...client, "self-test-required": "req.json" }], /belongs to a self-tested app/);
+  bad([server, { ...client, "self-test": true, "self-test-app": "KS_App" }], /self-test-app/);
+  bad([server, { ...client, "self-test": true, "self-test-required": " " }], /self-test-required cannot be empty/);
+  const withSelfTest = parseApps(JSON.stringify([{ ...server, "self-test": true, "self-test-app": "ks-app-server", "self-test-required": "server/req.json" }, client]));
+  assert.equal(withSelfTest[0]["self-test"], true);
   bad([server, { ...client, stem: "x" }], /unknown field "stem"/);
   const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../tools/desktop-apps.mjs", import.meta.url)), input], { encoding: "utf8" });
   assert.equal(cli.status, 0, cli.stderr);
