@@ -32,8 +32,8 @@ export function branchProblems(get, branch) {
   } catch (e) { return [unreadable(`the rules of ${branch}`, e)]; }
   const bypass = (id) => {
     try {
-      const actors = get(`rulesets/${id}`).bypass_actors;
-      if (!actors) return "";
+      const actors = get(`rulesets/${id}`)?.bypass_actors;
+      if (!Array.isArray(actors)) return unreadable(`who may bypass it (ruleset ${id})`, new Error("GitHub does not show it to this token"));
       return actors.length ? `someone may bypass it (ruleset ${id})` : "";
     } catch (e) { return unreadable(`who may bypass it (ruleset ${id})`, e); }
   };
