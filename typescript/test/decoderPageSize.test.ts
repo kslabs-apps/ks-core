@@ -9,5 +9,5 @@ test("the Android decoder library is linked for 16 KB memory pages, and every na
   const linked = /if\(([^\n]*)\)\s*target_link_options\(ffmpegJNI PRIVATE "-Wl,-z,max-page-size=16384"\)/.exec(decoder("src/main/cpp/CMakeLists.txt"));
   assert.ok(linked, "the linker option is missing");
   for (const abi of ["arm64-v8a", "x86_64"]) assert.ok(linked[1].includes(`"${abi}"`), `${abi} is left out`);
-  assert.match(decoder("build.gradle.kts"), /startsWith\("buildCMake"\) \}\.configureEach \{ finalizedBy\(checkPageSize\) \}/);
+  assert.match(decoder("build.gradle.kts"), /name == "merge\$\{name\}NativeLibs" \}\.configureEach \{ finalizedBy\(check\) \}/);
 });

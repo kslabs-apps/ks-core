@@ -1,6 +1,7 @@
 // FFmpeg's AC-3 and E-AC-3 decoders for the phone and Google TV apps (specs/plan-audio-codecs.md,
 // specs/licences.md). Media3's FFmpeg extension, ported to Kotlin, around FFmpeg built here from
 // the pinned release by build-ffmpeg.sh. LGPL 2.1.
+import com.android.build.api.artifact.SingleArtifact
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -75,7 +76,7 @@ tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("bui
 // issue: KU-080
 /** Fails when a 64-bit library could not be loaded by a phone with 16 KB memory pages: every LOAD segment needs that alignment. */
 abstract class CheckPageSize : DefaultTask() {
-    @get:Internal abstract val libraries: DirectoryProperty
+    @get:InputDirectory abstract val libraries: DirectoryProperty
 
     @TaskAction
     fun checkAlignment() {
@@ -90,9 +91,12 @@ abstract class CheckPageSize : DefaultTask() {
         }
     }
 }
-val checkPageSize = tasks.register<CheckPageSize>("checkPageSize") {
-    description = "The 64-bit decoder libraries load on phones with 16 KB memory pages."
-    libraries = layout.buildDirectory.dir("intermediates/cxx")
+// Each variant's own libraries, as they go into the app: one left by an earlier build of another variant is not looked at.
+androidComponents.onVariants { variant ->
+    val name = variant.name.replaceFirstChar(Char::uppercase)
+    val check = tasks.register<CheckPageSize>("checkPageSize$name") {
+        description = "The 64-bit decoder libraries of ${variant.name} load on phones with 16 KB memory pages."
+        libraries = variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS)
+    }
+    tasks.matching { it.name == "merge${name}NativeLibs" }.configureEach { finalizedBy(check) }
 }
-tasks.matching { it.name.startsWith("buildCMake") }.configureEach { finalizedBy(checkPageSize) }
-checkPageSize { mustRunAfter(tasks.matching { it.name.startsWith("buildCMake") }) }
