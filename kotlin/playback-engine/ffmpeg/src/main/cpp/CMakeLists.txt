@@ -23,3 +23,8 @@ target_link_options(ffmpegJNI PRIVATE "-Wl,--gc-sections" "-Wl,--exclude-libs,AL
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(ffmpegJNI PRIVATE "-Wl,-Bsymbolic")
 endif()
+
+# Phones with 16 KB memory pages load a 64-bit library only when its segments are aligned to them (KU-080).
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
+    target_link_options(ffmpegJNI PRIVATE "-Wl,-z,max-page-size=16384")
+endif()
