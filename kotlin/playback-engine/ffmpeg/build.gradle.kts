@@ -1,6 +1,10 @@
 // FFmpeg's AC-3 and E-AC-3 decoders for the phone and Google TV apps (specs/plan-audio-codecs.md,
 // specs/licences.md). Media3's FFmpeg extension, ported to Kotlin, around FFmpeg built here from
 // the pinned release by build-ffmpeg.sh. LGPL 2.1.
+import com.android.build.api.artifact.SingleArtifact
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -68,3 +72,31 @@ val buildFfmpeg = tasks.register<Exec>("buildFfmpeg") {
     }
 }
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(buildFfmpeg) }
+
+// issue: KU-080
+/** Fails when a 64-bit library could not be loaded by a phone with 16 KB memory pages: every LOAD segment needs that alignment. */
+abstract class CheckPageSize : DefaultTask() {
+    @get:InputDirectory abstract val libraries: DirectoryProperty
+
+    @TaskAction
+    fun checkAlignment() {
+        val files = libraries.get().asFile.walk().filter { it.name == "libffmpegJNI.so" && it.parentFile.name in setOf("arm64-v8a", "x86_64") }.toList()
+        check(files.isNotEmpty()) { "No built libffmpegJNI.so to check in ${libraries.get()}" }
+        for (file in files) {
+            val elf = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+            val headers = elf.getLong(32).toInt()
+            val size = elf.getShort(54).toInt()
+            val aligned = (0 until elf.getShort(56).toInt()).map { headers + it * size }.filter { elf.getInt(it) == 1 }.map { elf.getLong(it + 48) }
+            check(aligned.isNotEmpty() && aligned.all { it >= 16384 }) { "$file is not built for 16 KB memory pages: LOAD alignment $aligned" }
+        }
+    }
+}
+// Each variant's own libraries, as they go into the app: one left by an earlier build of another variant is not looked at.
+androidComponents.onVariants { variant ->
+    val name = variant.name.replaceFirstChar(Char::uppercase)
+    val check = tasks.register<CheckPageSize>("checkPageSize$name") {
+        description = "The 64-bit decoder libraries of ${variant.name} load on phones with 16 KB memory pages."
+        libraries = variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS)
+    }
+    tasks.matching { it.name == "merge${name}NativeLibs" }.configureEach { finalizedBy(check) }
+}

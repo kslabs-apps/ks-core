@@ -2,6 +2,12 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [0.32.2] - 2026-12-17
+
+### Fixed
+
+- **The video decoder of the Android apps loads on phones with 16 KB memory pages** (`KU-080`): its 64-bit libraries are aligned for them, and the build stops when they are not. JaiPlayer and Griha Hub use it.
+
 ## [0.32.1] - 2026-12-17
 
 ### Fixed

@@ -1,4 +1,5 @@
 # 2026-12-17
+* **Update**: [Issues](issues.md) (`v0.32.2`): fixed `KU-080` (the decoder library on phones with 16 KB memory pages).
 * **Update**: [Issues](issues.md) (`v0.32.1`): fixed `KU-079` (the pin check on `.` and a Cargo workspace member).
 
 # 2026-12-16
