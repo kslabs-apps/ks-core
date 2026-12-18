@@ -36,7 +36,6 @@ public class SharedAppUpdates(
     )
     override val state: StateFlow<UpdatesState> = flow.asStateFlow()
 
-    private val opened = AtomicBoolean()
     private val working = AtomicBoolean()
 
     /** "Not now" during a download: the next piece ends it. */
@@ -61,12 +60,12 @@ public class SharedAppUpdates(
     }
 
     /**
-     * The app was opened (its first screen is drawn). Only the first call of a process counts. With
-     * the switch on it asks once if a check is due; the pop-up comes only if the app is not busy, else
-     * at the next start.
+     * The app was opened and its first screen is drawn: at each start of the program and, on Android,
+     * each time its screen is opened anew (not after a rotation), because Android keeps the process.
+     * With the switch on it asks once if a check is due; the pop-up comes only if the app is not busy,
+     * else at the next start.
      */
     public fun onAppOpened() {
-        if (!opened.compareAndSet(false, true)) return
         work {
             AppUpdate.removeInstalledDownloads(system.downloadDir(), engine.currentVersion)
             rolledBack()

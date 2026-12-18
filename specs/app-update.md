@@ -94,13 +94,13 @@ val updates = SharedAppUpdates(
     DesktopUpdateInstall("com.ks.demo", version, File(cacheDir, "update"), DesktopInstaller("Demo", beforeQuit = ::save)), // or AndroidUpdateInstall(context)
     isBusy = { playing },
 )
-updates.onAppOpened()          // the first screen is drawn; only the first call of a process counts
+updates.onAppOpened()          // the first screen is drawn; on Android at each new opening, not after a rotation
 updates.onForeground()         // Android, onResume: goes on after "Install unknown apps"
 UpdatesSection(updates)        // in Settings
 UpdatePopup(updates, "Demo")   // at the root of the app
 ```
 
-- `UpdateStore` is the app's preferences: `update.auto`, `update.lastSuccess`, `update.lastAttempt`, `update.etag`, `update.found`, `update.showAtStart`. An app that had an updater before has other keys for its switch, so it starts off.
+- `UpdateStore` is the app's preferences: `update.automatic`, `update.lastSuccess`, `update.lastAttempt`, `update.etag`, `update.found`, `update.showAtStart`. The switch of an earlier updater (`update.auto`) is not read, so every app starts off.
 - One `SharedAppUpdates` per process. On Android it keeps no activity; each one calls `AndroidUpdateInstall.attach(this)` in `onCreate`.
 - **Mac apps** also call `UpdateConfirm.onStart()` and `confirmStartup()` ([keeping the previous app](#keeping-the-previous-app)).
 - **Android:** the permissions and the `FileProvider` are in the app's own manifest, and not in its Google Play build.

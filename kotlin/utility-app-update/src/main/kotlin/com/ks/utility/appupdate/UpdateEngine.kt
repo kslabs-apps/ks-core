@@ -171,7 +171,7 @@ class UpdateEngine(
         private const val MAX_SUMS_BYTES = 64 * 1024
 
         /** The store's keys. `update.auto` is the one earlier versions of the apps used: a choice made there stays. */
-        const val AUTOMATIC = "update.auto"
+        const val AUTOMATIC = "update.automatic"
         const val LAST_SUCCESS = "update.lastSuccess"
         const val LAST_ATTEMPT = "update.lastAttempt"
         const val ETAG = "update.etag"

@@ -154,7 +154,7 @@ class UpdateEngineTest {
     }
 
     @Test fun aChoiceMadeInAnEarlierVersionStays() {
-        values["update.auto"] = "true"
+        values["update.automatic"] = "true"
         assertTrue(engine().automatic)
     }
 
