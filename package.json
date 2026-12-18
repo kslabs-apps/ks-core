@@ -9,6 +9,7 @@
   "exports": {
     ".": "./typescript/src/index.ts",
     "./app-update": "./typescript/src/appUpdate.ts",
+    "./updates-section": "./typescript/src/updatesSection.ts",
     "./format": "./typescript/src/format.ts",
     "./lang": "./typescript/src/lang/index.ts",
     "./theme": "./typescript/src/theme.ts",

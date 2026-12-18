@@ -6,12 +6,12 @@ import type { Params } from "./lang/catalog.ts";
 
 /** The version of a build made from source without a tag. It never checks by itself. */
 export const DEV_VERSION = "0.0.0";
-/** The automatic check runs at most once in this time (ms). */
-export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** The automatic check waits this long after start-up (ms). */
-export const STARTUP_DELAY_MS = 10 * 1000;
-/** While the app runs, it asks `isCheckDue` again this often (ms). */
-export const RECHECK_EVERY_MS = 60 * 60 * 1000;
+/** After a successful check (`200` or `304`) the automatic check waits this long (ms). */
+export const CHECK_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
+/** After a failed check (offline, timeout, 5xx, bad body) the automatic check waits this long (ms). */
+export const FAILURE_BACKOFF_MS = 24 * 60 * 60 * 1000;
+/** The most of the update manifest the app should read (bytes); the Tauri apps read it in Rust. */
+export const MANIFEST_MAX_BYTES = 64 * 1024;
 /** The most of the response body the app should read. */
 export const MAX_RESPONSE_BYTES = 1 << 20;
 
@@ -51,14 +51,27 @@ export function isNewerVersion(candidate: unknown, current: unknown): boolean {
 }
 
 /**
- * The automatic check should run now: the switch is on, the build has a real version, and no
- * check ran in the last day. A last check in the future (clock set back) counts as due.
- * `lastCheck` and `now` are milliseconds since 1970 (`Date.now()`); null when never checked.
+ * The automatic check should run now (once, when the app is opened): the switch is on, the build
+ * has a real version, at least `CHECK_INTERVAL_MS` has passed since the last success and at least
+ * `FAILURE_BACKOFF_MS` since the last attempt. A time in the future (clock set back) counts as
+ * passed. Times are milliseconds since 1970 (`Date.now()`); null when there was none.
  */
-export function isCheckDue(enabled: boolean, current: string, lastCheck: number | null, now: number): boolean {
+export function isCheckDueAfter(
+  enabled: boolean,
+  current: string,
+  lastSuccess: number | null,
+  lastAttempt: number | null,
+  now: number,
+): boolean {
   if (!enabled || parseVersion(current) === null || isDevVersion(current)) return false;
-  if (lastCheck === null || !Number.isFinite(lastCheck)) return true;
-  return now < lastCheck || now - lastCheck >= CHECK_INTERVAL_MS;
+  const passed = (last: number | null, wait: number) =>
+    last === null || !Number.isFinite(last) || now < last || now - last >= wait;
+  return passed(lastSuccess, CHECK_INTERVAL_MS) && passed(lastAttempt, FAILURE_BACKOFF_MS);
+}
+
+/** `isCheckDueAfter` for a caller that keeps one time only: it counts as the last success and the last attempt. */
+export function isCheckDue(enabled: boolean, current: string, lastCheck: number | null, now: number): boolean {
+  return isCheckDueAfter(enabled, current, lastCheck, lastCheck, now);
 }
 
 /** A GitHub repository. */

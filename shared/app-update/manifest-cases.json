@@ -1,0 +1,1186 @@
+{
+ "about": "What an app reads out of updates.json (specs/app-update.md, D67). Run by the Kotlin and Rust tests: the same answer in both.",
+ "cases": [
+  {
+   "name": "a newer version",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": [
+     "Sound",
+     "A token home"
+    ]
+   }
+  },
+  {
+   "name": "the same version",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.18.0",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "upToDate"
+   }
+  },
+  {
+   "name": "an older version",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.19.0",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "upToDate"
+   }
+  },
+  {
+   "name": "a DEV build is never offered a production file",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1-dev+abc1234",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "upToDate"
+   }
+  },
+  {
+   "name": "a build from source is never offered a file",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "0.0.0",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "upToDate"
+   }
+  },
+  {
+   "name": "the platform's own tag",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "mac-v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "mac-v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": [
+     "Sound",
+     "A token home"
+    ]
+   }
+  },
+  {
+   "name": "another platform's tag",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "windows-v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "the tag's version differs from the version",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.17.9",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "the platform's summary wins over the app's",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "summary": [
+         "Mac only"
+        ]
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": [
+     "Mac only"
+    ]
+   }
+  },
+  {
+   "name": "no checksum hint",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": [
+     "Sound",
+     "A token home"
+    ]
+   }
+  },
+  {
+   "name": "a checksum that is none",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "xyz"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a file for another system",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0.apk",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a slash",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "a/ks-demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a backslash",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "a\\ks-demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with two dots",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "..ks-demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a question mark",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks?demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a hash",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks#demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a percent sign",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks%2Fdemo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a control character",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks\ndemo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a space at the end",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo.dmg ",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with a space at the start",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": " ks-demo.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with nothing",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an asset name with 201 characters",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a tag with a slash",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0/x",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a tag with two dots",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "..v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a tag with a space",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0 ",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a tag with a question mark",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0?x",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a tag with nothing",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "another schema",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 2,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "an app that is not listed",
+   "app": "other",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a part that is not listed",
+   "app": "demo",
+   "part": "server",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a platform that is not listed",
+   "app": "demo",
+   "part": "app",
+   "platform": "windows",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a version that is none",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "newest",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "Sound",
+       "A token home"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a list instead of an object",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": [],
+   "expect": {
+    "result": "couldNotCheck"
+   }
+  },
+  {
+   "name": "a summary is cut to 5 items, without control characters",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": [
+       "a\u0007b",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ]
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": [
+     "ab",
+     "2",
+     "3",
+     "4",
+     "5"
+    ]
+   }
+  },
+  {
+   "name": "a summary that is no list is left out",
+   "app": "demo",
+   "part": "app",
+   "platform": "macos",
+   "current": "1.17.1",
+   "manifest": {
+    "schema": 1,
+    "generated": "2026-12-18T09:00:00Z",
+    "apps": {
+     "demo": {
+      "app": {
+       "macos": {
+        "version": "1.18.0",
+        "tag": "v1.18.0",
+        "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": "<b>x</b>"
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.18.0",
+    "tag": "v1.18.0",
+    "asset": "ks-demo-v1.18.0-macos-arm64.dmg",
+    "summary": []
+   }
+  },
+  {
+   "name": "an app with two programs: the client",
+   "app": "griha-hub",
+   "part": "client",
+   "platform": "windows",
+   "current": "1.11.0",
+   "manifest": {
+    "schema": 1,
+    "apps": {
+     "griha-hub": {
+      "client": {
+       "windows": {
+        "version": "1.12.0",
+        "tag": "v1.12.0",
+        "asset": "ks-streamflix-v1.12.0-windows-x64.msi",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "server": {
+       "windows": {
+        "version": "1.12.1",
+        "tag": "v1.12.1",
+        "asset": "ks-streamflix-v1.12.1-server-windows-x64.msi",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": []
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.12.0",
+    "tag": "v1.12.0",
+    "asset": "ks-streamflix-v1.12.0-windows-x64.msi",
+    "summary": []
+   }
+  },
+  {
+   "name": "an app with two programs: the server",
+   "app": "griha-hub",
+   "part": "server",
+   "platform": "windows",
+   "current": "1.11.0",
+   "manifest": {
+    "schema": 1,
+    "apps": {
+     "griha-hub": {
+      "client": {
+       "windows": {
+        "version": "1.12.0",
+        "tag": "v1.12.0",
+        "asset": "ks-streamflix-v1.12.0-windows-x64.msi",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "server": {
+       "windows": {
+        "version": "1.12.1",
+        "tag": "v1.12.1",
+        "asset": "ks-streamflix-v1.12.1-server-windows-x64.msi",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+       }
+      },
+      "summary": []
+     }
+    }
+   },
+   "expect": {
+    "result": "available",
+    "version": "1.12.1",
+    "tag": "v1.12.1",
+    "asset": "ks-streamflix-v1.12.1-server-windows-x64.msi",
+    "summary": []
+   }
+  }
+ ]
+}

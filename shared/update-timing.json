@@ -1,0 +1,17 @@
+{
+  "about": "Timing of the in-app update check (specs/app-update.md, D67). The Kotlin, TypeScript and Rust tests each read this file and fail when their constants differ.",
+  "checkIntervalMs": 259200000,
+  "failureBackoffMs": 86400000,
+  "manifestMaxBytes": 65536,
+  "cases": [
+    { "name": "the switch is off", "enabled": false, "current": "1.0.0", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": false },
+    { "name": "never checked", "enabled": true, "current": "1.0.0", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": true },
+    { "name": "a build from source", "enabled": true, "current": "0.0.0", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": false },
+    { "name": "a DEV build", "enabled": true, "current": "1.2.0-dev+abc1234", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": false },
+    { "name": "checked just under 3 days ago", "enabled": true, "current": "1.0.0", "lastSuccess": 999740800001, "lastAttempt": 999740800001, "now": 1000000000000, "due": false },
+    { "name": "checked 3 days ago", "enabled": true, "current": "1.0.0", "lastSuccess": 999740800000, "lastAttempt": 999740800000, "now": 1000000000000, "due": true },
+    { "name": "failed just under a day ago, never a success", "enabled": true, "current": "1.0.0", "lastSuccess": null, "lastAttempt": 999913600001, "now": 1000000000000, "due": false },
+    { "name": "failed a day ago, last success 4 days ago", "enabled": true, "current": "1.0.0", "lastSuccess": 999654400000, "lastAttempt": 999913600000, "now": 1000000000000, "due": true },
+    { "name": "the clock was set back", "enabled": true, "current": "1.0.0", "lastSuccess": 1000000000001, "lastAttempt": 1000000000001, "now": 1000000000000, "due": true }
+  ]
+}

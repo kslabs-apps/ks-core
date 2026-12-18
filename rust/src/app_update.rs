@@ -4,12 +4,14 @@
 //! hands the response body to [`evaluate`]; this module reads it, compares versions, picks
 //! the installer for the platform and keeps only files GitHub lists a SHA-256 for.
 //!
-//! Also here: when the daily check is due ([`check_due`]), and the version rules
+//! Also here: when the automatic check is due ([`check_due_after`]), the manifest reader
+//! ([`manifest`], D67: one small `updates.json` instead of the releases API), and the version rules
 //! ([`parse_version`], [`is_newer`], [`DEV_VERSION`]). Verify the download with
 //! [`crate::sha256`].
 
 pub mod confirm;
 mod json;
+pub mod manifest;
 pub mod install;
 #[cfg(feature = "signed-update")]
 pub mod signature;
@@ -20,12 +22,12 @@ use json::Json;
 
 /// The version of a build made from source without a tag. It never checks by itself.
 pub const DEV_VERSION: &str = "0.0.0";
-/// The automatic check runs at most once in this time.
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// The automatic check waits this long after start-up, so it never slows the start.
-pub const STARTUP_DELAY: Duration = Duration::from_secs(10);
-/// While the app runs, it asks [`check_due`] again this often.
-pub const RECHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// After a successful check (`200` or `304`) the automatic check waits this long.
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+/// After a failed check (offline, timeout, 5xx, bad body) the automatic check waits this long.
+pub const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
+/// The most of the manifest the app should read; a bigger body is "Couldn't check".
+pub const MANIFEST_MAX_BYTES: usize = 64 * 1024;
 /// The most of the response body the app should read; a release is far smaller.
 pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
@@ -106,20 +108,31 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
-/// The automatic check should run now: the switch is on, the build has a real version, and
-/// no check ran in the last [`CHECK_INTERVAL`]. A last check in the future (clock set back)
-/// counts as due, so a wrong date never stops checks for good.
-pub fn check_due(enabled: bool, current: &str, last_check: Option<SystemTime>, now: SystemTime) -> bool {
+/// The automatic check should run now (once, when the app is opened): the switch is on, the
+/// build has a real version, at least [`CHECK_INTERVAL`] has passed since the last success and
+/// at least [`FAILURE_BACKOFF`] since the last attempt. A time in the future (clock set back)
+/// counts as passed, so a wrong date never stops checks for good.
+pub fn check_due_after(
+    enabled: bool,
+    current: &str,
+    last_success: Option<SystemTime>,
+    last_attempt: Option<SystemTime>,
+    now: SystemTime,
+) -> bool {
     if !enabled || parse_version(current).is_none() || is_dev_version(current) {
         return false;
     }
-    match last_check {
+    let passed = |last: Option<SystemTime>, wait: Duration| match last {
         None => true,
-        Some(last) => match now.duration_since(last) {
-            Ok(elapsed) => elapsed >= CHECK_INTERVAL,
-            Err(_) => true,
-        },
-    }
+        Some(last) => now.duration_since(last).map_or(true, |elapsed| elapsed >= wait),
+    };
+    passed(last_success, CHECK_INTERVAL) && passed(last_attempt, FAILURE_BACKOFF)
+}
+
+/// [`check_due_after`] for a caller that keeps one time only: it counts as both the last
+/// success and the last attempt.
+pub fn check_due(enabled: bool, current: &str, last_check: Option<SystemTime>, now: SystemTime) -> bool {
+    check_due_after(enabled, current, last_check, last_check, now)
 }
 
 /// A GitHub repository, `owner/name`.
@@ -538,6 +551,46 @@ mod tests {
         assert!(!check_due(true, "1.11.3-dev+abc1234", None, SystemTime::now()), "a DEV build never checks");
     }
 
+    fn fixture(path: &str) -> Json {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+        Json::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    fn millis(v: Option<&Json>) -> Option<SystemTime> {
+        v.and_then(Json::as_u64).map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn timing_equals_the_shared_fixture() {
+        let f = fixture("shared/update-timing.json");
+        let ms = |k: &str| f.get(k).and_then(Json::as_u64).unwrap_or_else(|| panic!("{k}"));
+        assert_eq!(CHECK_INTERVAL.as_millis() as u64, ms("checkIntervalMs"));
+        assert_eq!(FAILURE_BACKOFF.as_millis() as u64, ms("failureBackoffMs"));
+        assert_eq!(MANIFEST_MAX_BYTES as u64, ms("manifestMaxBytes"));
+        let cases = f.get("cases").and_then(Json::as_array).unwrap();
+        assert!(cases.len() >= 9);
+        for c in cases {
+            let name = c.get("name").and_then(Json::as_str).unwrap();
+            let enabled = matches!(c.get("enabled"), Some(Json::Bool(true)));
+            let due = matches!(c.get("due"), Some(Json::Bool(true)));
+            let current = c.get("current").and_then(Json::as_str).unwrap();
+            let now = millis(c.get("now")).unwrap();
+            let got = check_due_after(enabled, current, millis(c.get("lastSuccess")), millis(c.get("lastAttempt")), now);
+            assert_eq!(got, due, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failure_waits_a_day_not_three() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        let ago = |d: Duration| Some(now - d);
+        let day = FAILURE_BACKOFF;
+        assert!(!check_due_after(true, "1.0.0", None, ago(day - Duration::from_secs(1)), now));
+        assert!(check_due_after(true, "1.0.0", None, ago(day), now));
+        assert!(!check_due_after(true, "1.0.0", ago(day), ago(Duration::from_secs(5)), now), "a fresh success");
+        assert!(!check_due_after(true, "1.0.0", ago(CHECK_INTERVAL), ago(Duration::from_secs(5)), now), "just tried");
+    }
+
     #[test]
     fn daily_check() {
         let now = SystemTime::now();
@@ -547,6 +600,7 @@ mod tests {
         assert!(!check_due(true, "unknown", None, now));
         assert!(!check_due(true, "1.0.0", Some(now - Duration::from_secs(60)), now));
         assert!(check_due(true, "1.0.0", Some(now - CHECK_INTERVAL), now));
+        assert!(!check_due(true, "1.0.0", Some(now - FAILURE_BACKOFF), now), "a day is not three");
         assert!(check_due(true, "1.0.0", Some(now + Duration::from_secs(3600)), now), "clock set back");
     }
 

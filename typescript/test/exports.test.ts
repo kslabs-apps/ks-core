@@ -10,7 +10,7 @@ test("each helper has its own subpath, and the root export holds them all", asyn
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.sideEffects, false);
   const seen = new Set<string>();
-  for (const sub of ["app-update", "format", "lang", "theme"]) {
+  for (const sub of ["app-update", "format", "lang", "theme", "updates-section"]) {
     const helper: Record<string, unknown> = await import(`ks-utility/${sub}`);
     assert.ok(Object.keys(helper).length > 0, sub);
     for (const [name, value] of Object.entries(helper)) {

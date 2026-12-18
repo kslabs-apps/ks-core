@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CHECK_INTERVAL_MS,
+  FAILURE_BACKOFF_MS,
+  MANIFEST_MAX_BYTES,
+  isCheckDueAfter,
   createUpdateStore,
   evaluateRelease,
   isCheckDue,
@@ -268,4 +271,23 @@ test("a signed in-place install: installing quits soon, a refusal changes nothin
   assert.equal(store.getState().phase, "opened");
   assert.deepEqual(store.getState().note, { key: "common.appUpdate.installing", params: { app: "KS App" } });
   assert.ok(!store.showBanner());
+});
+
+test("the timing equals the shared fixture", () => {
+  const f = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../shared/update-timing.json"), "utf8"));
+  assert.equal(CHECK_INTERVAL_MS, f.checkIntervalMs);
+  assert.equal(FAILURE_BACKOFF_MS, f.failureBackoffMs);
+  assert.equal(MANIFEST_MAX_BYTES, f.manifestMaxBytes);
+  assert.ok(f.cases.length >= 9);
+  for (const c of f.cases) {
+    assert.equal(isCheckDueAfter(c.enabled, c.current, c.lastSuccess, c.lastAttempt, c.now), c.due, c.name);
+  }
+});
+
+test("a failure waits a day, not three", () => {
+  const now = 10_000_000_000;
+  assert.ok(!isCheckDueAfter(true, "1.0.0", null, now - FAILURE_BACKOFF_MS + 1, now));
+  assert.ok(isCheckDueAfter(true, "1.0.0", null, now - FAILURE_BACKOFF_MS, now));
+  assert.ok(!isCheckDueAfter(true, "1.0.0", now - FAILURE_BACKOFF_MS, now - 5, now), "just tried");
+  assert.ok(!isCheckDue(true, "1.0.0", now - FAILURE_BACKOFF_MS, now), "a day is not three");
 });
