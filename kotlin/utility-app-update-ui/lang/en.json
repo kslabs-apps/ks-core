@@ -1,3 +1,4 @@
 {
-  "update.allowInstall": "To install the update, allow this app to install unknown apps. When you come back, the update goes on."
+  "update.allowInstall": "To install the update, allow this app to install unknown apps. When you come back, the update goes on.",
+  "update.devBuild": "Checked just now: DEV builds don't look for production versions. Install the next DEV build by hand."
 }

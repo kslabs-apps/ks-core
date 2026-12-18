@@ -43,13 +43,13 @@ import com.ks.utility.appupdate.ui.resources.common_app_update_available_short
 import com.ks.utility.appupdate.ui.resources.common_app_update_check_button
 import com.ks.utility.appupdate.ui.resources.common_app_update_checking
 import com.ks.utility.appupdate.ui.resources.common_app_update_could_not_check
-import com.ks.utility.appupdate.ui.resources.common_app_update_dev
 import com.ks.utility.appupdate.ui.resources.common_app_update_dismiss
 import com.ks.utility.appupdate.ui.resources.common_app_update_rolled_back
 import com.ks.utility.appupdate.ui.resources.common_app_update_store_hint
 import com.ks.utility.appupdate.ui.resources.common_app_update_title
 import com.ks.utility.appupdate.ui.resources.common_app_update_up_to_date_short
 import com.ks.utility.appupdate.ui.resources.common_app_update_version
+import com.ks.utility.appupdate.ui.resources.update_dev_build
 import org.jetbrains.compose.resources.stringResource
 
 /** Names of the controls, for an app's own tests. */
@@ -157,7 +157,7 @@ private fun sectionText(step: UpdateStep): String? = when (step) {
     UpdateStep.Checking -> stringResource(Res.string.common_app_update_checking)
     UpdateStep.UpToDate -> stringResource(Res.string.common_app_update_up_to_date_short)
     UpdateStep.CouldNotCheck -> stringResource(Res.string.common_app_update_could_not_check)
-    UpdateStep.DevBuild -> stringResource(Res.string.common_app_update_dev)
+    UpdateStep.DevBuild -> stringResource(Res.string.update_dev_build)
     else -> null // the pop-up shows the rest
 }
 
