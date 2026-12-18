@@ -78,7 +78,7 @@ test("the real graph: what each build ships, and what only its tests need", () =
   assert.deepEqual([...shipped.get("playback-ui")], ["playback-engine"]);
   assert.deepEqual([...shipped.get("playback-engine")], ["media-core"], "the sample host's use of utility is not shipped");
   assert.deepEqual([...closure("file-engine-android", shipped)].sort(), ["archive-engine", "file-engine"]);
-  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-applock-android"]);
+  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-app-update-ui", "utility-applock-android"]);
   assert.deepEqual([...shipped.get("utility-applock-android")], [], "the app lock stands alone");
 });
 

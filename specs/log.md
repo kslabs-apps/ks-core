@@ -1,3 +1,6 @@
+# 2026-12-19
+* **Update**: [App updates](app-update.md), [Dependencies](dependencies.md), [How apps use it](usage.md) and [ks-suite-check](suite-check.md) (D67, untagged): automatic checks off by default, every 3 days, from the KS Labs manifest; the pop-up; the new module `com.ks:utility-app-update-ui`.
+
 # 2026-12-17
 * **Update**: [Issues](issues.md) (`v0.32.2`): fixed `KU-080` (the decoder library on phones with 16 KB memory pages).
 * **Update**: [Issues](issues.md) (`v0.32.1`): fixed `KU-079` (the pin check on `.` and a Cargo workspace member).

@@ -2,6 +2,23 @@
 
 All notable changes to KS Utility. Versions follow [Semantic Versioning](https://semver.org/) and come from git tags.
 
+## [Unreleased]
+
+### Added
+
+- **One updater for every app (decision D67, `specs/app-update.md`):** the reader of the KS Labs manifest `updates.json` in Kotlin, Rust and TypeScript, with shared test cases; `UpdateEngine` (Kotlin), which asks, downloads and checks; and the new module `kotlin/utility-app-update-ui` with the Updates section, the pop-up, the offline section and the installers for Android, Google TV, macOS and Windows. `ks-utility/updates-section` is the same section for the Tauri apps.
+- **Signed updates on every Android version:** Kotlin checks Ed25519 itself where the platform cannot.
+
+### Changed
+
+- **An automatic check rests 3 days after an answer and 1 day after a failure** (`CHECK_INTERVAL`, the new `FAILURE_BACKOFF`), and runs only when the app is opened.
+- **On Windows the app has quit before its installer starts**, so no file is in use.
+- The privacy note (`common.appUpdate.autoHint`) names the KS Labs site and 3 days.
+
+### Removed
+
+- `STARTUP_DELAY` and `RECHECK_EVERY` in Kotlin, Rust and TypeScript: there is no check while an app runs. An app that still uses them moves to the shared updater in the same pull request as this version.
+
 ## [0.32.2] - 2026-12-17
 
 ### Fixed

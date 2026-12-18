@@ -5,6 +5,7 @@ KOTLIN_PATHS='^kotlin/(playback-ui|playback-engine)/|^kotlin/(utility(-[a-z]+)*|
 KOTLIN_CMDS=(
   "kotlin/playback-engine/gradlew -p kotlin -q --console=plain build checkKotlinAbi"
   "cd kotlin/playback-ui && ../playback-engine/gradlew -q --console=plain apiCheck check desktopTest assemble"
+  "cd kotlin/utility-app-update-ui && ../playback-engine/gradlew -q --console=plain apiCheck check desktopTest assemble"
   "cd kotlin/file-engine && ./gradlew -q --console=plain apiCheck test assemble"
   "cd kotlin/file-engine-android && ./gradlew -q --console=plain assemble lint"
   "cd kotlin/utility-applock-android && ./gradlew -q --console=plain assemble lint testDebugUnitTest assembleAndroidTest"

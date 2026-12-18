@@ -10,8 +10,8 @@ import kotlin.system.exitProcess
  * system's own installer or Finder does the rest, with the person watching.
  *
  * - **Windows:** marks the installer as downloaded from the internet (`Zone.Identifier`, zone 3,
- *   so SmartScreen checks it), starts it (`msiexec /i` for an `.msi`), calls [beforeQuit] and quits
- *   at once (`common.appUpdate.openedWindows` is shown by the installer's own window).
+ *   so SmartScreen checks it), calls [beforeQuit] and quits at once; the installer (`msiexec /i` for an
+ *   `.msi`) starts when this process has ended, so no file it replaces is locked ([windowsCommandAfterQuit]).
  * - **macOS:** quarantines the disk image as a browser download would (so Gatekeeper checks it),
  *   opens it, and returns [Opened.MAC] so the app shows `common.appUpdate.openedMacCloses`; after
  *   [quitAfterMs] it calls [beforeQuit] and quits, because Finder cannot replace a running app.
@@ -199,7 +199,7 @@ class DesktopInstaller(
         if (windows) {
             require(name.endsWith(".msi") || name.endsWith(".exe")) { "not a Windows installer: ${file.name}" }
             markFromInternet(file)
-            run(windowsCommand(file), false)
+            run(windowsCommandAfterQuit(file, ProcessHandle.current().pid()), false)
             beforeQuit()
             exit()
             return Opened.WINDOWS
@@ -235,6 +235,24 @@ class DesktopInstaller(
         /** The command that starts a Windows installer. */
         fun windowsCommand(file: File): List<String> =
             if (file.name.endsWith(".msi", ignoreCase = true)) listOf("msiexec", "/i", file.path) else listOf(file.path)
+
+        /**
+         * Starts the installer once the process [pid] (this app) has ended, so that no file of the app is
+         * locked when it is replaced (decision D67); after 30 s it starts anyway. The installer opens with
+         * its own window; Windows' own PowerShell does the waiting, with no script file.
+         */
+        fun windowsCommandAfterQuit(file: File, pid: Long): List<String> {
+            val path = "'" + file.path.replace("'", "''") + "'"
+            val start = if (file.name.endsWith(".msi", ignoreCase = true)) {
+                "Start-Process -FilePath msiexec.exe -ArgumentList @('/i', ([char]34 + $path + [char]34))"
+            } else {
+                "Start-Process -FilePath $path"
+            }
+            return listOf(
+                "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+                "Wait-Process -Id $pid -Timeout 30 -ErrorAction SilentlyContinue; $start",
+            )
+        }
 
         /** The `com.apple.quarantine` value of a download: flags 0081, no time, the app as the downloader. */
         fun quarantineValue(appName: String): String = "0081;00000000;${appName.replace(";", " ")};"

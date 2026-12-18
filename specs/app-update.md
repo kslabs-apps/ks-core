@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: App updates
-description: How every KS-Suite app finds a newer version of itself on GitHub, shows it in an "App updates" section, and installs it on each platform, with the shared helpers in Kotlin, Rust and TypeScript.
+description: How every KS-Suite app finds a newer version of itself on GitHub, shows it in an "Updates" section and a pop-up, and installs it on each platform, with the shared helpers in Kotlin, Rust and TypeScript.
 tags: [update, github, release, checksum, settings, android, macos, windows, chrome-extension]
 ---
 
@@ -12,17 +12,28 @@ Every KS-Suite app tells the user when a newer version of itself is out and, whe
 ## Shared behaviour
 
 ### When it checks
-- **On demand:** when the user presses **Check for updates**.
-- **Automatically**, while **Check for updates automatically** is on (on by default): 10 s after start-up, then again every hour while the app runs, each time only if the check is due (`isCheckDue` / `check_due`): the build has a real version, and no check ran in the last 24 hours. A last check in the future (clock set back) counts as due. Android and TV apps also ask when they come back to the foreground.
-- The app saves the time of the last check that got a response from GitHub (in its own settings, any format). A request that failed for lack of network is not recorded, so the next start or hour tries again.
-- **Never by itself for a build from source** (`0.0.0`, `DEV_VERSION`). The button still works there and reports what it finds.
-- A failed automatic check is only logged; the user sees errors only from the button.
+Decision D67 (2026-12-18), from `v0.33.0`:
+- **On demand:** when the user presses **Check for updates**. This ignores both timers below.
+- **Automatically**, only while **Check for updates automatically** is on. It is **off by default**: until then the app makes no update request at all. With it on, the app asks once when it is opened, if a check is due: the build has a real version, the last check that got an answer (`200` or `304`) is 3 days old, and the last attempt of any kind is 1 day old (`isCheckDue` with `lastSuccess` and `lastAttempt`, Rust `check_due_after`, TypeScript `isCheckDueAfter`). A time in the future (clock set back) counts as past. At most one request per start; no timer while the app runs, no retry.
+- The numbers are in `shared/update-timing.json`; a test in each language fails when its constants differ.
+- **Never by itself for a build from source** (`0.0.0`, `DEV_VERSION`) or a DEV build.
+- A failed automatic check is silent; the user sees errors only from the button.
 
-### What it sends
-- One request: `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` (`latestReleaseApiUrl`), unauthenticated, with only the headers from `requestHeaders`: `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, and `User-Agent: <repo name>` (GitHub requires one; a browser sets its own). No token, cookie, device or user identifier, and nothing about the app's data.
-- Read at most 1 MiB of the response (`MAX_RESPONSE_BYTES`). A non-200 answer (including 404 for "no release yet" and 403/429 rate limits) is an error for the button and silence for the automatic check.
-- KS Utility itself never opens a connection ([Rules](rules.md)): the app makes the request with its own HTTP client and passes the body to `evaluate`.
-- **Privacy note the app must show**, next to the switch: "Once a day, the app asks GitHub whether a newer version is out. Nothing else is sent." (`common.appUpdate.autoHint`). An app whose privacy promise is "no network unless the user asks" names this request as its one exception in its own spec and first-run text. An app whose rules forbid all network access (`ks-vault`, `ks-expense-manager`: no `INTERNET` permission) has no check at all: its App updates section shows the version and **Get the new version** (`common.appUpdate.getButton`), which opens `releasePageUrl` in the user's browser, so the browser makes the request, not the app.
+### What it asks
+1. `GET https://kslabs-apps.github.io/updates.json` ([the manifest](#the-manifest)), with `If-None-Match` and the saved ETag. `304` means nothing changed: the saved entry answers.
+2. **Only after a press of the button**, when that fails: one request to GitHub's Releases API, `GET https://api.github.com/repos/<owner>/<repo>/releases?per_page=30` (`releasesApiUrl`) with the headers of `requestHeaders`, at most 1 MiB (`MAX_RESPONSE_BYTES`).
+
+No token, cookie, device or user identifier, and nothing about the app's data. `utility-app-update`, the Rust crate and the TypeScript package never open a connection ([Rules](rules.md)); the app's HTTP client does, or `utility-app-update-ui` for a Compose app.
+- **Privacy note the app must show**, next to the switch: `common.appUpdate.autoHint`. An app whose privacy promise is "no network unless the user asks" names this request in its own spec and first-run text.
+- **An app that never goes online** (Kavach Vault, Dhan Khata: no `INTERNET` permission) has no check: its section shows the version, and **Check for updates** opens its place on the KS Labs site in the user's browser.
+- **A Google Play build** has no Updates section; Play updates it.
+
+### The manifest
+`updates.json` is generated by the suite's site from the same release data as its landing page. It is not signed: at worst a changed manifest announces a version whose install then fails, because every file is checked against the release's signed list.
+- `apps.<app>.<part>.<platform>` is `{version, tag, asset, sha256}`. The part is `app`, or a program's name in an app with two (`client`, `server`). Platforms: `android`, `google-tv`, `macos`, `windows`; no `chrome`.
+- `summary` (1 to 5 plain lines, at most 400 characters) and `notesUrl` stand at the app, or in the platform's entry when the platforms have different versions; the entry is read first.
+- Readers: Kotlin `UpdateManifest`, Rust `app_update::manifest`, TypeScript `appUpdate.ts`. All three pass `shared/app-update/manifest-cases.json`.
+- A body over 64 KB, an unreadable one, or a tag or file name that is not one safe path segment, or a tag that is not this version for this platform, is "Couldn't check". The client builds every download address itself from the repository, the tag and the file name.
 
 ### Versions
 - A version is `vMAJOR.MINOR.PATCH`: one to four numeric parts, optional leading `v`, nothing else (`1.2.3-beta` is not a version; such a tag is ignored). Parts compare as numbers, a missing part counts as zero (`1.0` equals `1.0.0`).
@@ -61,29 +72,54 @@ An asset is used only when all hold; anything else is dropped before matching:
 
 After downloading, the app computes the SHA-256 of the file (`Sha256` / `sha256_file` / `sha256Hex`) and compares it with the asset's (`sha256Matches`). On a mismatch it deletes the file, opens nothing, and says so (`common.appUpdate.damaged`). Downloads go to the app's own data or cache folder, in a subfolder emptied before each download.
 
-## The "App updates" section
-Every app's settings has an **App updates** section, as in `ks-download-manager`:
+## The Updates section and the pop-up
+The same on every platform, in English and Hindi (`common.appUpdate.*`). Settings has **Updates**:
 
-1. "This is version X." (`common.appUpdate.current`), or for `0.0.0` "This copy was built from source…" (`common.appUpdate.dev`).
-2. The switch **Check for updates automatically** (`common.appUpdate.auto`) with the privacy note under it (`common.appUpdate.autoHint`).
-3. The **Check for updates** button (`common.appUpdate.checkButton`) and a status line beside it: "Checking…", "You have the newest version (X).", "Version X is available.", "Version X has no installer for this system yet." or the error.
-4. When an update is found: **Download and install (size)** (`common.appUpdate.installButton`, size formatted with `formatBytes`), then the downloading line and the platform's "opened" text. Where the app cannot install itself (Chrome extension), **Get the new version** (`common.appUpdate.getButton`) opens `releasePageUrl` instead.
+1. "Version X" (`version`), and after a Mac update that was put back, "Version X could not start, so the previous version was kept." (`rolledBack`) until it is dismissed.
+2. The switch **Check for updates automatically** (`auto`), off by default, with the privacy note (`autoHint`).
+3. **Check for updates** (`checkButton`) and its answer: "Checking…", "Up to date", "Couldn't check", or "Update available (vX)". The last stays until the update is installed and opens the pop-up.
 
-The app may also show a bar or notice outside settings when the automatic check finds an update ("Version X is available." with the install button and **Later**, `common.appUpdate.later`); **Later** hides it for that version only.
+**The pop-up:** "Version X is available", the summary as plain text (never HTML), **Release notes** (opens the release's page; not on a TV), **Not now** and **Install**.
+- The focus starts on **Not now**, so a stray press of a remote never installs.
+- After an automatic check it comes once, right after the start, and never during playback, a game or a running task: then it waits for the next start. After a press of the button it always comes.
+- **Not now** is quiet until the next automatic check, and ends a download in progress. There is no "Skip this version".
+- **Install** downloads `SHA256SUMS`, `SHA256SUMS.sig` and the file, checks the signature, then the file's SHA-256 against the signed list, and only then installs. Any failure installs nothing and says why.
 
-All texts are in the shared catalogue under `common.appUpdate.*` (English and Hindi, [Hindi style guide](hindi-style.md)); an app adds only what is its own.
+### The shared updater
+**Compose apps** (Android, Google TV, macOS, Windows) take all of it from `com.ks:utility-app-update-ui` (`includeBuild("ks-utility/kotlin/utility-app-update-ui")`):
+
+```kotlin
+val updates = SharedAppUpdates(
+    UpdateEngine(GitHubRepo.parse("kslabs-apps/demo")!!, app = "demo", platform = platform, currentVersion = version, store = store, http = HttpsUpdates()),
+    DesktopUpdateInstall("com.ks.demo", version, File(cacheDir, "update"), DesktopInstaller("Demo", beforeQuit = ::save)), // or AndroidUpdateInstall(context)
+    isBusy = { playing },
+)
+updates.onAppOpened()          // the first screen is drawn; only the first call of a process counts
+updates.onForeground()         // Android, onResume: goes on after "Install unknown apps"
+UpdatesSection(updates)        // in Settings
+UpdatePopup(updates, "Demo")   // at the root of the app
+```
+
+- `UpdateStore` is the app's preferences: `update.auto`, `update.lastSuccess`, `update.lastAttempt`, `update.etag`, `update.found`, `update.showAtStart`. An app that had an updater before has other keys for its switch, so it starts off.
+- One `SharedAppUpdates` per process. On Android it keeps no activity; each one calls `AndroidUpdateInstall.attach(this)` in `onCreate`.
+- **Mac apps** also call `UpdateConfirm.onStart()` and `confirmStartup()` ([keeping the previous app](#keeping-the-previous-app)).
+- **Android:** the permissions and the `FileProvider` are in the app's own manifest, and not in its Google Play build.
+- An app that never goes online uses `OfflineUpdatesSection(version, onOpenStore)` and nothing else.
+- `UpdateTags` names the controls for an app's tests.
+
+**Tauri apps** use the Rust functions and, for the screens, `ks-utility/updates-section` (TypeScript).
 
 ## How each platform installs
 A Kotlin Mac app installs a [signed update](#signed-updates) itself. Everywhere else the install step is the user's own: the app only hands the verified file to the system. No updater framework and no new dependency.
 
 - **Desktop helper** (from `v0.15.0`): `DesktopInstaller(appName, beforeQuit).open(file)` (Kotlin, `com.ks.utility.appupdate`) and `app_update::install::open(file, app_name)` (Rust) do the two steps below, so an app does not write them itself. Kotlin quits by itself; Rust returns `Opened::Mac` or `Opened::Windows`, and the Tauri app quits (`app.exit`) after its own clean-up: at once on Windows, after `MAC_QUIT_AFTER` on macOS. In the TypeScript store, the app's `install()` then resolves to `"macos-closes"` (from `v0.17.0`) for `Opened::Mac`, so `openedNote` gives `openedMacCloses`; `MAC_QUIT_AFTER_MS` is the delay. `"macos"` keeps giving `openedMac` for an app that does not quit. Another system or file is an error (`common.appUpdate.openFailed`). `open` installs nothing silently.
 - **macOS** (an unsigned release, or where [signed updates](#signed-updates) cannot replace the app): quarantine the `.dmg` as a browser download would (`com.apple.quarantine`, so Gatekeeper checks it) and open it. Then show `common.appUpdate.openedMacCloses` ("The disk image is open. {app} now closes: drag it into Applications, choose Replace, then open it again.", `{app}` the app's name), and after 6 seconds save and quit, because Finder cannot replace an app that is running. `common.appUpdate.openedMac` (no quitting) stays for an app that has not moved to the helper yet. Every macOS update message (these two and the in-place `common.appUpdate.installing`, which only Mac uses) also tells the user how to get past Gatekeeper's prompt (Done, then Open Anyway in Privacy & Security), because Move to Trash deletes the app; in place it should not prompt (the quarantine mark is removed), but builds are ad-hoc signed, so the tip is shown on every Mac update to be safe (owner, 2026-12-04, after losing JaiPlayer 1.15.0 twice that way).
-- **Windows:** mark the installer with the internet zone (`Zone.Identifier`, zone 3, so SmartScreen checks it), start it (`msiexec /i` for an `.msi`), then save and quit at once so it can be replaced (`common.appUpdate.openedWindows`).
+- **Windows:** mark the installer with the internet zone (`Zone.Identifier`, zone 3, so SmartScreen checks it), quit, and only then start it (`msiexec /i` for an `.msi`, its own window, nothing silent), so no file is in use: from `v0.33.0` the Kotlin helper leaves a small PowerShell process that waits for the app to end (`common.appUpdate.openedWindows`).
 - **Android (phone and TV):** download the APK with the app's own HTTP client into its cache folder, verify the SHA-256, then hand it to the system installer: `PackageInstaller` session, or an `ACTION_VIEW`/`ACTION_INSTALL_PACKAGE` intent with a `content://` URI from a `FileProvider` and `FLAG_GRANT_READ_URI_PERMISSION` (`common.appUpdate.openedAndroid`). This needs:
   - `android.permission.REQUEST_INSTALL_PACKAGES` in the manifest;
   - from Android 8, the user's "install unknown apps" permission for this app: if `packageManager.canRequestPackageInstalls()` is false, show `common.appUpdate.allowInstall` with **Open system settings** (`common.appUpdate.allowInstallButton`), which opens `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` with `package:<the app's id>`; when the user comes back, try again;
   - the APK signed with the same key as the installed app (the suite's release signing), or Android refuses the update.
-  An app distributed through a store that forbids self-updates leaves the install button out there and shows **Get the new version** instead. This Android glue lives in each app (it needs the Android SDK, which this repository does not use).
+  An app distributed through a store that forbids self-updates leaves the install button out there and shows **Get the new version** instead. `AndroidUpdateInstall` does all of this.
 - **Chrome extension:** an extension loaded unpacked cannot update itself and never checks the network on its own. It shows "Version X is available." with **Get the new version**, which opens `releasePageUrl`, and `common.appUpdate.extensionHint`. Where a desktop app pairs with the extension, the app's check supplies the version (as in `ks-download-manager`); otherwise the extension compares with `isNewerVersion` against a version it was given, and makes no request of its own.
 
 ## Signed updates
@@ -141,9 +177,9 @@ Same names in each language, written in its own style. None of them opens a conn
 
 | Purpose | Kotlin (`com.ks.utility.appupdate`) | Rust (`ks_utility::app_update`, `ks_utility::sha256`) | TypeScript (`ks-utility`) |
 |---|---|---|---|
-| Constants | `AppUpdate.DEV_VERSION`, `CHECK_INTERVAL_MS`, `STARTUP_DELAY_MS`, `RECHECK_EVERY_MS`, `MAX_RESPONSE_BYTES` | `DEV_VERSION`, `CHECK_INTERVAL`, `STARTUP_DELAY`, `RECHECK_EVERY`, `MAX_RESPONSE_BYTES` | `DEV_VERSION`, `CHECK_INTERVAL_MS`, `STARTUP_DELAY_MS`, `RECHECK_EVERY_MS`, `MAX_RESPONSE_BYTES` |
+| Constants | `AppUpdate.DEV_VERSION`, `CHECK_INTERVAL_MS`, `FAILURE_BACKOFF_MS`, `MAX_RESPONSE_BYTES` | `DEV_VERSION`, `CHECK_INTERVAL`, `FAILURE_BACKOFF`, `MAX_RESPONSE_BYTES` | `DEV_VERSION`, `CHECK_INTERVAL_MS`, `FAILURE_BACKOFF_MS`, `MAX_RESPONSE_BYTES` |
 | Versions | `AppUpdate.parseVersion`, `isNewer`, `isDevVersion` | `parse_version`, `is_newer`, `is_dev_version` | `parseVersion`, `isNewerVersion`, `isDevVersion` |
-| Daily schedule | `AppUpdate.isCheckDue(enabled, current, lastCheckMs?, nowMs)` | `check_due(enabled, current, Option<SystemTime>, SystemTime)` | `isCheckDue(enabled, current, lastCheckMs \| null, nowMs)` |
+| Schedule | `AppUpdate.isCheckDue(enabled, current, lastSuccess?, lastAttempt?, now)`; with one time, it counts as both | `check_due_after(…)`; `check_due` with one time | `isCheckDueAfter(…)`; `isCheckDue` with one time |
 | Repository and request | `GitHubRepo.parse("owner/name")`, `.latestReleaseApiUrl`, `.latestReleasePageUrl`, `.downloadPrefix`, `.requestHeaders` | `Repo::parse`, `.latest_release_api_url()`, `.latest_release_page_url()`, `.download_prefix()`, `.request_headers()` | `parseRepo`, `latestReleaseApiUrl`, `releasePageUrl`, `downloadPrefix`, `requestHeaders` |
 | Platform | `UpdatePlatform` (`MACOS_ARM64`, `MACOS_X64`, `WINDOWS_X64`, `ANDROID`, `GOOGLE_TV`, from `v0.11.0` `CHROME`), `.current()`, `.detect(...)`; an Android app running on a TV passes `GOOGLE_TV` itself (never detected), so a phone never installs a TV build and a TV never a phone build. A Chrome extension passes `CHROME` (never detected): it has no installer file, so `pickAsset` finds none and only the tag matters | `Platform` (from `v0.11.0` also `GoogleTv`, `Chrome`, never detected), `Platform::current()` | `Platform` (`"macos-arm64"`, …, from `v0.11.0` also `"google-tv"`, `"chrome"`); the app supplies it |
 | Read the response | `AppUpdate.parseRelease(json, repo)` → `Release(version, assets, tag)` | `parse_release(json, &repo)` → `Release` | `parseRelease(textOrObject, repo)` → `Release` (`tag` added) |

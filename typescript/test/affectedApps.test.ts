@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, APP_REPOS, APP_SLUGS, APPLOCK_APPS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, APP_REPOS, APP_SLUGS, APPLOCK_APPS, UPDATE_UI_APPS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +75,11 @@ test("app lock changes notify only the apps that take it, by module and by workf
   assert.deepEqual(affectedApps(["kotlin/utility-applock-android/src/main/kotlin/A.kt"]), APPLOCK_APPS);
   assert.deepEqual(affectedApps([".github/workflows/applock-android.yml", "specs/log.md"]), APPLOCK_APPS);
   assert.deepEqual(APPLOCK_APPS, ["ks-expense-manager"]);
+});
+
+test("changes to the updater's screens notify only the apps that take them, by module and by workflow", () => {
+  assert.deepEqual(affectedApps(["kotlin/utility-app-update-ui/src/commonMain/kotlin/A.kt"]), UPDATE_UI_APPS);
+  assert.deepEqual(affectedApps([".github/workflows/app-update-ui.yml"]), UPDATE_UI_APPS);
 });
 
 test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only", () => {

@@ -42,9 +42,25 @@ class DesktopInstallerTest {
         val dir = kotlin.io.path.createTempDirectory("ks-install").toFile()
         val msi = File(dir, "ks-app-v1.2.0-windows-x64.msi").apply { writeText("x") }
         assertEquals(DesktopInstaller.Opened.WINDOWS, r.installer.open(msi))
-        assertEquals(listOf("run(msiexec /i ${msi.path}, wait=false)", "beforeQuit", "exit"), r.events)
+        val waiting = DesktopInstaller.windowsCommandAfterQuit(msi, ProcessHandle.current().pid()).joinToString(" ")
+        assertEquals(listOf("run($waiting, wait=false)", "beforeQuit", "exit"), r.events)
         assertEquals(listOf("setup.exe"), DesktopInstaller.windowsCommand(File("setup.exe")))
         dir.deleteRecursively()
+    }
+
+    /** Nothing of the app may be locked when the installer looks (D67): it waits for the process, then starts. */
+    @Test
+    fun windowsInstallerWaitsForTheAppToEnd() {
+        fun script(path: String) = DesktopInstaller.windowsCommandAfterQuit(File(path), 4242).last()
+        assertEquals(
+            "Wait-Process -Id 4242 -Timeout 30 -ErrorAction SilentlyContinue; " +
+                "Start-Process -FilePath msiexec.exe -ArgumentList @('/i', ([char]34 + 'a b.msi' + [char]34))",
+            script("a b.msi"),
+        )
+        assertTrue(script("setup.exe").endsWith("; Start-Process -FilePath 'setup.exe'"))
+        // A quote in the person's folder name stays inside the text, and no double quote reaches the command line.
+        assertTrue("'O''Neil.exe'" in script("O'Neil.exe"))
+        assertTrue('"' !in script("a b.msi"))
     }
 
     @Test

@@ -1,0 +1,242 @@
+public abstract interface class com/ks/utility/appupdate/ui/AppUpdates {
+	public abstract fun checkNow ()V
+	public abstract fun dismissRolledBack ()V
+	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public abstract fun install ()V
+	public abstract fun notNow ()V
+	public abstract fun openInstallSettings ()V
+	public abstract fun openReleaseNotes ()V
+	public abstract fun setAutomatic (Z)V
+	public abstract fun showPopup ()V
+}
+
+public final class com/ks/utility/appupdate/ui/DesktopUpdateInstall : com/ks/utility/appupdate/ui/UpdateInstall {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lcom/ks/utility/appupdate/DesktopInstaller;)V
+	public fun canInstall ()Z
+	public fun downloadDir ()Ljava/io/File;
+	public fun forgetRolledBack ()V
+	public fun getOpensLinks ()Z
+	public fun install (Lcom/ks/utility/appupdate/VerifiedUpdate;)Lcom/ks/utility/appupdate/ui/HandedTo;
+	public fun openInstallSettings ()V
+	public fun openLink (Ljava/lang/String;)V
+	public fun rolledBack ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/HandedTo : java/lang/Enum {
+	public static final field AndroidInstaller Lcom/ks/utility/appupdate/ui/HandedTo;
+	public static final field MacDiskImage Lcom/ks/utility/appupdate/ui/HandedTo;
+	public static final field MacInPlace Lcom/ks/utility/appupdate/ui/HandedTo;
+	public static final field WindowsInstaller Lcom/ks/utility/appupdate/ui/HandedTo;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/ui/HandedTo;
+	public static fun values ()[Lcom/ks/utility/appupdate/ui/HandedTo;
+}
+
+public final class com/ks/utility/appupdate/ui/HttpsUpdates : com/ks/utility/appupdate/UpdateHttp {
+	public static final field $stable I
+	public static final field MAX_HOPS I
+	public fun <init> ()V
+	public fun download (Ljava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function2;)V
+	public fun get (Ljava/lang/String;Ljava/util/Map;I)Lcom/ks/utility/appupdate/HttpAnswer;
+}
+
+public final class com/ks/utility/appupdate/ui/SharedAppUpdates : com/ks/utility/appupdate/ui/AppUpdates {
+	public static final field $stable I
+	public fun <init> (Lcom/ks/utility/appupdate/UpdateEngine;Lcom/ks/utility/appupdate/ui/UpdateInstall;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineScope;)V
+	public synthetic fun <init> (Lcom/ks/utility/appupdate/UpdateEngine;Lcom/ks/utility/appupdate/ui/UpdateInstall;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun checkNow ()V
+	public fun dismissRolledBack ()V
+	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun install ()V
+	public fun notNow ()V
+	public final fun onAppOpened ()V
+	public final fun onForeground ()V
+	public fun openInstallSettings ()V
+	public fun openReleaseNotes ()V
+	public fun setAutomatic (Z)V
+	public fun showPopup ()V
+}
+
+public abstract interface class com/ks/utility/appupdate/ui/UpdateInstall {
+	public fun canInstall ()Z
+	public abstract fun downloadDir ()Ljava/io/File;
+	public fun forgetRolledBack ()V
+	public fun getOpensLinks ()Z
+	public abstract fun install (Lcom/ks/utility/appupdate/VerifiedUpdate;)Lcom/ks/utility/appupdate/ui/HandedTo;
+	public fun openInstallSettings ()V
+	public abstract fun openLink (Ljava/lang/String;)V
+	public fun rolledBack ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateInstall$DefaultImpls {
+	public static fun canInstall (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Z
+	public static fun forgetRolledBack (Lcom/ks/utility/appupdate/ui/UpdateInstall;)V
+	public static fun getOpensLinks (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Z
+	public static fun openInstallSettings (Lcom/ks/utility/appupdate/ui/UpdateInstall;)V
+	public static fun rolledBack (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateNews {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcom/ks/utility/appupdate/ui/UpdateNews;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/ui/UpdateNews;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcom/ks/utility/appupdate/ui/UpdateNews;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSummary ()Ljava/util/List;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdatePopupKt {
+	public static final fun UpdatePopup (Lcom/ks/utility/appupdate/ui/AppUpdates;Ljava/lang/String;Landroidx/compose/runtime/Composer;I)V
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateProblem : java/lang/Enum {
+	public static final field Damaged Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public static final field Download Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public static final field NotVerified Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public static final field Open Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public static fun values ()[Lcom/ks/utility/appupdate/ui/UpdateProblem;
+}
+
+public abstract interface class com/ks/utility/appupdate/ui/UpdateStep {
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$Checking : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$Checking;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$CouldNotCheck : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$CouldNotCheck;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$DevBuild : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$DevBuild;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$Downloading : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Integer;)V
+	public final fun component1 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/lang/Integer;)Lcom/ks/utility/appupdate/ui/UpdateStep$Downloading;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/ui/UpdateStep$Downloading;Ljava/lang/Integer;ILjava/lang/Object;)Lcom/ks/utility/appupdate/ui/UpdateStep$Downloading;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPercent ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$Failed : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public fun <init> (Lcom/ks/utility/appupdate/ui/UpdateProblem;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/ks/utility/appupdate/ui/UpdateProblem;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcom/ks/utility/appupdate/ui/UpdateProblem;Ljava/lang/String;)Lcom/ks/utility/appupdate/ui/UpdateStep$Failed;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/ui/UpdateStep$Failed;Lcom/ks/utility/appupdate/ui/UpdateProblem;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/appupdate/ui/UpdateStep$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getProblem ()Lcom/ks/utility/appupdate/ui/UpdateProblem;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$Handed : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public fun <init> (Lcom/ks/utility/appupdate/ui/HandedTo;)V
+	public final fun component1 ()Lcom/ks/utility/appupdate/ui/HandedTo;
+	public final fun copy (Lcom/ks/utility/appupdate/ui/HandedTo;)Lcom/ks/utility/appupdate/ui/UpdateStep$Handed;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/ui/UpdateStep$Handed;Lcom/ks/utility/appupdate/ui/HandedTo;ILjava/lang/Object;)Lcom/ks/utility/appupdate/ui/UpdateStep$Handed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTo ()Lcom/ks/utility/appupdate/ui/HandedTo;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$Idle : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$Idle;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$NeedsPermission : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$NeedsPermission;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateStep$UpToDate : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$UpToDate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdateTags {
+	public static final field $stable I
+	public static final field AUTOMATIC Ljava/lang/String;
+	public static final field AVAILABLE Ljava/lang/String;
+	public static final field CHECK Ljava/lang/String;
+	public static final field DISMISS Ljava/lang/String;
+	public static final field INSTALL Ljava/lang/String;
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateTags;
+	public static final field NOTES Ljava/lang/String;
+	public static final field NOT_NOW Ljava/lang/String;
+	public static final field SETTINGS Ljava/lang/String;
+	public static final field STATUS Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/ui/UpdatesSectionKt {
+	public static final fun OfflineUpdatesSection (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
+	public static final fun UpdatesSection (Lcom/ks/utility/appupdate/ui/AppUpdates;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
+}
+
+public final class com/ks/utility/appupdate/ui/UpdatesState {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;ZLcom/ks/utility/appupdate/ui/UpdateNews;ZLcom/ks/utility/appupdate/ui/UpdateStep;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZLcom/ks/utility/appupdate/ui/UpdateNews;ZLcom/ks/utility/appupdate/ui/UpdateStep;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()Lcom/ks/utility/appupdate/ui/UpdateNews;
+	public final fun component4 ()Z
+	public final fun component5 ()Lcom/ks/utility/appupdate/ui/UpdateStep;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Z
+	public final fun copy (Ljava/lang/String;ZLcom/ks/utility/appupdate/ui/UpdateNews;ZLcom/ks/utility/appupdate/ui/UpdateStep;Ljava/lang/String;Z)Lcom/ks/utility/appupdate/ui/UpdatesState;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/ui/UpdatesState;Ljava/lang/String;ZLcom/ks/utility/appupdate/ui/UpdateNews;ZLcom/ks/utility/appupdate/ui/UpdateStep;Ljava/lang/String;ZILjava/lang/Object;)Lcom/ks/utility/appupdate/ui/UpdatesState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAutomatic ()Z
+	public final fun getNews ()Lcom/ks/utility/appupdate/ui/UpdateNews;
+	public final fun getOpensLinks ()Z
+	public final fun getPopup ()Z
+	public final fun getRolledBack ()Ljava/lang/String;
+	public final fun getStep ()Lcom/ks/utility/appupdate/ui/UpdateStep;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

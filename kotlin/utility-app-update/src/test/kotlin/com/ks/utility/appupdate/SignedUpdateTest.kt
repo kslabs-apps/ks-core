@@ -147,7 +147,7 @@ class SignedUpdateTest {
         val list = sums(msi)
         val result = installer("Windows 11").install(msi, list, sign(list), trust, null, 1)
         assertEquals(Installation.Handed(DesktopInstaller.Opened.WINDOWS, Why.NOT_MAC), result)
-        assertEquals(listOf(listOf("msiexec", "/i", msi.path)), commands)
+        assertEquals(listOf(DesktopInstaller.windowsCommandAfterQuit(msi, ProcessHandle.current().pid())), commands)
     }
 
     // issue: KU-036

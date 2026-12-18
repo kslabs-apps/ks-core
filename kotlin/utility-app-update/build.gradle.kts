@@ -41,4 +41,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The cases and numbers every language's updater is tested against (D67).
+    inputs.files("../../shared/update-timing.json", "../../shared/app-update/manifest-cases.json")
 }

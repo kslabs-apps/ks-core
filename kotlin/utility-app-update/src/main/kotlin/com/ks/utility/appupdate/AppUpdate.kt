@@ -143,14 +143,11 @@ object AppUpdate {
     /** The version of a build made from source without a tag. It never checks by itself. */
     const val DEV_VERSION = "0.0.0"
 
-    /** The automatic check runs at most once in this time (ms). */
-    const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+    /** The automatic check rests this long after one that got an answer (`200` or `304`): 3 days, in ms. */
+    const val CHECK_INTERVAL_MS = 3L * 24 * 60 * 60 * 1000
 
-    /** The automatic check waits this long after start-up (ms). */
-    const val STARTUP_DELAY_MS = 10L * 1000
-
-    /** While the app runs, it asks [isCheckDue] again this often (ms). */
-    const val RECHECK_EVERY_MS = 60L * 60 * 1000
+    /** It rests this long after one that failed (offline, time limit, 5xx, unreadable): 1 day, in ms. */
+    const val FAILURE_BACKOFF_MS = 24L * 60 * 60 * 1000
 
     /** The most of the response body the app should read. */
     const val MAX_RESPONSE_BYTES = 1 shl 20
@@ -212,13 +209,22 @@ object AppUpdate {
 
     /**
      * The automatic check should run now: the switch is on, the build has a real version, and no
-     * check ran in the last day. A last check in the future (clock set back) counts as due.
+     * check ran in the last [CHECK_INTERVAL_MS]. A last check in the future (clock set back) counts as due.
      * Times are milliseconds since 1970; [lastCheck] is null when never checked.
      */
-    fun isCheckDue(enabled: Boolean, current: String, lastCheck: Long?, now: Long): Boolean {
+    fun isCheckDue(enabled: Boolean, current: String, lastCheck: Long?, now: Long): Boolean =
+        isCheckDue(enabled, current, lastCheck, null, now)
+
+    /**
+     * The same with failed checks counted: [lastSuccess] is the last check that got an answer,
+     * [lastAttempt] the last one at all. Due when [CHECK_INTERVAL_MS] has passed since the first and
+     * [FAILURE_BACKOFF_MS] since the second. Ask it once, when the app is opened; there is no
+     * timer and no retry (decision D67).
+     */
+    fun isCheckDue(enabled: Boolean, current: String, lastSuccess: Long?, lastAttempt: Long?, now: Long): Boolean {
         if (!enabled || parseVersion(current) == null || isDevVersion(current)) return false
-        if (lastCheck == null) return true
-        return now < lastCheck || now - lastCheck >= CHECK_INTERVAL_MS
+        fun rested(since: Long?, rest: Long) = since == null || now < since || now - since >= rest
+        return rested(lastSuccess, CHECK_INTERVAL_MS) && rested(lastAttempt, FAILURE_BACKOFF_MS)
     }
 
     /**

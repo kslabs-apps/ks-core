@@ -30,6 +30,7 @@ export const BACKENDS = [/androidx\.media3/i, /exoplayer/i, /libvlc|vlcj|uk\.co\
 export const MODULE_POLICY = {
   "utility-json": { ks: [], pure: true },
   "utility-app-update": { ks: ["utility-json"], pure: true },
+  "utility-app-update-ui": { ks: ["utility-app-update"], pure: false }, // the one helper that opens connections (D67)
   "utility-lang": { ks: ["utility-json"], pure: true },
   "utility-theme": { ks: [], pure: true },
   "utility-selftest": { ks: [], pure: true }, // dev-only: no wrapper takes it (specs/self-test-kotlin.md)

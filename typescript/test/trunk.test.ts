@@ -200,7 +200,7 @@ test("a push to main is left out only when the pull request's run passed on the 
 });
 
 test("every engine workflow asks first, and runs on any answer but yes", () => {
-  for (const name of ["applock-android", "archive-engine", "file-engine", "media-core", "playback-engine", "playback-ui"]) {
+  for (const name of ["app-update-ui", "applock-android", "archive-engine", "file-engine", "media-core", "playback-engine", "playback-ui"]) {
     const text = workflow(`${name}.yml`);
     assert.ok(text.includes(`\n  passed:\n    if: github.event_name == 'push'\n    permissions:\n      contents: read\n      actions: read\n    uses: ./.github/workflows/tree-passed.yml\n    with:\n      workflow: ${name}.yml\n`), name);
     for (const job of text.slice(text.indexOf("\njobs:\n")).split(/\n  (?=[\w-]+:\n)/).slice(1)) {

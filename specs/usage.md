@@ -26,6 +26,7 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
   |---|---|
   | `com.ks:utility` | No code: exposes the two below |
   | `com.ks:utility-app-update` | The updater, `com.ks.utility.appupdate` |
+  | `com.ks:utility-app-update-ui` | The updater's screens, requests and installers for Compose apps, `com.ks.utility.appupdate.ui`; a build of its own, with `includeBuild("ks-utility/kotlin/utility-app-update-ui")` ([spec](app-update.md#the-shared-updater)); from `v0.33.0` |
   | `com.ks:utility-lang` | Languages, `com.ks.utility.lang` |
   | `com.ks:utility-theme` | The System, Light and Dark mode, `com.ks.utility.theme` (on `dev`, untagged) |
   | `com.ks:utility-selftest` | The dev-only self-test helpers, `com.ks.utility.selftest`; not in `com.ks:utility`, only a test, `androidTest` or dev configuration may take it ([spec](self-test-kotlin.md); on `dev`, untagged) |

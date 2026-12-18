@@ -46,6 +46,11 @@ export const APPLOCK_APPS = [
   "ks-expense-manager",
 ];
 
+// The shared updater's screens (D67): an app joins when it moves from its own copy.
+export const UPDATE_UI_APPS = [
+  "ks-jaiplayer",
+];
+
 export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
 
 export const DEFAULT_OWNER = process.env.GITHUB_REPOSITORY_OWNER || "kslabs-apps";
@@ -83,6 +88,7 @@ export const APP_REPOS = Object.fromEntries(ALL_APPS.map((app) => [app, repoFull
 export const MODULE_APPS = {
   "playback-engine": PLAYBACK_APPS,
   "playback-ui": PLAYBACK_APPS,
+  "utility-app-update-ui": UPDATE_UI_APPS,
   "archive-engine": ARCHIVE_APPS,
   "file-engine": FILE_APPS,
   "file-engine-android": FILE_APPS,
@@ -90,7 +96,7 @@ export const MODULE_APPS = {
 };
 
 /** Workflows whose file is not named after the standalone module they build. */
-const WORKFLOW_MODULES = { "applock-android": "utility-applock-android" };
+const WORKFLOW_MODULES = { "applock-android": "utility-applock-android", "app-update-ui": "utility-app-update-ui" };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
