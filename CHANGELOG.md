@@ -4,6 +4,8 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-19
+
 ### Added
 
 - **One updater for every app (decision D67, `specs/app-update.md`):** the reader of the KS Labs manifest `updates.json` in Kotlin, Rust and TypeScript, with shared test cases; `UpdateEngine` (Kotlin), which asks, downloads and checks; and the new module `kotlin/utility-app-update-ui` with the Updates section, the pop-up, the offline section and the installers for Android, Google TV, macOS and Windows. `ks-utility/updates-section` is the same section for the Tauri apps.
