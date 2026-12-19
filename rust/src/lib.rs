@@ -14,6 +14,7 @@
 //! - [`token_bucket`]: token-bucket arithmetic for rate limits.
 //! - [`app_update`]: is a newer version of the app out, and which file installs it (no network).
 //! - [`sha256`]: SHA-256, to check a download against its published checksum.
+//! - [`lang`]: the shared `common.*` texts in English and Hindi.
 //! - [`theme`]: the System, Light and Dark choice (mode only).
 //! - `selftest` (feature `ks-selftest`, DEV builds only): the suite's self-test helpers (sandbox folder, result line).
 //! - `media` (feature `media`): probe a media file, merge video and audio, TS to MP4 (clean room).
@@ -27,6 +28,7 @@ pub mod content_disposition;
 pub mod content_range;
 pub mod file_name;
 pub mod http_date;
+pub mod lang;
 #[cfg(feature = "media")]
 pub mod media;
 pub mod media_type;

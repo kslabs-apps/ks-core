@@ -7,6 +7,13 @@ tags: [progress]
 
 # Progress
 
+## 2026-12-19: the shared updater (D67) (on `feat/d67-updater`, untagged, for `v0.33.0`)
+- **Behaviour ([app update](app-update.md)):** apps read `updates.json` from the KS Labs site instead of asking GitHub; the switch is off by default; an answer counts for 3 days and a failure for 1; only a check by hand falls back to GitHub's release list. Decided in Kotlin, Rust and TypeScript from the same cases (`shared/app-update/manifest-cases.json`).
+- **`utility-app-update-ui` (Compose):** engine, network, "Updates" section, pop-up and installers for Android, Google TV, macOS and Windows. JaiPlayer is the first app on it.
+- **Rust:** `lang::{COMMON_EN, COMMON_HI}`, the shared texts for an app without a web page (Karya Code).
+- **Breaking:** `STARTUP_DELAY` and `RECHECK_EVERY` are gone. Garuda Downloader, Griha Hub, Potli Zip and Kiran Beam stay on their pin until they move to the shared updater; Agni Forge has to move in the same change, or its privacy text would be wrong.
+- **Checked:** all tests of the three languages, the ABI check, and JaiPlayer on the phone and Google TV emulators. **Not checked:** an update installed from a real release, and any real device.
+
 ## 2026-12-14 (P1 CI, workflow, cache, and safety optimizations on `dev`, untagged, on top of `84cad49`)
 - **`dev-loop.sh` safety (`typescript/tools/dev-loop.sh`):** default macOS install root moved from `/Applications` to `$HOME/Applications/aiDevTest`; added canonical target validation refusing `/Applications*` and `/System*` and `safe_rm_rf` restricting every `rm -rf` to non-empty paths inside `$HOME/Applications/aiDevTest` or `$HOME/`.
 - **App dispatch routing (`typescript/tools/affected-apps.mjs`, `.github/workflows/notify-apps.yml`):** added `repoFullName`/`APP_REPOS` (`--repos-json`) so `ks-tv-launcher` dispatches to `kslabs-apps/sushma-tv` while preserving `--json` and `ALL_APPS`, and handled cross-owner dispatch 403/404 gracefully with daily-cron fallback notice.
