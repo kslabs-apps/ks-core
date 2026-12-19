@@ -4,6 +4,8 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-19
+
 ### Added
 
 - **`signed-updates` in the Kotlin release workflow:** a release of Android files alone is signed too. Until now only a release with Mac or Windows files was, so the shared updater could install nothing from an Android app's own release.
