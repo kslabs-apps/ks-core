@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   dialogView,
   mountUpdatesSection,
@@ -323,4 +324,10 @@ test("destroy removes the section and stops listening", () => {
   h.destroy();
   assert.equal(host.children.length, 0);
   driver.set({ status: "checking" });
+});
+
+// issue: KU-082
+test("the page's document is cast through unknown, so apps with the DOM types compile", () => {
+  const source = readFileSync(new URL("../src/updatesSection.ts", import.meta.url), "utf8");
+  assert.match(source, /globalThis as unknown as \{ document\?: DomDocument \}/);
 });

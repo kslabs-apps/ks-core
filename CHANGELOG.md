@@ -11,6 +11,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Fixed
 
 - **A Rust app without Tauri gets the Mac certificate:** `shared/release-secrets.json` named it for Tauri apps only, so the first release of Karya Code would have stopped before signing.
+- **The Updates section compiles in an app with the DOM types** (`KU-082`): the type check of Garuda Downloader and Agni Forge stopped in `updatesSection.ts`.
 
 ## [0.33.0] - 2026-12-19
 

@@ -1,4 +1,5 @@
 # 2026-12-19
+* **Update**: [Issues](issues.md) (untagged): fixed `KU-082` (the Updates section in an app with the DOM types).
 * **Update**: [App updates](app-update.md), [Dependencies](dependencies.md), [How apps use it](usage.md) and [ks-suite-check](suite-check.md) (D67, untagged): automatic checks off by default, every 3 days, from the KS Labs manifest; the pop-up; the new module `com.ks:utility-app-update-ui`.
 
 # 2026-12-17

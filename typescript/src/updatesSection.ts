@@ -173,7 +173,7 @@ export function dialogView(state: UpdatesState, options: Pick<UpdatesOptions, "t
 // ---------- DOM ----------
 
 function globalDocument(): DomDocument {
-  const d = (globalThis as { document?: DomDocument }).document;
+  const d = (globalThis as unknown as { document?: DomDocument }).document;
   if (!d) throw new Error("no document: pass options.document");
   return d;
 }
