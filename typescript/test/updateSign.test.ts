@@ -105,6 +105,14 @@ test(`${file}: the publishing step signs with the key, and publishes nothing wit
 });
 }
 
+test("the Kotlin workflow signs a release without desktop files when the app asks for it, and tries the key before it builds", () => {
+  const w = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
+  assert.match(w, /\n      signed-updates:\n[^\n]*\n        type: boolean\n        default: false\n/);
+  for (const name of ["The update key signs for the apps' public keys", "Sign SHA256SUMS", "Attach the signature"]) {
+    assert.ok(w.includes(`- name: ${name}\n        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'\n`), name);
+  }
+});
+
 test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {
   const w = readFileSync(join(root, ".github/workflows/tauri-app-release-publish.yml"), "utf8");
   const publish = w.slice(w.indexOf("\n  publish:\n"), w.indexOf("\n  discard:\n"));

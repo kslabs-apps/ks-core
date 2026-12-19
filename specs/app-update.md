@@ -104,6 +104,7 @@ UpdatePopup(updates, "Demo")   // at the root of the app
 - One `SharedAppUpdates` per process. On Android it keeps no activity; each one calls `AndroidUpdateInstall.attach(this)` in `onCreate`.
 - **Mac apps** also call `UpdateConfirm.onStart()` and `confirmStartup()` ([keeping the previous app](#keeping-the-previous-app)).
 - **Android:** the permissions and the `FileProvider` are in the app's own manifest, and not in its Google Play build.
+- **The release caller** of an app with this updater on Android or Google TV sets `signed-updates: true` ([update signature](release-workflow.md#update-signature)): the updater installs nothing from a release without `SHA256SUMS.sig`, and a release of Android files alone has none by default.
 - An app that never goes online uses `OfflineUpdatesSection(version, onOpenStore)` and nothing else.
 - `UpdateTags` names the controls for an app's tests.
 

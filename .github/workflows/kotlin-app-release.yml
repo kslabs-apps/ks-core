@@ -214,9 +214,13 @@ on:
         type: boolean
         default: true
       update-public-keys:
-        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret the run stops before it builds."
+        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. A release with desktop files, or with signed-updates, gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret the run stops before it builds."
         type: string
         default: ""
+      signed-updates:
+        description: "The Android or Google TV app has the shared updater (utility-app-update-ui), so a release without desktop files is signed too: the updater installs nothing from a release without SHA256SUMS.sig. Needs the secret KS_UPDATE_KEY."
+        type: boolean
+        default: false
       require-main:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
@@ -811,13 +815,13 @@ jobs:
           name: ${{ needs.version.outputs.prefix }}ks-tools
           path: ${{ runner.temp }}/ks-utility-tools
       - name: The update key signs for the apps' public keys
-        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
+        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
-          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: a release with desktop files is signed for in-app updates. Nothing was built."; exit 1; }
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: this release is signed for in-app updates. Nothing was built."; exit 1; }
           tools="$RUNNER_TEMP/ks-utility-tools"
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
@@ -3098,7 +3102,7 @@ jobs:
       # after the approval, over the verified SHA256SUMS. The key and the token that uploads are
       # in different steps. Without the key nothing is published: a release never goes out unsigned.
       - name: Sign SHA256SUMS
-        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
+        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
@@ -3108,7 +3112,7 @@ jobs:
           [ -f "$tool" ] || { echo "::error::this ks-utility cannot sign updates: nothing was published."; exit 1; }
           node "$tool" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
       - name: Attach the signature
-        if: needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
+        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
