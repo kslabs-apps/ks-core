@@ -11,7 +11,8 @@ class SeekViewTest {
     private val keep = SeekView.Polled(null, refused = false)
     private fun shows(ms: Long) = SeekView.Polled(ms, refused = false)
 
-    @Test // issue: KU-081
+    // issue: KU-081
+    @Test
     fun aPollFromBeforeASeekDoesNotPutTheOldPlaceBack() {
         val seen = seeks.begin()
         assertTrue(seeks.isCurrent(seen))
