@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Rust app without Tauri gets the Mac certificate:** `shared/release-secrets.json` named it for Tauri apps only, so the first release of Karya Code would have stopped before signing.
+
 ## [0.33.0] - 2026-12-19
 
 ### Added

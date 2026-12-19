@@ -397,8 +397,8 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 | `KEY_ALIAS` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
 | `KEY_PASSWORD` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
 | `KS_UPDATE_KEY` | kotlin, tauri, rust-native | when the app has a macOS or Windows release; it is required then, and the release stops without it | `production` | Kotlin: `approve` and `publish` of `kotlin-app-release.yml`. Tauri: `approve` of `tauri-app-release-approve.yml`, `publish` of `tauri-app-release-publish.yml` |
-| `KS_MAC_CERT_P12_BASE64` | tauri | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
-| `KS_MAC_CERT_PASSWORD` | tauri | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
+| `KS_MAC_CERT_P12_BASE64` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
+| `KS_MAC_CERT_PASSWORD` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
 | `APPLE_CERTIFICATE` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `APPLE_CERTIFICATE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `APPLE_SIGNING_IDENTITY` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |

@@ -51,6 +51,7 @@ test("the list of secrets is the workflows' own, and well formed", () => {
   // Every app kind may use these two: KS-Suite's templates read the token in an app's own jobs.
   const kinds = (name: string) => list.secrets.find((s: { name: string }) => s.name === name).kinds;
   assert.deepEqual(kinds("KS_UPDATE_KEY"), ["kotlin", "tauri", "rust-native"]);
+  for (const name of ["KS_MAC_CERT_P12_BASE64", "KS_MAC_CERT_PASSWORD"]) assert.deepEqual(kinds(name), ["tauri", "rust-native"], name);
   assert.deepEqual(kinds("KS_APPS_DISPATCH_TOKEN"), ["ks-utility", "kotlin", "tauri", "rust-native"]);
 });
 
