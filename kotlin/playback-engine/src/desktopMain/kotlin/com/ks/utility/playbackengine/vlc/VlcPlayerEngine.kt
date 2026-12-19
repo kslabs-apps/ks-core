@@ -105,10 +105,7 @@ class VlcPlayerEngine private constructor(
     /** When the current stream must have started ([System.nanoTime]); 0: no limit. libVLC thread only. */
     private var openDeadline = 0L
     private val pendingSeek = AtomicLong(-1)
-    @Volatile private var seekTarget = -1L
-    @Volatile private var seekShownUntil = 0L
-    /** Where playback was before the seek that is settling. */
-    @Volatile private var seekFrom = 0L
+    private val seeks = SeekView()
     /** Whether the current file decodes in hardware ([hardwareOption]); only touched on the libVLC thread. */
     private var hardwareNow = false
     private var currentPath: String? = null
@@ -305,7 +302,7 @@ class VlcPlayerEngine private constructor(
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
                 audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
         }
-        seekTarget = -1
+        seeks.forget()
         stayAwake()
         scope.launch {
             // Replaced, or stopped, before it began: there is nothing to start (and no second playback to stop again).
@@ -500,11 +497,8 @@ class VlcPlayerEngine private constructor(
             _state.update { it.copy(refusedSeeks = it.refusedSeeks + 1) }
             return
         }
-        // A seek on top of a settling one still comes from where the first one did.
-        if (seekTarget < 0) seekFrom = _state.value.positionMs
+        seeks.ask(_state.value.positionMs, positionMs)
         _state.update { it.copy(positionMs = positionMs) }
-        seekShownUntil = System.nanoTime() + SEEK_SETTLE_NS
-        seekTarget = positionMs
         stayAwake()
         // Seeks are coalesced: while one runs, newer requests replace each other, and only the
         // last one is sent. Dragging the bar or holding an arrow key never builds a queue.
@@ -650,6 +644,7 @@ class VlcPlayerEngine private constructor(
         var lastVlcState = -1
         while (scope.isActive) {
             val mp = player ?: return
+            val seen = seeks.begin()
             val vlcState = l.libvlc_media_player_get_state(mp)
             val current = _state.value
             if (current.media != null && current.status != PlaybackStatus.Idle) {
@@ -720,26 +715,20 @@ class VlcPlayerEngine private constructor(
                 val refreshTracks = vlcState != lastVlcState || ticks % 5 == 0
                 val length = l.libvlc_media_player_get_length(mp).coerceAtLeast(0)
                 val polled = if (status == PlaybackStatus.Ended) length else l.libvlc_media_player_get_time(mp).coerceAtLeast(0)
-                // Just after a seek libVLC may still report the old time; keep showing the target
-                // until it arrives (or a moment passes), so the bar never jumps back and forth.
-                val settling = seekTarget >= 0 && System.nanoTime() < seekShownUntil &&
-                    kotlin.math.abs(polled - seekTarget) > SEEK_NEAR_MS
-                // The wait is over, the stream is not waiting for data, and playback went on from
-                // where it was: libVLC did not do the seek.
-                val refused = !settling && seekTarget >= 0 && status == PlaybackStatus.Playing && bufferedPercent >= 100f &&
-                    seekRefused(seekFrom, seekTarget, polled)
-                if (!settling) seekTarget = -1
+                val place = seeks.polled(seen, polled, playing = status == PlaybackStatus.Playing && bufferedPercent >= 100f)
                 // Known once the file plays and states its length.
                 val seekable = if (status in SEEK_KNOWN && length > 0) l.libvlc_media_player_is_seekable(mp) != 0 else current.seekable
-                val time = if (settling) current.positionMs else polled
                 _state.update {
+                    // Stopped, or another file was opened, since this poll began: what it found is of the last one.
+                    if (it.media != current.media) return@update it
                     var next = it.copy(
                         status = status,
                         buffering = status == PlaybackStatus.Opening || (status == PlaybackStatus.Playing && bufferedPercent < 100f),
-                        positionMs = time,
+                        // A seek since then has shown its own place already (KU-081).
+                        positionMs = place.positionMs?.takeIf { _ -> seeks.isCurrent(seen) } ?: it.positionMs,
                         durationMs = length,
                         seekable = seekable,
-                        refusedSeeks = it.refusedSeeks + if (refused) 1 else 0,
+                        refusedSeeks = it.refusedSeeks + if (place.refused) 1 else 0,
                         hasVideo = frames.width > 0 || (nativeOutput?.videoWidth ?: 0) > 0,
                         error = when {
                             status != PlaybackStatus.Error -> it.error.takeIf { e -> e == PlayerError.EngineMissing }
@@ -779,7 +768,7 @@ class VlcPlayerEngine private constructor(
      * waiting to finish, and no call or event came lately. The loop then sleeps until one does.
      */
     private fun mayPark(vlcState: Int): Boolean =
-        vlcState !in BUSY_STATES && System.nanoTime() > awakeUntil && seekTarget < 0 && openDeadline == 0L &&
+        vlcState !in BUSY_STATES && System.nanoTime() > awakeUntil && !seeks.settling && openDeadline == 0L &&
             classifying?.isCompleted != false && slaveAfterSwitch == null && spuAfterSwitch == null
 
     /** The current title's chapters: `libvlc_chapter_description_t` is time offset, duration, name. */
@@ -848,8 +837,6 @@ class VlcPlayerEngine private constructor(
         private val WAKE_EVENTS = intArrayOf(260, 261, 262, 265, 266, 276, 277, 278)
         /** A stream that has not started playing after this long is reported as timed out. */
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
-        private const val SEEK_SETTLE_NS = 1_500_000_000L
-        private const val SEEK_NEAR_MS = 1_000L
         private val SEEK_KNOWN = setOf(PlaybackStatus.Playing, PlaybackStatus.Paused)
         private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
         private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview")
