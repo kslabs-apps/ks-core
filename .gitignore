@@ -52,6 +52,9 @@ desktop.ini
 target/
 **/target/
 Cargo.lock
+# The Rust crate's lock file is kept, so the dependency guard (rust/tests/dependencies.rs) sees the
+# versions it records and not whatever crates.io has newest (libc 0.2.192 broke it on 2026-12-21).
+!rust/Cargo.lock
 
 # ---- Node ----
 node_modules/
