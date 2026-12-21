@@ -9,7 +9,7 @@ tags: [sync, pairing, jpake, tls, ed25519, sqlite, security, d73]
 
 Decision D73 (2026-12-20): Kavach Vault, Dhan Khata and Agni Forge keep their data in step between a person's own devices (Android, macOS, Windows). Pair once with a 6-digit PIN or a QR code, then sync over Wi-Fi in under 200 ms, or to one `host:port` the person types. No server, account or cloud. Off by default. Google Play builds of Kavach Vault and Dhan Khata have no `INTERNET` permission and no ks-sync.
 
-**State (2026-12-22):** this page and the dependency-free part are written: `kotlin/utility-sync` (`com.ks:utility-sync`), 14 tests. The pairing protocol and the link need new dependencies. **They wait for the owner's approval** ([below](#dependencies-waiting-for-approval)); nothing has been added.
+**State (2026-12-22):** Option A is implemented in `rust/ks-sync` (separate crate from the zero-dependency `rust/Cargo.toml`) and bridged to `kotlin/utility-sync` (`com.ks:utility-sync`): J-PAKE over ristretto255 (`ks-sync jpake 1`) with independent Python test vectors, RFC 7250 raw Ed25519 TLS 1.3, length-prefixed framing (`LARGEST_FRAME = 1 MiB`, `LARGEST_MESSAGE = 8 MiB`), coarse-grained C ABI (`ffi.rs`), and hand-written `extern "system"` JNI bridge (`jni.rs`, zero `jni` crate). `curve25519-dalek 4.1.3` forces `serial` on all `x86_64` targets (`RUSTSEC-2026-0620`). Wi-Fi discovery, auto-sync, and app screens follow.
 
 ## Parts
 
@@ -19,8 +19,9 @@ Decision D73 (2026-12-20): Kavach Vault, Dhan Khata and Agni Forge keep their da
 | SQLite schema (`UNIQUE op_id`, `INSERT OR IGNORE`) | `SyncSchema`; the app runs it with its own driver | done, tested with the real `sqlite3` |
 | PIN, tries, one run at a time, joins an hour | `SyncPin`, `PairingGuard` | done, tested |
 | QR text | `PairingQr` (`kssync:1?h=…&p=…&pin=…&k=…&n=…`) | done, tested |
-| J-PAKE over ristretto255, bound to TLS | mirror of Karya Code's reviewed `jpake.rs` | waits for dependencies |
-| Pinned Ed25519 TLS 1.3 link, framing, limits | | waits for dependencies |
+| J-PAKE over ristretto255, bound to TLS | `rust/ks-sync/src/jpake.rs` (port of Karya Code's reviewed `jpake.rs`, label `ks-sync jpake 1`) | done, tested against Python vectors |
+| Pinned Ed25519 TLS 1.3 link, framing, limits | `rust/ks-sync/src/{tls,frame,pairing}.rs` | done, tested |
+| Coarse-grained C ABI & hand-written JNI bridge | `rust/ks-sync/src/{ffi,jni}.rs`, `kotlin/utility-sync/.../KsSyncNative.kt` | done, tested end-to-end on macOS |
 | Wi-Fi discovery, auto-sync, Read-Only per device | | after the link |
 | The apps' screens, their tables and payloads | each app | after the link |
 

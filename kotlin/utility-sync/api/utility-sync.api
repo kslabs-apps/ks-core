@@ -1,3 +1,25 @@
+public final class com/ks/utility/sync/KsSyncNative {
+	public static final field INSTANCE Lcom/ks/utility/sync/KsSyncNative;
+	public final fun bindListener (Ljava/lang/String;I)Lcom/ks/utility/sync/SyncListener;
+	public static synthetic fun bindListener$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncListener;
+	public final fun generateKey ()[B
+	public final fun isPrivateIp (Ljava/lang/String;)Z
+	public final fun keyFingerprint ([B)[B
+	public final fun linkAccept (Lcom/ks/utility/sync/SyncListener;[BLjava/util/List;I)Lcom/ks/utility/sync/SyncSession;
+	public static synthetic fun linkAccept$default (Lcom/ks/utility/sync/KsSyncNative;Lcom/ks/utility/sync/SyncListener;[BLjava/util/List;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncSession;
+	public final fun linkConnect (Ljava/lang/String;I[BLjava/util/List;I)Lcom/ks/utility/sync/SyncSession;
+	public static synthetic fun linkConnect$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;I[BLjava/util/List;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncSession;
+	public final fun load (Ljava/lang/String;)V
+	public final fun loadDefault ()V
+	public final fun newPin ()[B
+	public final fun pairJoin (Ljava/lang/String;I[BLjava/lang/String;[B[BI)Lcom/ks/utility/sync/SyncJoinResult;
+	public static synthetic fun pairJoin$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;I[BLjava/lang/String;[B[BIILjava/lang/Object;)Lcom/ks/utility/sync/SyncJoinResult;
+	public final fun pairListen (Lcom/ks/utility/sync/SyncListener;[BLjava/lang/String;[BI)Lcom/ks/utility/sync/SyncListenResult;
+	public static synthetic fun pairListen$default (Lcom/ks/utility/sync/KsSyncNative;Lcom/ks/utility/sync/SyncListener;[BLjava/lang/String;[BIILjava/lang/Object;)Lcom/ks/utility/sync/SyncListenResult;
+	public final fun publicKey ([B)[B
+	public final fun tokenHash ([B)[B
+}
+
 public final class com/ks/utility/sync/MemorySyncStore : com/ks/utility/sync/SyncStore {
 	public fun <init> ()V
 	public final fun getSize ()I
@@ -75,6 +97,28 @@ public final class com/ks/utility/sync/SyncIds {
 	public final fun newSyncId ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/sync/SyncJoinResult {
+	public fun <init> ([BLjava/lang/String;[BLjava/lang/String;)V
+	public final fun getPeerKey ()[B
+	public final fun getPeerName ()Ljava/lang/String;
+	public final fun getSigns ()Ljava/lang/String;
+	public final fun getToken ()[B
+	public final fun wipeToken ()V
+}
+
+public final class com/ks/utility/sync/SyncListenResult {
+	public fun <init> ([BLjava/lang/String;[BLjava/lang/String;)V
+	public final fun getPeerKey ()[B
+	public final fun getPeerName ()Ljava/lang/String;
+	public final fun getSigns ()Ljava/lang/String;
+	public final fun getTokenHash ()[B
+}
+
+public final class com/ks/utility/sync/SyncListener : java/io/Closeable {
+	public fun close ()V
+	public final fun getPort ()I
+}
+
 public final class com/ks/utility/sync/SyncLog {
 	public static final field Companion Lcom/ks/utility/sync/SyncLog$Companion;
 	public static final field MAX_CLOCK J
@@ -148,6 +192,15 @@ public final class com/ks/utility/sync/SyncSchema {
 	public static final field SELECT_MAX_CLOCK Ljava/lang/String;
 	public static final field UPSERT_HEAD Ljava/lang/String;
 	public final fun getCREATE ()Ljava/util/List;
+}
+
+public final class com/ks/utility/sync/SyncSession : java/io/Closeable {
+	public fun close ()V
+	public final fun getBinding ()[B
+	public final fun getPeerKey ()[B
+	public final fun receive (I)[B
+	public static synthetic fun receive$default (Lcom/ks/utility/sync/SyncSession;IILjava/lang/Object;)[B
+	public final fun send ([B)V
 }
 
 public abstract interface class com/ks/utility/sync/SyncStore {

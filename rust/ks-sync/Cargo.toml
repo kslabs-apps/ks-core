@@ -1,0 +1,25 @@
+[package]
+name = "ks-sync"
+version = "0.0.0"
+edition = "2024"
+authors = ["Kumar Sumit"]
+license = "MIT"
+description = "KS-Suite: ks-sync core (J-PAKE over ristretto255, RFC 7250 Ed25519 TLS 1.3, framing, C ABI and JNI bridge)"
+publish = false
+
+[lib]
+name = "ks_sync"
+crate-type = ["rlib", "cdylib"]
+
+# Owner-approved Option A (D73, specs/sync.md): reuse the exact reviewed versions from Karya Code 1.3.0.
+[dependencies]
+zeroize = "1.9"
+curve25519-dalek = { version = "=4.1.3", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
+# Pinned at the approved version; rustls uses it.
+rustls-webpki = { version = "=0.103.17", default-features = false }
+
+# Guard checked in src/lib.rs for RUSTSEC-2026-0620.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(curve25519_dalek_backend, values("serial"))'] }
