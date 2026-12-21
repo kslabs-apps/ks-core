@@ -1,3 +1,6 @@
+# 2026-12-22
+* **Update**: [Encrypted store](encrypted-store.md) (untagged, D73): the Media3 `SeekableEncryptedDataSource`'s range logic moved to `EncryptedRangeReader` and tested on the JVM with real `KSENC1` files; the device check of seek and resume is still left.
+
 # 2026-12-21
 * **Update**: [App updates](app-update.md) (0.33.2, untagged): on Windows the app opens again after its installer succeeds (0 or 3010), from one PowerShell script for Kotlin and Rust passed as `-EncodedCommand`.
 
