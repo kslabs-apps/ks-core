@@ -4,7 +4,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
-## [0.33.2] - unreleased
+## [0.33.2] - 2026-12-22
 
 ### Fixed
 
