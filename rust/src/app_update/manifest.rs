@@ -21,6 +21,10 @@ pub use super::MANIFEST_MAX_BYTES;
 
 /// Where the manifest is.
 pub const MANIFEST_URL: &str = "https://kslabs-apps.github.io/updates.json";
+/// The same manifest through GitHub's CDN (D73): asked once, only after a press of the button, when
+/// [`MANIFEST_URL`] fails. It replaces GitHub's Releases API (60 requests an hour for each address).
+/// Never send it the primary's ETag, and keep none from it.
+pub const MANIFEST_FALLBACK_URL: &str = "https://raw.githubusercontent.com/kslabs-apps/kslabs-apps.github.io/main/site/updates.json";
 /// The most items of a summary.
 pub const SUMMARY_MAX_ITEMS: usize = 5;
 /// The most characters of a summary, all items together.

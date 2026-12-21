@@ -24,6 +24,9 @@ public sealed interface UpdateStep {
     public data object UpToDate : UpdateStep
     public data object CouldNotCheck : UpdateStep
 
+    /** The servers refuse for now (a rate limit, D73): "Update check is temporarily busy", never a number. */
+    public data object Busy : UpdateStep
+
     /** A DEV build: it is never offered production files, and asks nobody. */
     public data object DevBuild : UpdateStep
 

@@ -31,6 +31,17 @@ class UpdateManifestTest {
         assertEquals(long(t["checkIntervalMs"]), AppUpdate.CHECK_INTERVAL_MS)
         assertEquals(long(t["failureBackoffMs"]), AppUpdate.FAILURE_BACKOFF_MS)
         assertEquals(long(t["manifestMaxBytes"]), UpdateManifest.MAX_BYTES.toLong())
+        assertEquals(long(t["busyBackoffFirstMs"]), AppUpdate.BUSY_BACKOFF_FIRST_MS)
+        assertEquals(long(t["busyBackoffMaxMs"]), AppUpdate.BUSY_BACKOFF_MAX_MS)
+    }
+
+    @Test fun theWaitAfterARateLimitIsAsTheSharedCasesSay() {
+        val cases = obj(Json.parse(fixture("update-timing.json")))["busyCases"] as List<*>
+        assertTrue(cases.size >= 10)
+        for (c in cases.map(::obj)) {
+            val refusals = long(c["refusals"])!!.toInt()
+            assertEquals(long(c["waitMs"]), AppUpdate.busyBackoffMs(refusals, long(c["retryAfterSeconds"])), c.toString())
+        }
     }
 
     @Test fun aCheckIsDueAsTheSharedCasesSay() {

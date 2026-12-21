@@ -16,6 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val DAY = 24L * 60 * 60 * 1000
+private const val MINUTE = 60L * 1000
 
 class UpdateEngineTest {
     private val repo = GitHubRepo.parse("kslabs-apps/demo")!!
@@ -116,25 +117,89 @@ class UpdateEngineTest {
         assertNull(net.headers.single()["If-None-Match"])
     }
 
-    @Test fun aPressIgnoresBothTimersAndAsksGitHubOnlyWhenTheManifestFails() {
+    @Test fun aPressIgnoresBothTimersAndAsksTheCdnCopyOnlyWhenTheManifestFails() {
         manifestAnswers()
         repeat(2) { assertTrue(engine().checkNow() is UpdateAnswer.Available) }
         assertEquals(2, net.asked.size)
         net.asked.clear()
         offline()
-        net.answers[repo.releasesApiUrl] = { HttpAnswer(200, releases("1.2.0")) }
+        net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(200, manifest("1.2.0").toByteArray(), "\"cdn\"") }
         val offer = (engine().checkNow() as UpdateAnswer.Available).offer
         assertEquals("1.2.0" to "demo-v1.2.0.apk", offer.version to offer.asset)
-        assertEquals(listOf(UpdateManifest.URL, repo.releasesApiUrl), net.asked)
+        assertEquals(listOf(UpdateManifest.URL, UpdateManifest.FALLBACK_URL), net.asked)
+        assertNull(net.headers.last()["If-None-Match"], "the CDN copy is never asked with the primary's ETag")
+        assertNull(values[UpdateEngine.ETAG], "nor is its own ETag kept")
+        assertFalse(net.asked.any { "api.github.com" in it }, "GitHub's API is never asked (D73)")
         net.asked.clear()
-        net.answers[repo.releasesApiUrl] = { HttpAnswer(503, ByteArray(0)) }
+        net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(503, ByteArray(0)) }
         assertEquals(UpdateAnswer.CouldNotCheck, engine().checkNow())
         assertEquals(2, net.asked.size, "never more than two")
         assertEquals("1.2.0", engine().known()?.version, "what was found before stays")
     }
 
-    private fun releases(version: String) = """[{"tag_name":"v$version","assets":[{"name":"demo-v$version.apk","size":9,
-        "browser_download_url":"${repo.downloadPrefix}v$version/demo-v$version.apk","digest":"sha256:${"0".repeat(64)}"}]}]""".toByteArray()
+    @Test fun aRateLimitIsBusyWithARisingWaitAndNoRequestDuringIt() {
+        for (status in listOf(403, 429)) {
+            values.clear(); net.asked.clear()
+            net.answers[UpdateManifest.URL] = { HttpAnswer(status, ByteArray(0)) }
+            net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(status, ByteArray(0)) }
+            val busy = engine().checkNow()
+            assertEquals(UpdateAnswer.Busy(clock + 2 * MINUTE), busy, "HTTP $status")
+            assertEquals(2, net.asked.size)
+            assertEquals(busy, engine().checkNow(), "pressed again: the same answer")
+            assertEquals(2, net.asked.size, "and no request while it waits")
+            clock += 2 * MINUTE
+            assertEquals(UpdateAnswer.Busy(clock + 4 * MINUTE), engine().checkNow(), "the next wait is twice as long")
+            assertEquals(4, net.asked.size)
+            clock += 4 * MINUTE
+            manifestAnswers()
+            assertTrue(engine().checkNow() is UpdateAnswer.Available)
+            assertNull(values[UpdateEngine.BUSY_UNTIL]); assertNull(values[UpdateEngine.BUSY_COUNT])
+        }
+    }
+
+    @Test fun oneServerBusyAndTheOtherAnsweringIsAnAnswer() {
+        net.answers[UpdateManifest.URL] = { HttpAnswer(429, ByteArray(0)) }
+        net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(200, manifest().toByteArray()) }
+        assertTrue(engine().checkNow() is UpdateAnswer.Available)
+        assertNull(values[UpdateEngine.BUSY_UNTIL])
+        // Busy and offline together: busy, so the person is told to wait, not that it failed.
+        net.answers[UpdateManifest.FALLBACK_URL] = { throw IOException("offline") }
+        assertTrue(engine().checkNow() is UpdateAnswer.Busy)
+    }
+
+    @Test fun retryAfterIsHonouredUpToAnHour() {
+        net.answers[UpdateManifest.URL] = { HttpAnswer(429, ByteArray(0), retryAfterSeconds = 600) }
+        net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(403, ByteArray(0), retryAfterSeconds = 900) }
+        assertEquals(UpdateAnswer.Busy(clock + 15 * MINUTE), engine().checkNow())
+        values.clear()
+        net.answers[UpdateManifest.URL] = { HttpAnswer(429, ByteArray(0), retryAfterSeconds = 999_999) }
+        assertEquals(UpdateAnswer.Busy(clock + 60 * MINUTE), engine().checkNow())
+    }
+
+    @Test fun theAutomaticCheckWaitsOutABusyServerSilently() {
+        val e = engine().apply { automatic = true }
+        net.answers[UpdateManifest.URL] = { HttpAnswer(403, ByteArray(0)) }
+        assertTrue(e.checkAutomatically() is UpdateAnswer.Busy)
+        assertEquals(listOf(UpdateManifest.URL), net.asked, "no fallback by itself")
+        clock += DAY
+        assertNull(engine().apply { values[UpdateEngine.BUSY_UNTIL] = (clock + MINUTE).toString() }.checkAutomatically(), "not while busy")
+        clock += MINUTE
+        manifestAnswers()
+        assertTrue(engine().checkAutomatically() is UpdateAnswer.Available)
+    }
+
+    @Test fun aWaitFromAClockSetBackIsOver() {
+        values[UpdateEngine.BUSY_UNTIL] = (clock + 2 * 60 * MINUTE).toString()
+        manifestAnswers()
+        assertTrue(engine().checkNow() is UpdateAnswer.Available)
+    }
+
+    @Test fun theBackoffMatchesTheSharedTiming() {
+        assertEquals(listOf(2L, 4, 8, 16, 32, 60, 60).map { it * MINUTE }, (1..7).map { AppUpdate.busyBackoffMs(it, null) })
+        assertEquals(10 * MINUTE, AppUpdate.busyBackoffMs(1, 600))
+        assertEquals(60 * MINUTE, AppUpdate.busyBackoffMs(1, Long.MAX_VALUE))
+        assertTrue(AppUpdate.isRateLimited(403) && AppUpdate.isRateLimited(429) && !AppUpdate.isRateLimited(500))
+    }
 
     @Test fun aServerErrorOrAnUnreadableAnswerIsAFailure() {
         val e = engine().apply { automatic = true }

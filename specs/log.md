@@ -1,3 +1,6 @@
+# 2026-12-22
+* **Update**: [App updates](app-update.md) (D73, untagged): the fallback after a failed manifest is its CDN copy on raw.githubusercontent.com, not GitHub's Releases API; 403 and 429 are "Update check is temporarily busy" with a 2-to-60-minute wait, in Kotlin, Rust and TypeScript, tested against 127.0.0.1 (D73).
+
 # 2026-12-21
 * **Update**: [App updates](app-update.md) (0.33.2, untagged): on Windows the app opens again after its installer succeeds (0 or 3010), from one PowerShell script for Kotlin and Rust passed as `-EncodedCommand`.
 

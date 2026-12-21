@@ -11,8 +11,11 @@ interface UpdateStore {
     fun put(key: String, value: String?)
 }
 
-/** An answer over HTTP. [body] is empty for a `304`. */
-class HttpAnswer(val status: Int, val body: ByteArray, val etag: String? = null)
+/**
+ * An answer over HTTP. [body] is empty for a `304`. [retryAfterSeconds]: the `Retry-After` header in
+ * seconds, when the server sent one as a number.
+ */
+class HttpAnswer(val status: Int, val body: ByteArray, val etag: String? = null, val retryAfterSeconds: Long? = null)
 
 /**
  * How the updater reaches the network; this library itself never does (`utility-app-update-ui` has the
@@ -53,8 +56,8 @@ class UpdateEngine(
     private val store: UpdateStore,
     private val http: UpdateHttp,
     private val publicKeys: List<String> = DesktopInstaller.SUITE_PUBLIC_KEYS,
-    /** Picks this program's files from a release that holds several, for the fallback ([Release.forDesktopApp]). */
-    private val ownFiles: (Release) -> Release = { it },
+    /** Not used since D73 (the fallback is the manifest's CDN copy, not the release list); kept so apps still build. */
+    @Suppress("unused") private val ownFiles: (Release) -> Release = { it },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     val isDevBuild: Boolean get() = AppUpdate.isDevBuild(currentVersion) || AppUpdate.parseVersion(currentVersion) == null
@@ -73,54 +76,83 @@ class UpdateEngine(
     fun known(): UpdateOffer? = (saved()?.let { UpdateManifest.answer(it, currentVersion, platform) } as? UpdateAnswer.Available)?.offer
 
     /** Whether [checkAutomatically] would make its request now. */
-    fun isDue(): Boolean = AppUpdate.isCheckDue(automatic, currentVersion, time(LAST_SUCCESS), time(LAST_ATTEMPT), now())
+    fun isDue(): Boolean =
+        AppUpdate.isCheckDue(automatic, currentVersion, time(LAST_SUCCESS), time(LAST_ATTEMPT), now()) && busyUntil() == null
 
     /** Call once when the app is opened: one request if it is due, else null and no request. */
-    fun checkAutomatically(): UpdateAnswer? = if (isDue()) askManifest() else null
+    fun checkAutomatically(): UpdateAnswer? = if (isDue()) remember(askManifest(UpdateManifest.URL, primary = true)) else null
 
-    /** "Check for updates": always asks, and asks GitHub's release list once if the manifest fails. */
+    /**
+     * "Check for updates": asks the manifest and, when that fails, its CDN copy once (D73). While the
+     * servers are busy ([UpdateAnswer.Busy]) it gives that answer again without a request, until the wait is over.
+     */
     fun checkNow(): UpdateAnswer {
         if (isDevBuild) return UpdateAnswer.UpToDate
-        val answer = askManifest()
-        return if (answer == UpdateAnswer.CouldNotCheck) askReleases() else answer
+        busyUntil()?.let { return UpdateAnswer.Busy(it) }
+        val first = askManifest(UpdateManifest.URL, primary = true)
+        if (first is Asked.Answered) return remember(first)
+        val second = askManifest(UpdateManifest.FALLBACK_URL, primary = false)
+        if (second is Asked.Answered) return remember(second)
+        val refusals = listOf(first, second).filterIsInstance<Asked.Refused>()
+        return remember(if (refusals.isEmpty()) Asked.Failed else Asked.Refused(refusals.mapNotNull { it.retryAfterSeconds }.maxOrNull()))
     }
 
-    private fun askManifest(): UpdateAnswer {
+    /** What one request gave. */
+    private sealed interface Asked {
+        data class Answered(val answer: UpdateAnswer) : Asked
+        data class Refused(val retryAfterSeconds: Long?) : Asked
+        data object Failed : Asked
+    }
+
+    /** Turns a result into the answer, and starts or ends the wait after a refusal. */
+    private fun remember(result: Asked): UpdateAnswer = when (result) {
+        is Asked.Answered -> {
+            store.put(BUSY_UNTIL, null)
+            store.put(BUSY_COUNT, null)
+            result.answer
+        }
+        is Asked.Refused -> {
+            val count = (store.get(BUSY_COUNT)?.toIntOrNull() ?: 0) + 1
+            val until = now() + AppUpdate.busyBackoffMs(count, result.retryAfterSeconds)
+            store.put(BUSY_COUNT, count.toString())
+            store.put(BUSY_UNTIL, until.toString())
+            UpdateAnswer.Busy(until)
+        }
+        Asked.Failed -> UpdateAnswer.CouldNotCheck
+    }
+
+    /** The end of the wait after a refusal, while it lasts. A wait longer than the longest one (the clock was set back) is over. */
+    private fun busyUntil(): Long? {
+        val until = time(BUSY_UNTIL) ?: return null
+        val left = until - now()
+        return until.takeIf { left > 0 && left <= AppUpdate.BUSY_BACKOFF_MAX_MS }
+    }
+
+    /** One request for the manifest at [url]. Only the [primary] address sends and keeps the ETag. */
+    private fun askManifest(url: String, primary: Boolean): Asked {
         store.put(LAST_ATTEMPT, now().toString())
         val saved = saved()
-        val etag = store.get(ETAG).takeIf { saved != null }
+        val etag = store.get(ETAG).takeIf { primary && saved != null }
         val headers = buildMap {
             put("Accept", "application/json")
             put("User-Agent", repo.name)
             if (etag != null) put("If-None-Match", etag)
         }
         val answer = try {
-            http.get(UpdateManifest.URL, headers, UpdateManifest.MAX_BYTES)
+            http.get(url, headers, UpdateManifest.MAX_BYTES)
         } catch (_: IOException) {
-            return UpdateAnswer.CouldNotCheck
+            return Asked.Failed
         }
+        if (AppUpdate.isRateLimited(answer.status)) return Asked.Refused(answer.retryAfterSeconds)
         // "Not changed" says nothing about this copy: an update put off with "Not now" is still one.
         val offer = when {
             answer.status == 304 && etag != null -> saved
             answer.status == 200 && answer.body.size <= UpdateManifest.MAX_BYTES ->
                 UpdateManifest.read(answer.body.decodeToString(), repo, app, part, platform)
             else -> null
-        } ?: return UpdateAnswer.CouldNotCheck
-        return succeeded(offer, if (answer.status == 304) etag else answer.etag)
-    }
-
-    /** GitHub's own list, after a failed manifest and only for a person who asked. */
-    private fun askReleases(): UpdateAnswer {
-        val body = try {
-            http.get(repo.releasesApiUrl, repo.requestHeaders, AppUpdate.MAX_RESPONSE_BYTES).takeIf { it.status == 200 }?.body
-        } catch (_: IOException) {
-            null
-        } ?: return UpdateAnswer.CouldNotCheck
-        val release = AppUpdate.parseReleases(body.decodeToString(), repo, platform)?.let(ownFiles) ?: return UpdateAnswer.CouldNotCheck
-        val asset = AppUpdate.pickAsset(release.assets, platform, repo) ?: return UpdateAnswer.CouldNotCheck
-        val offer = UpdateManifest.offer(repo, platform, release.version, release.tag, asset.name, asset.sha256, emptyList())
-            ?: return UpdateAnswer.CouldNotCheck
-        return succeeded(offer, etag = null)
+        } ?: return Asked.Failed
+        // The CDN copy has an ETag of its own, which the primary address would not know: none is kept after it.
+        return Asked.Answered(succeeded(offer, if (!primary) null else if (answer.status == 304) etag else answer.etag))
     }
 
     private fun succeeded(offer: UpdateOffer, etag: String?): UpdateAnswer {
@@ -177,5 +209,9 @@ class UpdateEngine(
         const val ETAG = "update.etag"
         const val FOUND = "update.found"
         const val SHOW_AT_START = "update.showAtStart"
+
+        /** After a `403` or `429` (D73): no request before this time, and how many refusals came in a row. */
+        const val BUSY_UNTIL = "update.busyUntil"
+        const val BUSY_COUNT = "update.busyCount"
     }
 }

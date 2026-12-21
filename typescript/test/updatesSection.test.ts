@@ -104,6 +104,7 @@ const strings: Record<string, string> = {
   "common.appUpdate.upToDateShort": "Up to date",
   "common.appUpdate.availableShort": "Update available (v{version})",
   "common.appUpdate.couldNotCheck": "Couldn't check",
+  "common.appUpdate.checkBusy": "Update check is temporarily busy — try again in a few minutes",
   "common.appUpdate.popupTitle": "Version {version} is available",
   "common.appUpdate.whatsNew": "What's new",
   "common.appUpdate.releaseNotes": "Release notes",
@@ -165,6 +166,8 @@ test("sectionView: each status", () => {
   assert.equal(sectionView({ ...base(), status: "upToDate" }, { t }).status.text, "Up to date");
   const failed = sectionView({ ...base(), status: "couldNotCheck" }, { t });
   assert.deepEqual(failed.status, { text: "Couldn't check", kind: "failure" });
+  const busy = sectionView({ ...base(), status: "busy" }, { t });
+  assert.deepEqual(busy.status, { text: "Update check is temporarily busy — try again in a few minutes", kind: "failure" });
   const found = sectionView({ ...base(), status: "available", update }, { t });
   assert.equal(found.available, "Update available (v1.18.0)");
   const rolled = sectionView({ ...base(), rolledBack: "1.18.0" }, { t });

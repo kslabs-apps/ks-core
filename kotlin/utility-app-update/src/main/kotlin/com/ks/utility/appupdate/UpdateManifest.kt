@@ -37,6 +37,13 @@ sealed interface UpdateAnswer {
 
     /** No answer, or one that cannot be trusted. */
     data object CouldNotCheck : UpdateAnswer
+
+    /**
+     * The servers refused for now (HTTP `403` or `429`, a rate limit; D73). Never shown as a number: the
+     * screens say "Update check is temporarily busy" (`common.appUpdate.checkBusy`). No request is made
+     * before [retryAt] (milliseconds since 1970).
+     */
+    data class Busy(val retryAt: Long) : UpdateAnswer
 }
 
 /**
@@ -46,6 +53,13 @@ sealed interface UpdateAnswer {
  */
 object UpdateManifest {
     const val URL = "https://kslabs-apps.github.io/updates.json"
+
+    /**
+     * The same file through GitHub's CDN (D73), asked only after a press of the button when [URL]
+     * fails. It replaces GitHub's Releases API, whose 60 requests an hour for each address run out on
+     * shared office and mobile networks. The site's workflow commits `site/updates.json` to `main`.
+     */
+    const val FALLBACK_URL = "https://raw.githubusercontent.com/kslabs-apps/kslabs-apps.github.io/main/site/updates.json"
 
     /** A larger answer is not read. */
     const val MAX_BYTES = 64 * 1024

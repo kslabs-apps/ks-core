@@ -26,7 +26,8 @@ export interface UpdatesState {
   version: string;
   /** The "Check for updates automatically" switch. OFF by default. */
   automatic: boolean;
-  status: "idle" | "checking" | "upToDate" | "available" | "couldNotCheck";
+  /** "busy": the servers refused for now (`403`, `429`; D73): "Update check is temporarily busy", never the number. */
+  status: "idle" | "checking" | "upToDate" | "available" | "couldNotCheck" | "busy";
   /** A newer version found; stays set until it is installed. */
   update: { version: string; summary: string[] } | null;
   /** Download progress 0 to 100 while installing; null when nothing is installing. */
@@ -136,6 +137,7 @@ export function sectionView(state: UpdatesState, options: Pick<UpdatesOptions, "
   if (checking) status = { text: t("common.appUpdate.checking"), kind: "result" };
   else if (!offline && state.status === "upToDate") status = { text: t("common.appUpdate.upToDateShort"), kind: "result" };
   else if (!offline && state.status === "couldNotCheck") status = { text: t("common.appUpdate.couldNotCheck"), kind: "failure" };
+  else if (!offline && state.status === "busy") status = { text: t("common.appUpdate.checkBusy"), kind: "failure" };
   const update = offline ? null : state.update;
   const note = !offline && state.message ? { text: t(state.message.key, state.message.params), failure: state.message.failure } : null;
   return {
