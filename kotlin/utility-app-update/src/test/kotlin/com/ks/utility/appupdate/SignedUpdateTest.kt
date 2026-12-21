@@ -18,6 +18,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val ID = "com.example.player"
+private val PROGRAM = File("C:\\Program Files\\Player\\Player.exe")
 
 class SignedUpdateTest {
     private val folder: File = Files.createTempDirectory("ks-signed").toFile()
@@ -43,7 +44,7 @@ class SignedUpdateTest {
     private var quits = 0
 
     private fun installer(os: String = "Mac OS X", run: (List<String>, Boolean) -> Unit = { c, _ -> commands += c }) =
-        DesktopInstaller("Player", { quits++ }, osName = os, run = run, exit = {}, later = { _, action -> action() })
+        DesktopInstaller("Player", { quits++ }, osName = os, run = run, exit = {}, later = { _, action -> action() }, program = { PROGRAM })
 
     private fun file(name: String, text: String = "image") = File(folder, name).apply { writeText(text) }
 
@@ -147,7 +148,8 @@ class SignedUpdateTest {
         val list = sums(msi)
         val result = installer("Windows 11").install(msi, list, sign(list), trust, null, 1)
         assertEquals(Installation.Handed(DesktopInstaller.Opened.WINDOWS, Why.NOT_MAC), result)
-        assertEquals(listOf(DesktopInstaller.windowsCommandAfterQuit(msi, ProcessHandle.current().pid())), commands)
+        // The installer runs once the app has ended, and the app opens again after it.
+        assertEquals(listOf(DesktopInstaller.windowsRelaunchCommand(msi, ProcessHandle.current().pid(), PROGRAM)), commands)
     }
 
     // issue: KU-036

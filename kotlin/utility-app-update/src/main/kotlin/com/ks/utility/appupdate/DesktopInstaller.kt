@@ -10,8 +10,10 @@ import kotlin.system.exitProcess
  * system's own installer or Finder does the rest, with the person watching.
  *
  * - **Windows:** marks the installer as downloaded from the internet (`Zone.Identifier`, zone 3,
- *   so SmartScreen checks it), calls [beforeQuit] and quits at once; the installer (`msiexec /i` for an
- *   `.msi`) starts when this process has ended, so no file it replaces is locked ([windowsCommandAfterQuit]).
+ *   so SmartScreen checks it), calls [beforeQuit] and quits at once; a hidden PowerShell process
+ *   ([windowsRelaunchCommand]) starts the installer (`msiexec /i` for an `.msi`) when this process
+ *   has ended, so no file it replaces is locked, and when it succeeds (0 or 3010) starts the app
+ *   again from the same path.
  * - **macOS:** quarantines the disk image as a browser download would (so Gatekeeper checks it),
  *   opens it, and returns [Opened.MAC] so the app shows `common.appUpdate.openedMacCloses`; after
  *   [quitAfterMs] it calls [beforeQuit] and quits, because Finder cannot replace a running app.
@@ -28,6 +30,8 @@ class DesktopInstaller(
     private val run: (List<String>, Boolean) -> Unit = ::runProcess,
     private val exit: () -> Unit = { exitProcess(0) },
     private val later: (Long, () -> Unit) -> Unit = ::afterDelay,
+    /** The program to start again after a Windows install; null starts nothing. */
+    private val program: () -> File? = ::runningProgram,
 ) {
     enum class Opened { MAC, WINDOWS }
 
@@ -199,7 +203,7 @@ class DesktopInstaller(
         if (windows) {
             require(name.endsWith(".msi") || name.endsWith(".exe")) { "not a Windows installer: ${file.name}" }
             markFromInternet(file)
-            run(windowsCommandAfterQuit(file, ProcessHandle.current().pid()), false)
+            run(windowsRelaunchCommand(file, ProcessHandle.current().pid(), program()), false)
             beforeQuit()
             exit()
             return Opened.WINDOWS
@@ -239,7 +243,8 @@ class DesktopInstaller(
         /**
          * Starts the installer once the process [pid] (this app) has ended, so that no file of the app is
          * locked when it is replaced (decision D67); after 30 s it starts anyway. The installer opens with
-         * its own window; Windows' own PowerShell does the waiting, with no script file.
+         * its own window; Windows' own PowerShell does the waiting, with no script file. Does not open
+         * the app again: [open] uses [windowsRelaunchCommand] from v0.33.2.
          */
         fun windowsCommandAfterQuit(file: File, pid: Long): List<String> {
             val path = "'" + file.path.replace("'", "''") + "'"
@@ -252,6 +257,67 @@ class DesktopInstaller(
                 "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
                 "Wait-Process -Id $pid -Timeout 30 -ErrorAction SilentlyContinue; $start",
             )
+        }
+
+        /**
+         * The Windows update script, one file for Kotlin and Rust (`shared/app-update/windows-relaunch.ps1`,
+         * copied into this module's resources by the build): waits for the app to end, runs the
+         * installer visibly and, when it exits with 0 or 3010, starts the app again.
+         */
+        internal val WINDOWS_RELAUNCH_SCRIPT: String by lazy {
+            checkNotNull(DesktopInstaller::class.java.getResourceAsStream("windows-relaunch.ps1")) { "windows-relaunch.ps1 is missing from the jar" }
+                .use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+
+        /**
+         * [text] as a PowerShell single-quoted string. Inside one only a single quote is special, and
+         * PowerShell also takes the typographic ones (U+2018 to U+201B) for it, so each is doubled.
+         */
+        fun powershellLiteral(text: String): String = buildString {
+            append('\'')
+            for (c in text) {
+                if (c == '\'' || c in '\u2018'..'\u201B') append(c)
+                append(c)
+            }
+            append('\'')
+        }
+
+        /**
+         * The whole script [windowsRelaunchCommand] runs: the app's process [pid], the [installer] and
+         * the program to start again ([app]; null starts nothing), then the shared script.
+         */
+        fun windowsRelaunchScript(installer: File, pid: Long, app: File?): String =
+            "\$AppPid = $pid\r\n\$Installer = ${powershellLiteral(installer.path)}\r\n" +
+                "\$App = ${powershellLiteral(app?.path.orEmpty())}\r\n$WINDOWS_RELAUNCH_SCRIPT"
+
+        /** [script] as PowerShell's `-EncodedCommand` takes it: base64 of its UTF-16LE bytes. */
+        fun powershellEncoded(script: String): String =
+            java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+
+        /**
+         * The command that starts the hidden PowerShell process of a Windows update (decision D67): it
+         * waits for the process [pid] (this app) to end, runs [installer] visibly and waits for it, and
+         * when that exits with 0 or 3010 starts [app] again from the same path (an MSI upgrade keeps
+         * the folder). Every path is inside the encoded script, never pasted into the line.
+         */
+        fun windowsRelaunchCommand(installer: File, pid: Long, app: File?): List<String> = listOf(
+            powershellExe(), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+            "-EncodedCommand", powershellEncoded(windowsRelaunchScript(installer, pid, app)),
+        )
+
+        private fun powershellExe(): String =
+            System.getenv("SystemRoot")?.takeIf { it.isNotEmpty() }?.let { "$it\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" } ?: "powershell.exe"
+
+        /**
+         * The packaged program this app runs as: jpackage's launcher sets `jpackage.app-path`; else
+         * the process's own program, unless that is a bare `java` (a run from Gradle), which is not
+         * started again.
+         */
+        internal fun runningProgram(): File? {
+            System.getProperty("jpackage.app-path")?.takeIf { it.isNotBlank() }?.let { return File(it) }
+            val command = ProcessHandle.current().info().command().orElse(null) ?: return null
+            val name = File(command).name.lowercase()
+            return if (name == "java.exe" || name == "javaw.exe" || name == "java") null else File(command)
         }
 
         /** The `com.apple.quarantine` value of a download: flags 0081, no time, the app as the downloader. */

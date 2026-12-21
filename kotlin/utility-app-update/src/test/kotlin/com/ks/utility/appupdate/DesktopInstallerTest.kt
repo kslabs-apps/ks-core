@@ -17,6 +17,7 @@ class DesktopInstallerTest {
             run = { cmd, wait -> events += "run(${cmd.joinToString(" ")}, wait=$wait)" },
             exit = { events += "exit" },
             later = { ms, action -> delayed = ms to action },
+            program = { File("C:\\Program Files\\KS App\\KS App.exe") },
         )
     }
 
@@ -42,7 +43,7 @@ class DesktopInstallerTest {
         val dir = kotlin.io.path.createTempDirectory("ks-install").toFile()
         val msi = File(dir, "ks-app-v1.2.0-windows-x64.msi").apply { writeText("x") }
         assertEquals(DesktopInstaller.Opened.WINDOWS, r.installer.open(msi))
-        val waiting = DesktopInstaller.windowsCommandAfterQuit(msi, ProcessHandle.current().pid()).joinToString(" ")
+        val waiting = DesktopInstaller.windowsRelaunchCommand(msi, ProcessHandle.current().pid(), File("C:\\Program Files\\KS App\\KS App.exe")).joinToString(" ")
         assertEquals(listOf("run($waiting, wait=false)", "beforeQuit", "exit"), r.events)
         assertEquals(listOf("setup.exe"), DesktopInstaller.windowsCommand(File("setup.exe")))
         dir.deleteRecursively()
@@ -61,6 +62,51 @@ class DesktopInstallerTest {
         // A quote in the person's folder name stays inside the text, and no double quote reaches the command line.
         assertTrue("'O''Neil.exe'" in script("O'Neil.exe"))
         assertTrue('"' !in script("a b.msi"))
+    }
+
+    /** Waits for the app, runs the installer visibly, and opens the app again only after 0 or 3010. */
+    @Test
+    fun windowsRelaunchScriptWaitsInstallsAndOpensTheAppAgain() {
+        val script = DesktopInstaller.windowsRelaunchScript(
+            File("C:\\Users\\O'Neil\\Down loads\\a.msi"), 4242, File("C:\\Program Files\\Karya Code\\karya.exe"),
+        )
+        // The same three lines as Rust's windows_relaunch_script, then the shared file.
+        assertTrue(
+            script.startsWith(
+                "\$AppPid = 4242\r\n\$Installer = 'C:\\Users\\O''Neil\\Down loads\\a.msi'\r\n\$App = 'C:\\Program Files\\Karya Code\\karya.exe'\r\n",
+            ),
+            script,
+        )
+        val body = DesktopInstaller.WINDOWS_RELAUNCH_SCRIPT
+        assertTrue(script.endsWith(body))
+        fun at(needle: String) = body.indexOf(needle).also { check(it >= 0) { "missing: $needle" } }
+        assertTrue(at("WaitForExit(60000)") < at("msiexec.exe") && at("msiexec.exe") < at("\$installing.WaitForExit()"))
+        assertTrue(at("\$installing.WaitForExit()") < at("\$again.FileName = \$App"))
+        assertTrue("\$code -eq 0 -or \$code -eq 3010" in body)
+        assertTrue("/q" !in body, "nothing silent")
+        assertTrue("\$App = ''\r\n" in DesktopInstaller.windowsRelaunchScript(File("a.msi"), 1, null))
+    }
+
+    @Test
+    fun windowsCommandCarriesTheScriptEncodedAndQuoted() {
+        assertEquals("'O''Neil'", DesktopInstaller.powershellLiteral("O'Neil"))
+        assertEquals("'x\u2019\u2019y\u2018\u2018z'", DesktopInstaller.powershellLiteral("x\u2019y\u2018z"))
+        assertEquals("'\$(calc) `\" ;'", DesktopInstaller.powershellLiteral("\$(calc) `\" ;"))
+        assertEquals("ZABpAHIA", DesktopInstaller.powershellEncoded("dir"))
+        val msi = File("C:\\T\\it's.msi")
+        val app = File("C:\\P\\A.exe")
+        val c = DesktopInstaller.windowsRelaunchCommand(msi, 7, app)
+        assertTrue(c[0].endsWith("powershell.exe"))
+        assertEquals(listOf("-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"), c.subList(1, 6))
+        assertEquals(DesktopInstaller.powershellEncoded(DesktopInstaller.windowsRelaunchScript(msi, 7, app)), c[6])
+        assertTrue(c[6].all { it.isLetterOrDigit() || it in "+/=" }, "no path on the command line")
+    }
+
+    @Test
+    fun theJarCarriesTheSharedWindowsScript() {
+        val shared = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "shared/app-update/windows-relaunch.ps1") }.first { it.isFile }
+        assertEquals(shared.readText(), DesktopInstaller.WINDOWS_RELAUNCH_SCRIPT)
     }
 
     @Test

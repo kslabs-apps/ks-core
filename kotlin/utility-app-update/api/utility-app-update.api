@@ -25,8 +25,8 @@ public final class com/ks/utility/appupdate/DesktopInstaller {
 	public static final field INSTALL_QUIT_AFTER_MS J
 	public static final field MAC_QUIT_AFTER_MS J
 	public static final field ZONE_IDENTIFIER Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;JLjava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun install (Ljava/io/File;[BLjava/lang/String;Lcom/ks/utility/appupdate/DesktopInstaller$Trust;)Lcom/ks/utility/appupdate/DesktopInstaller$Installation;
 	public final fun install (Ljava/io/File;[BLjava/lang/String;Lcom/ks/utility/appupdate/DesktopInstaller$Trust;Z)Lcom/ks/utility/appupdate/DesktopInstaller$Installation;
 	public final fun open (Ljava/io/File;)Lcom/ks/utility/appupdate/DesktopInstaller$Opened;
@@ -34,9 +34,13 @@ public final class com/ks/utility/appupdate/DesktopInstaller {
 
 public final class com/ks/utility/appupdate/DesktopInstaller$Companion {
 	public final fun getSUITE_PUBLIC_KEYS ()Ljava/util/List;
+	public final fun powershellEncoded (Ljava/lang/String;)Ljava/lang/String;
+	public final fun powershellLiteral (Ljava/lang/String;)Ljava/lang/String;
 	public final fun quarantineValue (Ljava/lang/String;)Ljava/lang/String;
 	public final fun windowsCommand (Ljava/io/File;)Ljava/util/List;
 	public final fun windowsCommandAfterQuit (Ljava/io/File;J)Ljava/util/List;
+	public final fun windowsRelaunchCommand (Ljava/io/File;JLjava/io/File;)Ljava/util/List;
+	public final fun windowsRelaunchScript (Ljava/io/File;JLjava/io/File;)Ljava/lang/String;
 }
 
 public abstract interface class com/ks/utility/appupdate/DesktopInstaller$Installation {

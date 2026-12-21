@@ -110,6 +110,30 @@ fn windows_checks_the_file_and_then_shows_its_installer() {
 }
 
 #[test]
+fn windows_hands_the_installer_to_the_waiting_script_that_opens_the_app_again() {
+    let started = RefCell::new(Vec::<Vec<String>>::new());
+    let start = |c: &[String]| -> io::Result<()> {
+        started.borrow_mut().push(c.to_vec());
+        Ok(())
+    };
+    let exe = PathBuf::from(r"C:\Program Files\Player\player.exe");
+    let ctx = Context { os: "windows", exe: Some(exe.clone()), pid: 4242, start: &start };
+    let dir = std::env::temp_dir().join(format!("ks-signed-win-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(MSI);
+    std::fs::write(&file, "image").unwrap();
+    let r = install_with(&file, "Player", &format!("{IMAGE_SHA}  {MSI}\n").into_bytes(), Some(SIG_MSI_A), &trust("1.0.0"), &ctx);
+    assert!(matches!(r, Ok(Installation::Handed { how: Opened::Windows, why: Why::NotMac })), "{r:?}");
+    assert_eq!(*started.borrow(), [super::super::windows_relaunch_command(&file, Some(&exe), 4242)]);
+    // A refused file starts nothing.
+    started.borrow_mut().clear();
+    let r = install_with(&file, "Player", &format!("{IMAGE_SHA}  {MSI}\n").into_bytes(), Some(SIG_C), &trust("1.0.0"), &ctx);
+    assert!(matches!(r, Err(InstallError::Refused(Refusal::Signature))));
+    assert!(started.borrow().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_mac_file_must_be_a_disk_image() {
     let list = format!("{IMAGE_SHA}  {MSI}\n").into_bytes();
     let r = precheck("macos", Path::new(MSI), &image_sha, &list, Some(SIG_MSI_A), &trust("1.0.0"), Some(Path::new(RUNNING)), &always);

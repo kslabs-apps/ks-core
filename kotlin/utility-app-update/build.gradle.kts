@@ -25,10 +25,11 @@ kotlin {
     abiValidation()
 }
 
-// The swap script is one file for Kotlin and Rust (shared/app-update/mac-swap.sh, KU-062).
+// The swap script is one file for Kotlin and Rust (shared/app-update/mac-swap.sh, KU-062), and so is
+// the Windows update script (windows-relaunch.ps1).
 tasks.processResources {
     from("../../shared/app-update") {
-        include("mac-swap.sh")
+        include("mac-swap.sh", "windows-relaunch.ps1")
         into("com/ks/utility/appupdate")
     }
 }

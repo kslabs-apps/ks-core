@@ -4,6 +4,12 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.33.2] - unreleased
+
+### Fixed
+
+- **A Windows app opens again after its in-app update.** Kotlin and Rust now leave the same small hidden PowerShell process (`shared/app-update/windows-relaunch.ps1`): it waits for the app to end, runs the installer visibly, and starts the app again from the same path when the installer exits with 0 or 3010 (1602, cancelled, and any other code start nothing). Paths go in through `-EncodedCommand`, never pasted into a command line. Rust also waits for the app to end now, instead of starting the installer while it runs. New: Kotlin `DesktopInstaller.windowsRelaunchCommand`, `windowsRelaunchScript`, `powershellLiteral`, `powershellEncoded`; Rust `install::open_with`, `plan_with`, `windows_relaunch_command`, `windows_relaunch_script`, `powershell_literal`, `powershell_encoded`, `mark_from_internet`, `WINDOWS_RELAUNCH_SCRIPT` (`spawn_detached` moves to `install`, its path unchanged). Karya Code 1.1.0 to 1.2.0 on Windows 11 had to be started by hand.
+
 ## [0.33.1] - 2026-12-19
 
 ### Added

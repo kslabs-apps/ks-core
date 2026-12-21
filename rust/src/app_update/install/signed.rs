@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::{Opened, open};
+use super::{Opened, mark_from_internet, open, plan, windows_relaunch_command};
+use super::spawn_detached;
 use crate::app_update::confirm;
 use crate::app_update::signature::{self, Check, SUITE_PUBLIC_KEYS};
 use crate::app_update::{is_dev_build, is_newer};
@@ -289,16 +290,6 @@ pub fn swap_command(
     ]
 }
 
-/// Starts `c` in a process group of its own, with no input or output, so it outlives the app that
-/// started it and what is sent to the app's group. Kotlin's installer does the same through a shell.
-pub fn spawn_detached(c: &[String]) -> io::Result<()> {
-    let mut cmd = Command::new(&c[0]);
-    cmd.args(&c[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    cmd.spawn().map(|_| ())
-}
-
 // ---- Running them. ----
 
 /// Runs `command` and gives what it printed; an error when it fails.
@@ -452,7 +443,18 @@ pub fn install_with_options(
     ctx: &Context<'_>,
     options: &Options,
 ) -> Result<Installation, InstallError> {
-    let hand = |why: Why| -> Result<Installation, InstallError> { Ok(Installation::Handed { how: open(file, app_name)?, why }) };
+    let hand = |why: Why| -> Result<Installation, InstallError> {
+        if ctx.os == "windows" {
+            // The installer runs once the app has ended, and the app opens again after it.
+            plan(file, app_name, ctx.os)?;
+            if cfg!(windows) {
+                mark_from_internet(file);
+            }
+            (ctx.start)(&windows_relaunch_command(file, ctx.exe.as_deref(), ctx.pid))?;
+            return Ok(Installation::Handed { how: Opened::Windows, why });
+        }
+        Ok(Installation::Handed { how: open(file, app_name)?, why })
+    };
     let app = match precheck(ctx.os, file, &|| sha256_file(file), sums, signature, trust, ctx.exe.as_deref(), &can_write)? {
         Precheck::Hand(why) => return hand(why),
         Precheck::Replace(app) => app,
