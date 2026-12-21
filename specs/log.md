@@ -1,3 +1,6 @@
+# 2026-12-22
+* **Add**: [ks-sync](sync.md) (D73, untagged): spec and threat model; the dependency-free module `com.ks:utility-sync` (sync and op ids, the op log with `INSERT OR IGNORE`, the SQLite schema, the PIN and its tries, the QR text). J-PAKE and the TLS link wait for the owner's approval of their dependencies.
+
 # 2026-12-21
 * **Update**: [App updates](app-update.md) (0.33.2, untagged): on Windows the app opens again after its installer succeeds (0 or 3010), from one PowerShell script for Kotlin and Rust passed as `-EncodedCommand`.
 
