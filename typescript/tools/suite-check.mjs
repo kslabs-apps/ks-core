@@ -441,7 +441,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     }
   }
   for (const m of read(join(root, ".gitmodules")).matchAll(/url\s*=\s*\S*(?:kumasumit|kslabs-apps)\/([\w-]+?)(?:\.git)?\/?\s*$/gm)) {
-    if (m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-utility)`);
+    if (m[1] !== "ks-core" && m[1] !== "ks-utility") problems.push(`.gitmodules: ${m[1]} is another app's repository; no app depends on another app (shared code lives in ks-core)`);
   }
 
   // 7. The ks-utility pin: the declarations the app's stack must make, all the newest tag
