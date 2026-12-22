@@ -1,3 +1,6 @@
+# 2026-12-22
+* **Update**: [Dependencies](dependencies.md): `rust/Cargo.lock` is kept in git (libc 0.2.191, as recorded), so the Rust dependency guard no longer fails when crates.io has a newer libc.
+
 # 2026-12-21
 * **Update**: [App updates](app-update.md) (0.33.2, untagged): on Windows the app opens again after its installer succeeds (0 or 3010), from one PowerShell script for Kotlin and Rust passed as `-EncodedCommand`.
 
