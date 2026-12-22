@@ -39,7 +39,7 @@ on:
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
   # another owner (specs/release-workflow.md, "When a repository moves").
-  KS_UTILITY_REPO: kslabs-apps/ks-utility
+  KS_UTILITY_REPO: kslabs-apps/ks-core
 
 permissions:
   contents: read

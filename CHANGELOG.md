@@ -4,6 +4,13 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-22
+
+### Changed
+
+- **Repository renamed to `kslabs-apps/ks-core` (D77):** updated reusable workflows (`KS_UTILITY_REPO`) and `release-verify.mjs` to point to `kslabs-apps/ks-core`. Kept internal submodule paths, package/crate names, and Kotlin coordinates (`ks-utility`, `com.ks:utility`) unchanged for zero breakage.
+- **Dual-URL compatibility:** `suite-check.mjs`, `pin-check.mjs`, and `capability-check.mjs` accept both `kslabs-apps/ks-core` and legacy `kslabs-apps/ks-utility` URLs while existing apps migrate.
+
 ## [0.34.0] - 2026-12-22
 
 ### Changed

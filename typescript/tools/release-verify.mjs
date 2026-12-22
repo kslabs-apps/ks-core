@@ -37,7 +37,7 @@ import { appRelease, infixOf, parseApps, parseRenamedFrom } from "./desktop-apps
 import { aabAttribute, aapt2, checkFile, installerWant, msiProperty, powershell, zipEntries } from "./release-version.mjs";
 
 const TV = /google-?tv|android-?tv|[-_.]tv[-_.]/i;
-const KS_UTILITY = `https://github.com/${process.env.KS_UTILITY_REPO || "kslabs-apps/ks-utility"}.git`;
+const KS_UTILITY = `https://github.com/${process.env.KS_UTILITY_REPO || "kslabs-apps/ks-core"}.git`;
 
 /**
  * What a release file is: its kind and the updater's platform for it; null for other files. In a
