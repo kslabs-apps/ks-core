@@ -11,99 +11,54 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import com.ks.utility.playbackengine.player.EncryptedMediaSource
+import com.ks.utility.playbackengine.player.EncryptedRangeReader
 import com.ks.utility.playbackengine.player.SeekableDataSource
 import com.ks.utility.playbackengine.player.SeekableDataSourceFactory
-import java.io.IOException
 
 /**
  * Media3 [DataSource] reading decrypted bytes directly from a [SeekableDataSource] in memory
  * with zero plaintext written to disk and full byte-range seek support.
+ *
+ * A thin adapter: the range logic (start, length, clamping, end, close) is [EncryptedRangeReader],
+ * tested on the JVM with real `KSENC1` files. This class maps its errors to [DataSourceException]
+ * codes and reports the transfer events.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class SeekableEncryptedDataSource(
-    private val factory: SeekableDataSourceFactory,
+    factory: SeekableDataSourceFactory,
 ) : BaseDataSource(/* isNetwork = */ false) {
-    private var source: SeekableDataSource? = null
+    private val reader = EncryptedRangeReader(factory)
     private var uri: Uri? = null
-    private var position: Long = 0L
-    private var remaining: Long = C.LENGTH_UNSET.toLong()
-    private var opened: Boolean = false
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
-        val openedSource = try {
-            factory.open()
-        } catch (e: IOException) {
-            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-        } catch (e: Exception) {
-            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-        }
-
-        val totalLength = try {
-            openedSource.length
-        } catch (e: Exception) {
-            runCatching { openedSource.close() }
-            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-        }
-
-        val startPos = dataSpec.position
-        if (startPos < 0L || (totalLength >= 0L && startPos > totalLength)) {
-            runCatching { openedSource.close() }
+        val remaining = try {
+            reader.open(dataSpec.position, dataSpec.length)
+        } catch (_: EncryptedRangeReader.PositionOutOfRangeException) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        } catch (e: Exception) {
+            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
         }
-
-        source = openedSource
         uri = dataSpec.uri
-        position = startPos
-        remaining = when {
-            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
-            totalLength >= 0L -> totalLength - startPos
-            else -> C.LENGTH_UNSET.toLong()
-        }
-        opened = true
         transferStarted(dataSpec)
         return remaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (remaining == 0L) return C.RESULT_END_OF_INPUT
-        val wanted = if (remaining == C.LENGTH_UNSET.toLong()) {
-            length
-        } else {
-            minOf(length.toLong(), remaining).toInt()
-        }
-        val active = source ?: return C.RESULT_END_OF_INPUT
         val read = try {
-            active.readAt(position, buffer, offset, wanted)
-        } catch (e: IOException) {
-            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            reader.read(buffer, offset, length)
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
         }
-        if (read < 0) return C.RESULT_END_OF_INPUT
-        if (read == 0) return 0
-        position += read
-        if (remaining != C.LENGTH_UNSET.toLong()) remaining -= read
-        bytesTransferred(read)
-        return read
+        if (read > 0) bytesTransferred(read)
+        return if (read < 0) C.RESULT_END_OF_INPUT else read
     }
 
     override fun getUri(): Uri? = uri
 
     override fun close() {
         uri = null
-        val active = source
-        source = null
-        try {
-            active?.close()
-        } catch (_: Exception) {
-        } finally {
-            if (opened) {
-                opened = false
-                transferEnded()
-            }
-        }
+        if (reader.close()) transferEnded()
     }
 }
 

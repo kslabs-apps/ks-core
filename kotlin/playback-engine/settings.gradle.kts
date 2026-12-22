@@ -36,4 +36,8 @@ include(":ffmpeg")
 includeBuild("../media-core")
 
 // Only when this build is run by itself: a host that includes it gets the engine alone.
-if (gradle.parent == null) include(":sample-host:desktop", ":sample-host:android")
+if (gradle.parent == null) {
+    include(":sample-host:desktop", ":sample-host:android")
+    // The file engine, for desktopTest only: real KSENC1 files for EncryptedRangeReaderTest.
+    includeBuild("../file-engine")
+}

@@ -64,6 +64,9 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.test)
                 // Skia's native library for this machine, so tests can draw video frames (VideoColourTest).
                 implementation(compose.desktop.currentOs)
+                // Real KSENC1 files and device keys (EncryptedRangeReaderTest); tests only, and only
+                // when this build runs by itself (settings.gradle.kts includes the file engine then).
+                if (gradle.parent == null) implementation("com.ks:file-engine")
             }
         }
         androidMain.dependencies {

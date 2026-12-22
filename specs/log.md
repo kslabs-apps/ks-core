@@ -1,4 +1,5 @@
 # 2026-12-22
+* **Update**: [Encrypted store](encrypted-store.md) (untagged, D73): the Media3 `SeekableEncryptedDataSource`'s range logic moved to `EncryptedRangeReader` and tested on the JVM with real `KSENC1` files; the device check of seek and resume is still left.
 * **Update**: [App updates](app-update.md) (D73, untagged): the fallback after a failed manifest is its CDN copy on raw.githubusercontent.com, not GitHub's Releases API; 403 and 429 are "Update check is temporarily busy" with a 2-to-60-minute wait, in Kotlin, Rust and TypeScript, tested against 127.0.0.1 (D73).
 * **Update**: [Dependencies](dependencies.md): `rust/Cargo.lock` is kept in git (libc 0.2.191, as recorded), so the Rust dependency guard no longer fails when crates.io has a newer libc.
 
