@@ -1,3 +1,10 @@
+# 2026-12-22
+* **Update**: [ks-sync](sync.md) (D73 Option A, untagged): implemented `rust/ks-sync` (separate crate, leaving zero-dependency `rust/Cargo.toml` untouched) reusing Karya Code's reviewed J-PAKE (`ks-sync jpake 1`) and RFC 7250 raw Ed25519 TLS 1.3 with `curve25519-dalek =4.1.3` (`serial` guard on `x86_64`, `RUSTSEC-2026-0620`), `ring =0.17.14`, `rustls =0.23.46`, `rustls-webpki =0.103.17`, and `zeroize 1.9`, plus coarse-grained C ABI and hand-written JNI bridge (`KsSyncNative.kt`, zero `jni` crate).
+* **Add**: [ks-sync](sync.md) (D73, untagged): spec and threat model; the dependency-free module `com.ks:utility-sync` (sync and op ids, the op log with `INSERT OR IGNORE`, the SQLite schema, the PIN and its tries, the QR text). J-PAKE and the TLS link wait for the owner's approval of their dependencies.
+* **Update**: [Encrypted store](encrypted-store.md) (untagged, D73): the Media3 `SeekableEncryptedDataSource`'s range logic moved to `EncryptedRangeReader` and tested on the JVM with real `KSENC1` files; the device check of seek and resume is still left.
+* **Update**: [App updates](app-update.md) (D73, untagged): the fallback after a failed manifest is its CDN copy on raw.githubusercontent.com, not GitHub's Releases API; 403 and 429 are "Update check is temporarily busy" with a 2-to-60-minute wait, in Kotlin, Rust and TypeScript, tested against 127.0.0.1 (D73).
+* **Update**: [Dependencies](dependencies.md): `rust/Cargo.lock` is kept in git (libc 0.2.191, as recorded), so the Rust dependency guard no longer fails when crates.io has a newer libc.
+
 # 2026-12-21
 * **Update**: [App updates](app-update.md) (0.33.2, untagged): on Windows the app opens again after its installer succeeds (0 or 3010), from one PowerShell script for Kotlin and Rust passed as `-EncodedCommand`.
 

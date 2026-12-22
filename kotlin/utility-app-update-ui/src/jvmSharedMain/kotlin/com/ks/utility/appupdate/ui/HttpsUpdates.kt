@@ -16,7 +16,7 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
     override fun get(url: String, headers: Map<String, String>, maxBytes: Int): HttpAnswer = request(url, headers) { c ->
         val status = c.responseCode
         val body = if (status == 200) c.inputStream.use { readAtMost(it, maxBytes) } else ByteArray(0)
-        HttpAnswer(status, body, c.getHeaderField("ETag"))
+        HttpAnswer(status, body, c.getHeaderField("ETag"), c.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 })
     }
 
     override fun download(url: String, to: File, progress: (Long, Long) -> Unit): Unit = request(url, emptyMap()) { c ->

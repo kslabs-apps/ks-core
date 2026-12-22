@@ -89,18 +89,19 @@ That is the right level for a home server: it stops casual copying out of the ap
 
 ## Tests
 
-`kotlin/file-engine`: `ChunkedAesGcmTest` (round trips of empty, exact-multiple and multi-chunk files with seeks, wrong key, tampering, reordering, cross-file swap, truncation, wrapped keys, encrypted Markdown read in memory), `EncryptedFileWriterTest` (odd-sized writes with reads at every chunk boundary, empty and exact-multiple downloads, resume after close and after a torn chunk, refused changed source with the part file unchanged, refused short source, wrong key / tampered part / missing header on resume, tamper and truncation of finished files, no plaintext on disk, a 256 MiB stream checked by SHA-256 without holding it), `DeviceKeysTest` (wrap and unwrap only with the same master key and context, master key made once and absent from its file, destroy, a locked store never makes a second key, secrets only on the tools' pipes, the real Keychain or DPAPI with `KS_REAL_SECRET_STORE=1`: run on the owner's Mac on 2026-12-14). `kotlin/file-engine-android` builds and lints `AndroidKeystoreKeyWrapper`. `kotlin/playback-engine`: `EncryptedCallbackMediaTest` (desktop data source and libVLC callbacks).
+`kotlin/file-engine`: `ChunkedAesGcmTest` (round trips of empty, exact-multiple and multi-chunk files with seeks, wrong key, tampering, reordering, cross-file swap, truncation, wrapped keys, encrypted Markdown read in memory), `EncryptedFileWriterTest` (odd-sized writes with reads at every chunk boundary, empty and exact-multiple downloads, resume after close and after a torn chunk, refused changed source with the part file unchanged, refused short source, wrong key / tampered part / missing header on resume, tamper and truncation of finished files, no plaintext on disk, a 256 MiB stream checked by SHA-256 without holding it), `DeviceKeysTest` (wrap and unwrap only with the same master key and context, master key made once and absent from its file, destroy, a locked store never makes a second key, secrets only on the tools' pipes, the real Keychain or DPAPI with `KS_REAL_SECRET_STORE=1`: run on the owner's Mac on 2026-12-14). `kotlin/file-engine-android` builds and lints `AndroidKeystoreKeyWrapper`. `kotlin/playback-engine`: `EncryptedCallbackMediaTest` (desktop data source and libVLC callbacks), `EncryptedRangeReaderTest` (the logic of the Media3 `SeekableEncryptedDataSource`, moved to `EncryptedRangeReader` in `jvmSharedMain`, over real `KSENC1` files: a device key from a fake in-memory OS store, a wrapped file key, an odd-sized multi-chunk file from `EncryptedFileWriter`; reads from the start, inside a chunk, across chunk boundaries, from the last byte and at the end, an explicit length, a start out of range refused, a wrong key and a tampered chunk as `IOException`, close twice, no plaintext or key on disk, and a timed first open and 64 KiB read). The file engine is a test-only dependency there, included only when playback-engine builds by itself.
 
 ## Encrypted store status (2026-12-14)
 
 Done (on `dev`, untagged):
 - Format, readers, Media3 and libVLC data sources (Neon's earlier work), reviewed.
+- The Media3 data source's range logic in `EncryptedRangeReader`, tested on the JVM with real files (2026-12-22, untagged).
 - Resumable `EncryptedFileWriter` with the torn-chunk rule, `verify`, `openDecryptedInputStream`, `decryptToBytes(path)`, `RESUME_MISMATCH`.
 - Device keys: `MasterKeyWrapper`, `DeviceMasterKey`, Keychain and DPAPI stores, `AndroidKeystoreKeyWrapper`.
 
 Left:
 - `AndroidKeystoreKeyWrapper` is compiled and linted only: run it on the Pixel and the Google TV (an instrumented check in a DEV app: wrap, unwrap, `deleteKey`, unwrap fails).
-- The Media3 `SeekableEncryptedDataSource` has no JVM unit test (playback-engine has no Android unit-test set); check seek and resume on a device with a `KSENC1` video in a DEV app.
+- The Media3 `SeekableEncryptedDataSource` is a thin adapter over `EncryptedRangeReader`, whose logic is tested on the JVM (2026-12-22). Still left: check seek and resume on a device with a `KSENC1` video in a DEV app.
 - DPAPI through the real store on the Windows laptop (`KS_REAL_SECRET_STORE=1`, `testing-windows` skill).
 
 Next steps:

@@ -42,6 +42,7 @@ import com.ks.utility.appupdate.ui.resources.common_app_update_auto_hint
 import com.ks.utility.appupdate.ui.resources.common_app_update_available_short
 import com.ks.utility.appupdate.ui.resources.common_app_update_check_button
 import com.ks.utility.appupdate.ui.resources.common_app_update_checking
+import com.ks.utility.appupdate.ui.resources.common_app_update_check_busy
 import com.ks.utility.appupdate.ui.resources.common_app_update_could_not_check
 import com.ks.utility.appupdate.ui.resources.common_app_update_dismiss
 import com.ks.utility.appupdate.ui.resources.common_app_update_rolled_back
@@ -157,6 +158,7 @@ private fun sectionText(step: UpdateStep): String? = when (step) {
     UpdateStep.Checking -> stringResource(Res.string.common_app_update_checking)
     UpdateStep.UpToDate -> stringResource(Res.string.common_app_update_up_to_date_short)
     UpdateStep.CouldNotCheck -> stringResource(Res.string.common_app_update_could_not_check)
+    UpdateStep.Busy -> stringResource(Res.string.common_app_update_check_busy)
     UpdateStep.DevBuild -> stringResource(Res.string.update_dev_build)
     else -> null // the pop-up shows the rest
 }

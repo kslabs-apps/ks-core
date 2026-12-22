@@ -1,0 +1,17 @@
+# curve25519-dalek 4.1.3 can miscompute with AVX-512 (RUSTSEC-2026-0620), so every x86_64 target
+# forces the portable serial backend.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "curve25519_dalek_backend=\"serial\""]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]
+
+[target.x86_64-linux-android]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]
+
+[target.x86_64-apple-darwin]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]

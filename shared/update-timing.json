@@ -3,6 +3,21 @@
   "checkIntervalMs": 259200000,
   "failureBackoffMs": 86400000,
   "manifestMaxBytes": 65536,
+  "busyAbout": "After HTTP 403 or 429 (D73): no request for waitMs; 2 minutes doubled for each refusal in a row, or Retry-After when longer, at most 1 hour.",
+  "busyBackoffFirstMs": 120000,
+  "busyBackoffMaxMs": 3600000,
+  "busyCases": [
+    { "refusals": 1, "retryAfterSeconds": null, "waitMs": 120000 },
+    { "refusals": 2, "retryAfterSeconds": null, "waitMs": 240000 },
+    { "refusals": 3, "retryAfterSeconds": null, "waitMs": 480000 },
+    { "refusals": 5, "retryAfterSeconds": null, "waitMs": 1920000 },
+    { "refusals": 6, "retryAfterSeconds": null, "waitMs": 3600000 },
+    { "refusals": 9, "retryAfterSeconds": null, "waitMs": 3600000 },
+    { "refusals": 1, "retryAfterSeconds": 600, "waitMs": 600000 },
+    { "refusals": 3, "retryAfterSeconds": 60, "waitMs": 480000 },
+    { "refusals": 1, "retryAfterSeconds": 999999, "waitMs": 3600000 },
+    { "refusals": 0, "retryAfterSeconds": null, "waitMs": 120000 }
+  ],
   "cases": [
     { "name": "the switch is off", "enabled": false, "current": "1.0.0", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": false },
     { "name": "never checked", "enabled": true, "current": "1.0.0", "lastSuccess": null, "lastAttempt": null, "now": 1000000000000, "due": true },

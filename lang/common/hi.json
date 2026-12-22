@@ -78,6 +78,7 @@
   "common.appUpdate.upToDateShort": "आपके पास सबसे नया वर्ज़न है",
   "common.appUpdate.availableShort": "अपडेट उपलब्ध है (v{version})",
   "common.appUpdate.couldNotCheck": "जांच नहीं हो पाई",
+  "common.appUpdate.checkBusy": "अपडेट की जांच अभी व्यस्त है — कुछ मिनट बाद फिर से कोशिश करें",
   "common.appUpdate.popupTitle": "वर्ज़न {version} उपलब्ध है",
   "common.appUpdate.whatsNew": "नया क्या है",
   "common.appUpdate.releaseNotes": "रिलीज़ नोट्स",

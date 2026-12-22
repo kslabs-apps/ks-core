@@ -14,6 +14,55 @@ export const FAILURE_BACKOFF_MS = 24 * 60 * 60 * 1000;
 export const MANIFEST_MAX_BYTES = 64 * 1024;
 /** The most of the response body the app should read. */
 export const MAX_RESPONSE_BYTES = 1 << 20;
+/** The update manifest (D67). */
+export const MANIFEST_URL = "https://kslabs-apps.github.io/updates.json";
+/**
+ * The same manifest through GitHub's CDN (D73): asked once, only after a press of the button, when
+ * `MANIFEST_URL` fails. It replaces GitHub's Releases API (60 requests an hour for each address).
+ * Never send it the primary's ETag, and keep none from it.
+ */
+export const MANIFEST_FALLBACK_URL = "https://raw.githubusercontent.com/kslabs-apps/kslabs-apps.github.io/main/site/updates.json";
+/** The first wait after a rate limit (`403`, `429`; D73), doubled after each refusal in a row (ms). */
+export const BUSY_BACKOFF_FIRST_MS = 2 * 60 * 1000;
+/** The longest wait after a rate limit, also for a longer `Retry-After` (ms). */
+export const BUSY_BACKOFF_MAX_MS = 60 * 60 * 1000;
+
+/** A server's "not now": GitHub's rate limits answer `403` or `429`. Never shown to the person as a number. */
+export function isRateLimited(status: number): boolean {
+  return status === 403 || status === 429;
+}
+
+/** How long to wait after the `refusals`-th rate limit in a row: 2, 4, 8, 16, 32, then 60 minutes, or `Retry-After` when longer (at most an hour). */
+export function busyBackoffMs(refusals: number, retryAfterSeconds: number | null): number {
+  const n = Math.min(Math.max(Math.trunc(refusals) || 1, 1), 6);
+  const doubled = BUSY_BACKOFF_FIRST_MS * 2 ** (n - 1);
+  const asked = Math.min(Math.max(retryAfterSeconds ?? 0, 0), BUSY_BACKOFF_MAX_MS / 1000) * 1000;
+  return Math.min(Math.max(doubled, asked), BUSY_BACKOFF_MAX_MS);
+}
+
+/** `Retry-After` in seconds; null for a date or anything else. */
+export function parseRetryAfter(header: string | null | undefined): number | null {
+  const s = header?.trim() ?? "";
+  return /^\d{1,9}$/.test(s) ? Number(s) : null;
+}
+
+/** A check the servers refused for now (`403` or `429`). The store shows `common.appUpdate.checkBusy`. */
+export class UpdateCheckBusy extends Error {
+  /** No request before this time (ms since 1970). */
+  readonly retryAt: number;
+  constructor(retryAt: number) {
+    super("Update check is temporarily busy");
+    this.name = "UpdateCheckBusy";
+    this.retryAt = retryAt;
+  }
+}
+
+/** Whether an error of a check is a rate limit: an `UpdateCheckBusy`, or a message that names HTTP 403 or 429. */
+export function isBusyError(error: unknown): boolean {
+  if (error instanceof UpdateCheckBusy) return true;
+  const text = error instanceof Error ? error.message : String(error);
+  return /\b(?:HTTP\s*|status\s*)?(?:403|429)\b/i.test(text);
+}
 
 /** `vMAJOR.MINOR.PATCH` (one to four numeric parts, optional leading `v`) as numbers. */
 export function parseVersion(s: unknown): number[] | null {
@@ -439,8 +488,11 @@ export function createUpdateStore(driver: UpdateDriver, app: string): UpdateStor
     state = { ...state, ...patch };
     for (const f of [...listeners]) f();
   };
+  // A rate limit is never shown as "HTTP 403" or "429" (D73), whatever the app's own note says.
   const errorNote = (e: unknown, during: "check" | "install"): UpdateNote =>
-    driver.errorNote?.(e, during) ?? { key: during === "check" ? "common.appUpdate.checkFailed" : "common.appUpdate.installFailed", params: { detail: detail(e) } };
+    during === "check" && isBusyError(e)
+      ? { key: "common.appUpdate.checkBusy" }
+      : driver.errorNote?.(e, during) ?? { key: during === "check" ? "common.appUpdate.checkFailed" : "common.appUpdate.installFailed", params: { detail: detail(e) } };
 
   return {
     getState: () => state,

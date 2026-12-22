@@ -78,6 +78,7 @@
   "common.appUpdate.upToDateShort": "Up to date",
   "common.appUpdate.availableShort": "Update available (v{version})",
   "common.appUpdate.couldNotCheck": "Couldn't check",
+  "common.appUpdate.checkBusy": "Update check is temporarily busy — try again in a few minutes",
   "common.appUpdate.popupTitle": "Version {version} is available",
   "common.appUpdate.whatsNew": "What's new",
   "common.appUpdate.releaseNotes": "Release notes",

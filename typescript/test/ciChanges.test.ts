@@ -11,7 +11,7 @@ const run = (...files: string[]) => {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim().split("\n");
 };
-const all = "kotlin=utility-json utility-app-update utility-lang utility-theme utility-selftest utility";
+const all = "kotlin=utility-json utility-app-update utility-lang utility-theme utility-selftest utility-sync utility";
 // utility-theme needs no JSON reader: the graph (kotlin/utility-theme/build.gradle.kts) says so.
 const json = "kotlin=utility-json utility-app-update utility-lang utility";
 

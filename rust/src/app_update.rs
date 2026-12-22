@@ -30,6 +30,38 @@ pub const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 pub const MANIFEST_MAX_BYTES: usize = 64 * 1024;
 /// The most of the response body the app should read; a release is far smaller.
 pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
+/// The first wait after a rate limit (`403`, `429`; D73), doubled after each refusal in a row.
+pub const BUSY_BACKOFF_FIRST: Duration = Duration::from_secs(2 * 60);
+/// The longest wait after a rate limit, also for a longer `Retry-After`.
+pub const BUSY_BACKOFF_MAX: Duration = Duration::from_secs(60 * 60);
+
+/// A server's "not now": GitHub's rate limits answer `403` or `429`. Never show the number:
+/// show `common.appUpdate.checkBusy` and make no request before [`busy_backoff`] has passed.
+pub fn is_rate_limited(status: u16) -> bool {
+    status == 403 || status == 429
+}
+
+/// How long to wait after the `refusals`-th rate limit in a row: 2, 4, 8, 16, 32, then 60 minutes,
+/// or the server's `Retry-After` when that is longer, at most [`BUSY_BACKOFF_MAX`].
+pub fn busy_backoff(refusals: u32, retry_after: Option<Duration>) -> Duration {
+    let doubled = BUSY_BACKOFF_FIRST * (1u32 << (refusals.clamp(1, 6) - 1));
+    doubled.max(retry_after.unwrap_or_default()).min(BUSY_BACKOFF_MAX)
+}
+
+/// `Retry-After` in seconds; `None` for a date or anything else.
+pub fn parse_retry_after(header: &str) -> Option<Duration> {
+    let s = header.trim();
+    if s.is_empty() || s.len() > 9 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok().map(Duration::from_secs)
+}
+
+/// Whether a wait that ends at `until` still holds at `now`. A wait longer than [`BUSY_BACKOFF_MAX`]
+/// (the clock was set back) is over.
+pub fn still_busy(until: SystemTime, now: SystemTime) -> bool {
+    until.duration_since(now).is_ok_and(|left| !left.is_zero() && left <= BUSY_BACKOFF_MAX)
+}
 
 /// The version in a downloaded file's name: `ks-app-v1.15.0-macos-arm64.dmg` is `1.15.0`
 /// (two to four numeric parts after the first `-v`).
@@ -567,6 +599,16 @@ mod tests {
         assert_eq!(CHECK_INTERVAL.as_millis() as u64, ms("checkIntervalMs"));
         assert_eq!(FAILURE_BACKOFF.as_millis() as u64, ms("failureBackoffMs"));
         assert_eq!(MANIFEST_MAX_BYTES as u64, ms("manifestMaxBytes"));
+        assert_eq!(BUSY_BACKOFF_FIRST.as_millis() as u64, ms("busyBackoffFirstMs"));
+        assert_eq!(BUSY_BACKOFF_MAX.as_millis() as u64, ms("busyBackoffMaxMs"));
+        let busy = f.get("busyCases").and_then(Json::as_array).unwrap();
+        assert!(busy.len() >= 10);
+        for c in busy {
+            let refusals = c.get("refusals").and_then(Json::as_u64).unwrap() as u32;
+            let after = c.get("retryAfterSeconds").and_then(Json::as_u64).map(Duration::from_secs);
+            let want = c.get("waitMs").and_then(Json::as_u64).unwrap();
+            assert_eq!(busy_backoff(refusals, after).as_millis() as u64, want, "{refusals} {after:?}");
+        }
         let cases = f.get("cases").and_then(Json::as_array).unwrap();
         assert!(cases.len() >= 9);
         for c in cases {
@@ -578,6 +620,25 @@ mod tests {
             let got = check_due_after(enabled, current, millis(c.get("lastSuccess")), millis(c.get("lastAttempt")), now);
             assert_eq!(got, due, "{name}");
         }
+    }
+
+    #[test]
+    fn a_rate_limit_is_busy_with_a_rising_wait() {
+        let min = Duration::from_secs(60);
+        let waits: Vec<_> = (1..=7).map(|n| busy_backoff(n, None)).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60].map(|m| min * m));
+        assert_eq!(busy_backoff(1, Some(min * 10)), min * 10);
+        assert_eq!(busy_backoff(1, Some(Duration::MAX)), BUSY_BACKOFF_MAX);
+        assert_eq!([200, 304, 403, 404, 429, 500].map(is_rate_limited), [false, false, true, false, true, false]);
+        assert_eq!(parse_retry_after(" 120 "), Some(Duration::from_secs(120)));
+        assert_eq!(parse_retry_after("Wed, 21 Oct 2026 07:28:00 GMT"), None);
+        assert_eq!(parse_retry_after("-1"), None);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
+        assert!(still_busy(now + min, now));
+        assert!(!still_busy(now, now));
+        assert!(!still_busy(now - min, now));
+        assert!(!still_busy(now + BUSY_BACKOFF_MAX + min, now), "a clock set back ends the wait");
+        assert!(manifest::MANIFEST_FALLBACK_URL.starts_with("https://raw.githubusercontent.com/kslabs-apps/kslabs-apps.github.io/main/"));
     }
 
     #[test]
