@@ -4,6 +4,12 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.34.3] - 2026-12-22
+
+### Fixed
+
+- **Close `PinnedProxy` before `libvlc_media_player_stop`:** in `VlcPlayerEngine` (`open`, `stop`, `release`), close localhost proxy client sockets before stopping libVLC so stopping an HLS stream on Windows never stalls libVLC's input thread.
+
 ## [0.34.2] - 2026-12-22
 
 ### Fixed

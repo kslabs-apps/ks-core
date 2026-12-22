@@ -314,8 +314,8 @@ class VlcPlayerEngine private constructor(
             everPlayed = false
             classifying = null
             openDeadline = 0
-            l.libvlc_media_player_stop(mp)
             closeProxy()
+            l.libvlc_media_player_stop(mp)
             closeCallbackMedia()
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
@@ -597,8 +597,8 @@ class VlcPlayerEngine private constructor(
         // into them on its own threads, has stopped.
         frames.hide()
         call { mp ->
-            libvlc_media_player_stop(mp)
             closeProxy()
+            libvlc_media_player_stop(mp)
             closeCallbackMedia()
             frames.clear()
         }
@@ -608,8 +608,8 @@ class VlcPlayerEngine private constructor(
         dropOpen()
         val l = lib
         scope.launch {
-            player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
             closeProxy()
+            player?.let { l?.libvlc_media_player_stop(it); l?.libvlc_media_player_release(it) }
             closeCallbackMedia()
             encryptedSources.clear()
             instance?.let { l?.libvlc_release(it) }
