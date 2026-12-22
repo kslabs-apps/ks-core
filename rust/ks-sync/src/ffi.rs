@@ -82,12 +82,14 @@ pub(crate) fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<Tc
 }
 
 pub(crate) fn allowed_door(flat_keys: &[u8]) -> Option<Door> {
-    if flat_keys.is_empty() || flat_keys.len() % 32 != 0 {
+    if flat_keys.is_empty() || !flat_keys.len().is_multiple_of(32) {
         return None;
     }
     let keys: Vec<Bytes32> = flat_keys
-        .chunks_exact(32)
-        .map(|chunk| Bytes32(chunk.try_into().expect("32 bytes")))
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|chunk| Bytes32(*chunk))
         .collect();
     Some(Arc::new(move |k| keys.contains(k)))
 }
@@ -421,7 +423,7 @@ pub unsafe extern "C" fn ks_sync_link_receive(
 pub unsafe extern "C" fn ks_sync_free_bytes(ptr: *mut u8, len: usize) {
     if !ptr.is_null() {
         // SAFETY: reconstruct exact slice allocated via `into_boxed_slice`.
-        let mut boxed = unsafe { Box::from_raw(slice::from_raw_parts_mut(ptr, len)) };
+        let mut boxed = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) };
         boxed.zeroize();
     }
 }

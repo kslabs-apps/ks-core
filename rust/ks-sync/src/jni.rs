@@ -11,6 +11,13 @@
 //!
 //! All secrets (PKCS#8 key, PIN, pairing token) cross the boundary as wipeable `byte[]` arrays
 //! rather than immutable JVM `String` objects.
+//!
+//! # Safety
+//! Every exported `Java_com_ks_utility_sync_KsSyncNative_*` function must only be invoked by the
+//! JVM matching the exact signatures in `com.ks.utility.sync.KsSyncNative`, passing a valid
+//! `JNIEnv` pointer for the calling thread and live opaque listener/session handles returned by
+//! this library (each closed at most once).
+#![allow(clippy::missing_safety_doc)]
 
 use std::ffi::{CString, c_char, c_void};
 use std::net::{IpAddr, TcpListener};

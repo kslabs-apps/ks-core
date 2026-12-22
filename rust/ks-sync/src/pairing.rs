@@ -52,7 +52,7 @@ fn push_round1(out: &mut Vec<u8>, r: &Round1) {
     out.extend_from_slice(&r.p2.r.0);
 }
 
-fn take_32<'a>(rest: &mut &'a [u8]) -> Option<Bytes32> {
+fn take_32(rest: &mut &[u8]) -> Option<Bytes32> {
     let (head, tail) = rest.split_first_chunk::<32>()?;
     *rest = tail;
     Some(Bytes32(*head))
