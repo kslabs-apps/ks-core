@@ -4,13 +4,21 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-22
+
 ### Changed
 
 - **Zero-403 updater (D73):** after a failed manifest, "Check for updates" asks the manifest's CDN copy (`raw.githubusercontent.com/kslabs-apps/kslabs-apps.github.io/main/site/updates.json`), no longer GitHub's Releases API, whose 60 requests an hour for each address ran out on shared networks. The site must commit `site/updates.json` for that address to answer.
+- **Encrypted media range reading (D73):** extracted the Media3 encrypted data source's range logic into `EncryptedRangeReader` (`kotlin/playback-engine`) and tested it with real `KSENC1` files.
 
 ### Added
 
+- **`ks-sync` Option A core & JNI bridge (D73):** `rust/ks-sync` reusing the reviewed Karya Code 1.3.0 Rust crypto (J-PAKE, pinned Ed25519 TLS 1.3, framed transport, coarse-grained C ABI/JNI) and `kotlin/utility-sync` (`KsSyncNative`, op log, schema, pairing rules).
 - **A busy answer instead of HTTP 403 or 429:** "Update check is temporarily busy — try again in a few minutes" in English and Hindi (`common.appUpdate.checkBusy`), with a wait of 2 minutes doubled up to 1 hour, or `Retry-After`. Kotlin `UpdateAnswer.Busy`, `UpdateStep.Busy`, `AppUpdate.busyBackoffMs`; Rust `busy_backoff`, `is_rate_limited`, `parse_retry_after`, `still_busy`, `manifest::MANIFEST_FALLBACK_URL`; TypeScript `MANIFEST_FALLBACK_URL`, `busyBackoffMs`, `UpdateCheckBusy`, `isBusyError` and the section status `"busy"`. Tested against servers on 127.0.0.1.
+
+### Fixed
+
+- **Locked Rust dependencies:** `rust/Cargo.lock` is tracked in git so the Rust dependency guard validates locked versions (`libc 0.2.191`) cleanly.
 
 ## [0.33.2] - 2026-12-22
 
