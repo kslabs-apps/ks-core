@@ -55,6 +55,7 @@ class UpdateScreensTest {
         onNodeWithText("Update available (v1.18.0)").assertExists()
         for ((step, text) in listOf(
             UpdateStep.Checking to "Checking…", UpdateStep.UpToDate to "Up to date", UpdateStep.CouldNotCheck to "Couldn't check",
+            UpdateStep.Busy to "Update check is temporarily busy — try again in a few minutes",
         )) {
             fake.state.value = UpdatesState("1.17.1", step = step)
             onNodeWithTag(UpdateTags.STATUS).assertTextContains(text)

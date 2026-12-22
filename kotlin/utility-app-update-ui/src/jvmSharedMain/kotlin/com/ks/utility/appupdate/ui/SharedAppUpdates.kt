@@ -114,6 +114,7 @@ public class SharedAppUpdates(
                     is UpdateAnswer.Available -> it.copy(news = answer.offer.news(), popup = true, step = UpdateStep.Idle)
                     UpdateAnswer.UpToDate -> it.copy(news = null, step = UpdateStep.UpToDate)
                     UpdateAnswer.CouldNotCheck -> it.copy(step = UpdateStep.CouldNotCheck)
+                    is UpdateAnswer.Busy -> it.copy(step = UpdateStep.Busy)
                 }
             }
         }

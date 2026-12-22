@@ -109,6 +109,14 @@ public final class com/ks/utility/appupdate/ui/UpdateProblem : java/lang/Enum {
 public abstract interface class com/ks/utility/appupdate/ui/UpdateStep {
 }
 
+public final class com/ks/utility/appupdate/ui/UpdateStep$Busy : com/ks/utility/appupdate/ui/UpdateStep {
+	public static final field $stable I
+	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$Busy;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/appupdate/ui/UpdateStep$Checking : com/ks/utility/appupdate/ui/UpdateStep {
 	public static final field $stable I
 	public static final field INSTANCE Lcom/ks/utility/appupdate/ui/UpdateStep$Checking;

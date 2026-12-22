@@ -152,6 +152,25 @@ object AppUpdate {
     /** The most of the response body the app should read. */
     const val MAX_RESPONSE_BYTES = 1 shl 20
 
+    /** The first wait after a rate limit (`403`, `429`; D73): 2 minutes, doubled after each refusal in a row. */
+    const val BUSY_BACKOFF_FIRST_MS = 2L * 60 * 1000
+
+    /** The longest wait after a rate limit, also for a longer `Retry-After`: 1 hour. */
+    const val BUSY_BACKOFF_MAX_MS = 60L * 60 * 1000
+
+    /** A server's "not now": GitHub's rate limits answer `403` or `429`. Never shown to the person as a number. */
+    fun isRateLimited(status: Int): Boolean = status == 403 || status == 429
+
+    /**
+     * How long to wait after the [refusals]-th rate limit in a row: 2, 4, 8, 16, 32, then 60 minutes, or
+     * the server's [retryAfterSeconds] when that is longer, at most [BUSY_BACKOFF_MAX_MS].
+     */
+    fun busyBackoffMs(refusals: Int, retryAfterSeconds: Long?): Long {
+        val doubled = BUSY_BACKOFF_FIRST_MS shl (refusals.coerceIn(1, 6) - 1)
+        val asked = (retryAfterSeconds ?: 0L).coerceIn(0L, BUSY_BACKOFF_MAX_MS / 1000) * 1000
+        return maxOf(doubled, asked).coerceAtMost(BUSY_BACKOFF_MAX_MS)
+    }
+
     private val VERSION = Regex("^v?(\\d{1,9}(?:\\.\\d{1,9}){0,3})$")
     private val DIGEST = Regex("^sha256:[0-9a-fA-F]{64}$")
     private val ARM = listOf("aarch64", "arm64", "apple-silicon")
