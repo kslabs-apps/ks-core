@@ -164,6 +164,8 @@ test("the same rules hold under the suite's new owner", () => {
   assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.34\.0; use @release/);
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release\n");
   assert.deepEqual(check(root), []);
+  write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kslabs-apps/ks-core.git\n');
+  assert.deepEqual(check(root), []);
   write(root, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://github.com/kslabs-apps/ks-jaiplayer.git\n');
   assert.match(check(root).join(" | "), /jaiplayer is another app's repository/);
 });

@@ -4,6 +4,12 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-22
+
+### Fixed
+
+- **`suite-check.mjs` `.gitmodules` allowlist:** allow `kslabs-apps/ks-core` alongside legacy `kslabs-apps/ks-utility` so apps migrated to the `ks-core` submodule URL pass strict `suite-check`.
+
 ## [0.34.1] - 2026-12-22
 
 ### Changed
