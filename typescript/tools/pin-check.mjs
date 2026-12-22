@@ -32,7 +32,7 @@ export function npmDeclarations(text) {
   const out = [];
   const add = (value) => {
     if (typeof value !== "string") return;
-    const m = /^(?:git\+)?(?:https?:\/\/|ssh:\/\/git@|git@)?(?:github\.com[/:]|github:)?[\w.-]+\/ks-utility(?:\.git)?(?:#(.+))?$/.exec(value);
+    const m = /^(?:git\+)?(?:https?:\/\/|ssh:\/\/git@|git@)?(?:github\.com[/:]|github:)?[\w.-]+\/ks-(?:core|utility)(?:\.git)?(?:#(.+))?$/.exec(value);
     const ref = m?.[1];
     if (!ref) out.push({ ref: value, kind: "other" });
     else out.push({ ref, kind: TAG.test(ref) ? "tag" : SHA.test(ref) ? "rev" : "branch" });
@@ -74,14 +74,14 @@ export function cargoDeclarations(text) {
 
 /** What a package-lock.json resolves ks-utility to: the full commits, and the refs it records. */
 export function npmLockResolutions(text) {
-  const shas = [...text.matchAll(/"resolved"\s*:\s*"[^"]*\/ks-utility(?:\.git)?#([0-9a-f]{40})"/g)].map((m) => m[1]);
-  const refs = [...text.matchAll(/"ks-utility"\s*:\s*"[^"]*\/ks-utility(?:\.git)?#([^"\s]+)"/g)].map((m) => m[1]);
+  const shas = [...text.matchAll(/"resolved"\s*:\s*"[^"]*\/ks-(?:core|utility)(?:\.git)?#([0-9a-f]{40})"/g)].map((m) => m[1]);
+  const refs = [...text.matchAll(/"ks-utility"\s*:\s*"[^"]*\/ks-(?:core|utility)(?:\.git)?#([^"\s]+)"/g)].map((m) => m[1]);
   return { shas, refs };
 }
 
 /** What a Cargo.lock resolves ks-utility to: [{ ref, sha }]. */
 export function cargoLockResolutions(text) {
-  return [...text.matchAll(/source\s*=\s*"git\+https:\/\/github\.com\/[\w.-]+\/ks-utility(?:\.git)?(?:\?(?:tag|rev|branch)=([^"#]+))?#([0-9a-f]{40})"/g)]
+  return [...text.matchAll(/source\s*=\s*"git\+https:\/\/github\.com\/[\w.-]+\/ks-(?:core|utility)(?:\.git)?(?:\?(?:tag|rev|branch)=([^"#]+))?#([0-9a-f]{40})"/g)]
     .map((m) => ({ ref: m[1] ?? null, sha: m[2] }));
 }
 

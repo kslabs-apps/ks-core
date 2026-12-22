@@ -223,4 +223,7 @@ test("the readers: declarations and lock resolutions", () => {
   assert.deepEqual(cargoDeclarations('[dependencies]\nserde = "1"\n'), []);
   assert.deepEqual(cargoLockResolutions(`source = "git+https://github.com/kslabs-apps/ks-utility?tag=v0.30.0#${NEW.commit}"`), [{ ref: "v0.30.0", sha: NEW.commit }]);
   assert.deepEqual(npmLockResolutions(`"resolved": "git+ssh://git@github.com/kslabs-apps/ks-utility.git#${NEW.commit}"`).shas, [NEW.commit]);
+  assert.deepEqual(npmDeclarations('{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#v0.34.1"}}'), [{ ref: "v0.34.1", kind: "tag" }]);
+  assert.deepEqual(cargoLockResolutions(`source = "git+https://github.com/kslabs-apps/ks-core?tag=v0.34.1#${NEW.commit}"`), [{ ref: "v0.34.1", sha: NEW.commit }]);
+  assert.deepEqual(npmLockResolutions(`"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"`).shas, [NEW.commit]);
 });

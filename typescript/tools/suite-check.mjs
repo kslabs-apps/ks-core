@@ -454,7 +454,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   //    production secrets in the environment "production".
   for (const f of all.filter((f) => isWorkflow(rel(f)))) {
     const text = read(f);
-    for (const m of text.matchAll(/(?:kumasumit|kslabs-apps)\/ks-utility\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
+    for (const m of text.matchAll(/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
       const pilot = m[2] === "main" || /^[0-9a-f]{40}$/.test(m[2]);
       if (m[2] === "release" || (allowDev && pilot)) continue;
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @release${allowDev || pilot ? " (@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main)" : ""}`);

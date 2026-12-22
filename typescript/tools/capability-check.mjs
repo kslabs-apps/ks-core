@@ -92,7 +92,7 @@ export function utilityCapabilityProblems(files, read) {
     for (const e of edgesInBuildFile(text, [...known, "testkit", "playback-ui-testkit"])) {
       if (TESTKIT.test(e.to) && e.kind !== "test") problems.push(`${f}: ${e.to} is a test kit used outside tests (${e.config}); a test kit stays in test configurations and source sets`);
     }
-    for (const m of text.matchAll(/\b(?:kumasumit\/(?=ks-)|kslabs-apps\/)([\w-]+)/g)) if (m[1] !== "ks-utility") problems.push(`${f}: names ${m[1]}, an app's repository; ks-utility depends on no app`);
+    for (const m of text.matchAll(/\b(?:kumasumit\/(?=ks-)|kslabs-apps\/)([\w-]+)/g)) if (m[1] !== "ks-core" && m[1] !== "ks-utility") problems.push(`${f}: names ${m[1]}, an app's repository; ks-utility depends on no app`);
     for (const m of text.matchAll(/"com\.ks:([\w.-]+)/g)) if (!known.has(m[1]) && !(m[1] in CAPABILITIES) && !TESTKIT.test(m[1])) problems.push(`${f}: com.ks:${m[1]} is no module of ks-utility`);
   }
   return [...new Set(problems)];
