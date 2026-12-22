@@ -201,6 +201,10 @@ on:
         description: "The runner label of the one macOS job (Apple silicon)."
         type: string
         default: "macos-15"
+      windows-runner:
+        description: "The runner label of the one Windows job (x64)."
+        type: string
+        default: "windows-2025"
       beta-platforms:
         description: "Platforms whose release notes call them Beta, space-separated (android google-tv mac windows). Windows is one until the owner has tested the app by hand on a real PC: pass \"\" only with that pass recorded in specs/progress.md (ks-suite-check)."
         type: string
@@ -1508,7 +1512,8 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: [version, approve]
     if: >-
-      !cancelled() && needs.version.result == 'success' &&
+      !cancelled() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' &&
+      needs.version.result == 'success' &&
       (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.version.outputs.prod != 'true')) &&
       needs.version.outputs.mac == 'true'
     strategy:
@@ -1516,7 +1521,7 @@ jobs:
       matrix:
         arch: [arm64]
     # Apple silicon only: jpackage packages the JDK it runs on.
-    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
+    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || (inputs.mac-runner || 'macos-15') }}
     # The build and the checks of its dmg (and the DEV build's self-test).
     timeout-minutes: ${{ inputs.self-test != '' && 80 || 50 }}
     outputs:
@@ -1960,10 +1965,11 @@ jobs:
     name: Windows
     needs: [version, approve]
     if: >-
-      !cancelled() && needs.version.result == 'success' &&
+      !cancelled() && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' &&
+      needs.version.result == 'success' &&
       (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.version.outputs.prod != 'true')) &&
       needs.version.outputs.windows == 'true'
-    runs-on: windows-2025
+    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","Windows","X64"]') || (inputs.windows-runner || 'windows-2025') }}
     timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

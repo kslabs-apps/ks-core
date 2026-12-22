@@ -190,12 +190,40 @@ test("renamed-from allows declared prior product names and rejects invalid ones"
   assert.equal(cli("--renamed-from").status, 2);
 });
 
-test("after publishing: published, no pre-release, and latest only for a plain tag", () => {
+test("after publishing: published, no pre-release, and latest only for a plain tag (or platform-only repo)", () => {
   const ok = { draft: false, prerelease: false };
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "v1.2.0"), []);
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "mac-v1.3.0"), []);
   assert.match(publishedProblems({ draft: true, prerelease: true }, { tag_name: "v1.1.0" }, "v1.2.0").join(), /still a draft.*pre-release.*latest release is v1\.1\.0/);
   assert.match(publishedProblems(ok, { tag_name: "mac-v1.3.0" }, "mac-v1.3.0").join(), /marked latest/);
+  assert.match(publishedProblems(ok, { tag_name: "android-v1.0.0" }, "android-v1.0.0", { hasPlainRelease: true }).join(), /marked latest/);
+  assert.deepEqual(publishedProblems(ok, { tag_name: "android-v1.0.0" }, "android-v1.0.0", { hasPlainRelease: false }), []);
+});
+
+test("published command checks whether any published plain v* release exists", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "ks-gh-pub-"));
+  const state = join(bin, "state.json");
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env node
+const fs = require("node:fs");
+const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
+const p = process.argv[3];
+if (p.endsWith("/releases?per_page=100")) process.stdout.write(JSON.stringify(s.list));
+else if (p.endsWith("/releases/latest")) process.stdout.write(JSON.stringify(s.latest));
+else process.stdout.write(JSON.stringify(s.release));
+`, { mode: 0o755 });
+  const o = { repo: "kumasumit/ks-app", tag: "android-v1.0.0", version: "1.0.0" };
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    writeFileSync(state, JSON.stringify({
+      list: [{ tag_name: "android-v1.0.0", draft: false, prerelease: false }, { tag_name: "v0.9.0", draft: true, prerelease: false }, { tag_name: "v0.8.0", draft: false, prerelease: true }],
+      latest: { tag_name: "android-v1.0.0" },
+      release: { tag_name: "android-v1.0.0", draft: false, prerelease: false },
+    }));
+    assert.deepEqual(await command("published", o), []);
+  } finally {
+    process.env.PATH = path;
+  }
 });
 
 test("Windows evidence is written as a table", () => {

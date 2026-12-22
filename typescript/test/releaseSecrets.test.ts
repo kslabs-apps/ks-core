@@ -208,6 +208,7 @@ test("suite-check: a production secret outside the environment, and pull_request
   assert.match(one(job(`${call}    secrets:\n      KEY_ALIAS: \${{ secrets.KEY_ALIAS }}\n`)).join(), /names KEY_ALIAS for a called workflow; pass `secrets: inherit`/);
   assert.deepEqual(one(job(`${call}    secrets: inherit\n`)), []);
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:\n    branches: [main]", "on: [push, pull_request_target]"]) assert.match(one(`${on}\njobs:\n  a:\n    steps: []\n`).join(), /pull_request_target/);
+  assert.deepEqual(one(job("    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'\n    steps: []\n")), [], "a defensive event guard");
 });
 
 test("a production run without a reviewer passes only as a hands-free release with a guarded main", shell, () => {
