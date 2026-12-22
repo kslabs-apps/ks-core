@@ -33,6 +33,7 @@ okf_version: "0.2"
 
 * [File engine](file-engine.md) - The ks-utility module kotlin/file-engine: type detection, safe read-only document parsing (TXT, MD, CSV, DOCX, XLSX), PDF through each OS's own renderer (with kotlin/file-engine-android), legacy DOC/XLS rejection, seekable chunked AES-256-GCM store, and archive delegation.
 * [Encrypted store](encrypted-store.md) - The generic part of protected offline downloads: per-OS device keys, the chunked AES-256-GCM file format, the resumable writer, in-memory readers and players, the threat model and the honest limit.
+* [ks-sync](sync.md) - Pairing and offline-first sync between a person's own devices with zero cloud (D73): the design, the threat model, the zero-duplicate layer, and the dependencies waiting for the owner's approval.
 
 # Reference
 

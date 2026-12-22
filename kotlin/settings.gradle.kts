@@ -30,4 +30,4 @@ dependencyResolutionManagement {
 // wrapper: only a dev or androidTest configuration takes it (specs/self-test-kotlin.md).
 rootProject.name = "ks-utility-kotlin"
 
-include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-selftest", ":utility")
+include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-selftest", ":utility-sync", ":utility")

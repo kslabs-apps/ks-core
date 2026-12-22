@@ -1,0 +1,212 @@
+public final class com/ks/utility/sync/KsSyncNative {
+	public static final field INSTANCE Lcom/ks/utility/sync/KsSyncNative;
+	public final fun bindListener (Ljava/lang/String;I)Lcom/ks/utility/sync/SyncListener;
+	public static synthetic fun bindListener$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncListener;
+	public final fun generateKey ()[B
+	public final fun isPrivateIp (Ljava/lang/String;)Z
+	public final fun keyFingerprint ([B)[B
+	public final fun linkAccept (Lcom/ks/utility/sync/SyncListener;[BLjava/util/List;I)Lcom/ks/utility/sync/SyncSession;
+	public static synthetic fun linkAccept$default (Lcom/ks/utility/sync/KsSyncNative;Lcom/ks/utility/sync/SyncListener;[BLjava/util/List;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncSession;
+	public final fun linkConnect (Ljava/lang/String;I[BLjava/util/List;I)Lcom/ks/utility/sync/SyncSession;
+	public static synthetic fun linkConnect$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;I[BLjava/util/List;IILjava/lang/Object;)Lcom/ks/utility/sync/SyncSession;
+	public final fun load (Ljava/lang/String;)V
+	public final fun loadDefault ()V
+	public final fun newPin ()[B
+	public final fun pairJoin (Ljava/lang/String;I[BLjava/lang/String;[B[BI)Lcom/ks/utility/sync/SyncJoinResult;
+	public static synthetic fun pairJoin$default (Lcom/ks/utility/sync/KsSyncNative;Ljava/lang/String;I[BLjava/lang/String;[B[BIILjava/lang/Object;)Lcom/ks/utility/sync/SyncJoinResult;
+	public final fun pairListen (Lcom/ks/utility/sync/SyncListener;[BLjava/lang/String;[BI)Lcom/ks/utility/sync/SyncListenResult;
+	public static synthetic fun pairListen$default (Lcom/ks/utility/sync/KsSyncNative;Lcom/ks/utility/sync/SyncListener;[BLjava/lang/String;[BIILjava/lang/Object;)Lcom/ks/utility/sync/SyncListenResult;
+	public final fun publicKey ([B)[B
+	public final fun tokenHash ([B)[B
+}
+
+public final class com/ks/utility/sync/MemorySyncStore : com/ks/utility/sync/SyncStore {
+	public fun <init> ()V
+	public final fun getSize ()I
+	public fun head (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/sync/SyncOp;
+	public fun insertOpIfAbsent (Lcom/ks/utility/sync/SyncOp;)Z
+	public fun maxClock ()J
+	public final fun records (Ljava/lang/String;)Ljava/util/Map;
+	public fun setHead (Lcom/ks/utility/sync/SyncOp;)V
+}
+
+public final class com/ks/utility/sync/PairingGuard {
+	public static final field Companion Lcom/ks/utility/sync/PairingGuard$Companion;
+	public static final field JOINS_PER_HOUR I
+	public static final field SHOWN_MS J
+	public static final field TRIES I
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun begin ()Z
+	public final fun end (Z)V
+	public final fun getBusy ()Z
+	public final fun hide ()V
+	public final fun isShown ()Z
+	public final fun mayJoin ()Z
+	public final fun show ()V
+	public final fun spend ()Z
+}
+
+public final class com/ks/utility/sync/PairingGuard$Companion {
+}
+
+public final class com/ks/utility/sync/PairingQr {
+	public static final field Companion Lcom/ks/utility/sync/PairingQr$Companion;
+	public static final field SCHEME Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/sync/PairingQr;
+	public static synthetic fun copy$default (Lcom/ks/utility/sync/PairingQr;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/sync/PairingQr;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getKey ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPin ()Ljava/lang/String;
+	public final fun getPort ()I
+	public fun hashCode ()I
+	public final fun text ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/sync/PairingQr$Companion {
+	public final fun parse (Ljava/lang/String;)Lcom/ks/utility/sync/PairingQr;
+}
+
+public final class com/ks/utility/sync/SyncConflict {
+	public fun <init> (Lcom/ks/utility/sync/SyncOp;Lcom/ks/utility/sync/SyncOp;)V
+	public final fun component1 ()Lcom/ks/utility/sync/SyncOp;
+	public final fun component2 ()Lcom/ks/utility/sync/SyncOp;
+	public final fun copy (Lcom/ks/utility/sync/SyncOp;Lcom/ks/utility/sync/SyncOp;)Lcom/ks/utility/sync/SyncConflict;
+	public static synthetic fun copy$default (Lcom/ks/utility/sync/SyncConflict;Lcom/ks/utility/sync/SyncOp;Lcom/ks/utility/sync/SyncOp;ILjava/lang/Object;)Lcom/ks/utility/sync/SyncConflict;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKept ()Lcom/ks/utility/sync/SyncOp;
+	public final fun getReplaced ()Lcom/ks/utility/sync/SyncOp;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/sync/SyncIds {
+	public static final field INSTANCE Lcom/ks/utility/sync/SyncIds;
+	public final fun isValid (Ljava/lang/String;)Z
+	public final fun newOpId ()Ljava/lang/String;
+	public final fun newSyncId ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/sync/SyncJoinResult {
+	public fun <init> ([BLjava/lang/String;[BLjava/lang/String;)V
+	public final fun getPeerKey ()[B
+	public final fun getPeerName ()Ljava/lang/String;
+	public final fun getSigns ()Ljava/lang/String;
+	public final fun getToken ()[B
+	public final fun wipeToken ()V
+}
+
+public final class com/ks/utility/sync/SyncListenResult {
+	public fun <init> ([BLjava/lang/String;[BLjava/lang/String;)V
+	public final fun getPeerKey ()[B
+	public final fun getPeerName ()Ljava/lang/String;
+	public final fun getSigns ()Ljava/lang/String;
+	public final fun getTokenHash ()[B
+}
+
+public final class com/ks/utility/sync/SyncListener : java/io/Closeable {
+	public fun close ()V
+	public final fun getPort ()I
+}
+
+public final class com/ks/utility/sync/SyncLog {
+	public static final field Companion Lcom/ks/utility/sync/SyncLog$Companion;
+	public static final field MAX_CLOCK J
+	public static final field MAX_ID I
+	public static final field MAX_PAYLOAD I
+	public fun <init> (Lcom/ks/utility/sync/SyncStore;Ljava/lang/String;)V
+	public final fun local (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lcom/ks/utility/sync/SyncOp;
+	public static synthetic fun local$default (Lcom/ks/utility/sync/SyncLog;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcom/ks/utility/sync/SyncOp;
+	public final fun receive (Ljava/lang/Iterable;)Lcom/ks/utility/sync/SyncResult;
+}
+
+public final class com/ks/utility/sync/SyncLog$Companion {
+	public final fun isWellFormed (Lcom/ks/utility/sync/SyncOp;)Z
+}
+
+public final class com/ks/utility/sync/SyncOp {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZLjava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun component6 ()Z
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZLjava/lang/String;)Lcom/ks/utility/sync/SyncOp;
+	public static synthetic fun copy$default (Lcom/ks/utility/sync/SyncOp;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/sync/SyncOp;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClock ()J
+	public final fun getCollection ()Ljava/lang/String;
+	public final fun getDeleted ()Z
+	public final fun getDevice ()Ljava/lang/String;
+	public final fun getOpId ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/String;
+	public final fun getSyncId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+	public final fun winsOver (Lcom/ks/utility/sync/SyncOp;)Z
+}
+
+public final class com/ks/utility/sync/SyncPin {
+	public static final field DIGITS I
+	public static final field INSTANCE Lcom/ks/utility/sync/SyncPin;
+	public final fun generate (Ljava/security/SecureRandom;)Ljava/lang/String;
+	public static synthetic fun generate$default (Lcom/ks/utility/sync/SyncPin;Ljava/security/SecureRandom;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun isValid (Ljava/lang/String;)Z
+}
+
+public final class com/ks/utility/sync/SyncResult {
+	public fun <init> (Ljava/util/List;IIILjava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;IIILjava/util/List;)Lcom/ks/utility/sync/SyncResult;
+	public static synthetic fun copy$default (Lcom/ks/utility/sync/SyncResult;Ljava/util/List;IIILjava/util/List;ILjava/lang/Object;)Lcom/ks/utility/sync/SyncResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplied ()Ljava/util/List;
+	public final fun getConflicts ()Ljava/util/List;
+	public final fun getDuplicates ()I
+	public final fun getOutdated ()I
+	public final fun getRefused ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/sync/SyncSchema {
+	public static final field INSERT_OP Ljava/lang/String;
+	public static final field INSTANCE Lcom/ks/utility/sync/SyncSchema;
+	public static final field SELECT_HEAD Ljava/lang/String;
+	public static final field SELECT_MAX_CLOCK Ljava/lang/String;
+	public static final field UPSERT_HEAD Ljava/lang/String;
+	public final fun getCREATE ()Ljava/util/List;
+}
+
+public final class com/ks/utility/sync/SyncSession : java/io/Closeable {
+	public fun close ()V
+	public final fun getBinding ()[B
+	public final fun getPeerKey ()[B
+	public final fun receive (I)[B
+	public static synthetic fun receive$default (Lcom/ks/utility/sync/SyncSession;IILjava/lang/Object;)[B
+	public final fun send ([B)V
+}
+
+public abstract interface class com/ks/utility/sync/SyncStore {
+	public abstract fun head (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/sync/SyncOp;
+	public abstract fun insertOpIfAbsent (Lcom/ks/utility/sync/SyncOp;)Z
+	public abstract fun maxClock ()J
+	public abstract fun setHead (Lcom/ks/utility/sync/SyncOp;)V
+}
+
