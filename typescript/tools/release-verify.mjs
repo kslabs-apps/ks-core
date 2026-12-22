@@ -774,7 +774,9 @@ export async function command(name, o) {
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
     for (let tries = 0; ; tries++) {
-      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag);
+      const list = api(`repos/${o.repo}/releases?per_page=100`);
+      const hasPlainRelease = list.some((r) => !r.draft && !r.prerelease && /^v\d/.test(r.tag_name));
+      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag, { hasPlainRelease });
       if (found.length === 0 || tries >= 5) { problems.push(...found); break; }
       await sleep(10_000);
     }
@@ -801,14 +803,14 @@ export function downloadBaseline(release, downloaded, now = new Date()) {
   return { tag: release.tag_name, recordedAt: now.toISOString(), files, earlier: [...earlier.values()] };
 }
 
-/** After publishing: not a draft or pre-release; a plain tag is the latest, a platform tag is not. */
-export function publishedProblems(release, latest, tag) {
+/** After publishing: not a draft or pre-release; a plain tag is the latest, a platform tag is not (unless no plain release exists). */
+export function publishedProblems(release, latest, tag, { hasPlainRelease = true } = {}) {
   const problems = [];
   if (release.draft) problems.push(`${tag} is still a draft`);
   if (release.prerelease) problems.push(`${tag} is marked as a pre-release`);
   const plain = /^v\d/.test(tag);
   if (plain && latest.tag_name !== tag) problems.push(`the latest release is ${latest.tag_name}, not ${tag}`);
-  if (!plain && latest.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
+  if (!plain && hasPlainRelease === true && latest.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
   return problems;
 }
 
