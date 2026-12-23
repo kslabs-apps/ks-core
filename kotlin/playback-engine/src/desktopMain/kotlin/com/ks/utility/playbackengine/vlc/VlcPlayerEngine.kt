@@ -62,8 +62,6 @@ class VlcPlayerEngine private constructor(
     private val openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
     /** How long a stream's colours may be looked for, counted from when playback is asked for. */
     private val colourBudgetMs: Long = StreamColour.BUDGET_MS,
-    /** Internal test hook called after the open-timeout watchdog closes the proxy. */
-    private val onOpenTimeoutHook: (() -> Unit)? = null,
 ) : PlayerEngine {
 
     private val _state = MutableStateFlow(
@@ -103,6 +101,8 @@ class VlcPlayerEngine private constructor(
     @Volatile private var timedOutGeneration = -1L
     private val watchdogLock = Any()
     private var watchdogFuture: ScheduledFuture<*>? = null
+    /** Internal test hook called after the open-timeout watchdog closes the proxy. */
+    @Volatile internal var onOpenTimeoutHook: (() -> Unit)? = null
 
     private val lib = vlc?.lib
     private var instance: Pointer? = null
@@ -957,7 +957,9 @@ class VlcPlayerEngine private constructor(
             videoOutput: NativeVideoOutput? = null,
             colourBudgetMs: Long = StreamColour.BUDGET_MS,
             onOpenTimeout: (() -> Unit)? = null,
-        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs, onOpenTimeout)
+        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs).also {
+            it.onOpenTimeoutHook = onOpenTimeout
+        }
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
         /**
