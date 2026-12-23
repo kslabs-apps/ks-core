@@ -14,8 +14,8 @@ const count = (re: RegExp) => text.match(re)?.length ?? 0;
 test("production builds reuse no compiled output and only verified downloads; DEV writes Gradle's cache only when the build files change (D44, D45)", () => {
   assert.equal(count(/uses: gradle\/actions\/setup-gradle@/g), 4);
   // The emulator self-test's: never written, and not read by a production run.
-  assert.equal(count(/cache-read-only: true\n\s+cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \}\}/g), 1);
-  assert.equal(count(/cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \|\| inputs\.write-verification-metadata \}\}/g), 3);
+  assert.equal(count(/cache-read-only: true\n\s+cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \|\| runner\.environment == 'self-hosted' \}\}/g), 1);
+  assert.equal(count(/cache-disabled: \$\{\{ needs\.version\.outputs\.prod == 'true' \|\| inputs\.write-verification-metadata \|\| runner\.environment == 'self-hosted' \}\}/g), 3);
   assert.equal(count(/cache-read-only: \$\{\{ github\.ref != 'refs\/heads\/main' \|\| steps\.gradle-home\.outputs\.cache-hit == 'true' \|\| job\.status != 'success' \}\}/g), 3);
   assert.equal(count(/key: ks-gradle-home-kept-\$\{\{ github\.job \}\}-[^\n]*steps\.gradle-inputs\.outputs\.pin[^\n]*verification-metadata\.xml/g), 3, "a new pin or build file writes it again");
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && \(inputs\.native-cache-paths != '' \|\| inputs\.native-cache-env != ''\)/g), 3);
