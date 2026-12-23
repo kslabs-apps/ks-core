@@ -317,6 +317,7 @@ jobs:
       modules: ${{ steps.desktop.outputs.modules }}
       apps: ${{ steps.desktop.outputs.apps }}
       tools_ref: ${{ steps.suite.outputs.ref }}
+      tools_sha256: ${{ steps.tools-digest.outputs.sha256 }}
       # The platforms of this run with a self-test gate (" mac windows "), and the emulator jobs.
       self_test: ${{ steps.self-test.outputs.platforms }}
       self_test_android: ${{ steps.self-test.outputs.android }}
@@ -718,6 +719,17 @@ jobs:
             echo "::notice::no dependency verification check in this ks-utility"; exit 0
           fi
           if [ "$PROD" = true ]; then node "$tool" check .; else node "$tool" check . --dev; fi
+
+      - name: Digest of ks-tools bundle
+        id: tools-digest
+        run: |
+          [ -d "$RUNNER_TEMP/ks-tools-bundle" ] || { echo "::error::ks-tools-bundle directory is missing."; exit 1; }
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          files="$(cd "$RUNNER_TEMP/ks-tools-bundle" && find . -type f | LC_ALL=C sort)"
+          [ -n "$files" ] || { echo "::error::ks-tools-bundle is empty."; exit 1; }
+          digest="$(cd "$RUNNER_TEMP/ks-tools-bundle" && while IFS= read -r f; do $hasher "$f"; done <<< "$files" | $hasher | awk '{print $1}')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::invalid ks-tools digest: $digest"; exit 1; }
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2772,15 +2784,17 @@ jobs:
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify updater
 
-  # DEV builds only: the DEV APK is already signed with DEV_KEYSTORE_*, so verify-android installs
-  # and starts it on an emulator. Production APKs build unsigned and are signed + verified inside
-  # `publish` (environment: production); self-test-android already tests the DEV build on an emulator.
+  # Runs for BOTH DEV and PROD whenever Android built, with zero `environment: production` and zero
+  # production secrets. For DEV builds, the APK is already signed with DEV_KEYSTORE_*. For PROD
+  # builds, the downloaded unsigned APK(s) are first checked against `needs.android.outputs.sums`,
+  # copied to `$RUNNER_TEMP/throwaway/`, signed ONLY as a throwaway copy with a random ephemeral
+  # keystore, and launched on the emulator. The original artifact is never modified or re-uploaded;
+  # `publish` signs only the original unsigned artifact from `android`.
   verify-android:
     name: Verify Android (emulator)
     needs: [version, android]
     if: >-
       !cancelled() &&
-      needs.version.outputs.prod != 'true' &&
       needs.android.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -2824,6 +2838,11 @@ jobs:
           echo no | avdmanager create avd -n ks-verify -k "$IMAGE" --force > /dev/null
           # Boots in the background while the files are downloaded and checked.
           nohup emulator -avd ks-verify -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: needs.version.outputs.prod == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
       # The APKs (and a DEV build's AABs, uploaded after them).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2837,41 +2856,116 @@ jobs:
         with:
           name: ${{ needs.version.outputs.prefix }}ks-tools
           path: ${{ runner.temp }}/ks-utility-tools
+      - name: Verify ks-tools digest
+        env:
+          EXPECTED_TOOLS_SHA256: ${{ needs.version.outputs.tools_sha256 }}
+          TOOLS_DIR: ${{ runner.temp }}/ks-utility-tools
+        run: |
+          # tools-digest script: begin
+          TOOLS_DIR="${TOOLS_DIR:-$RUNNER_TEMP/ks-utility-tools}"
+          [ -n "${EXPECTED_TOOLS_SHA256:-}" ] || { echo "::error::expected ks-tools SHA-256 digest is empty."; exit 1; }
+          [[ "$EXPECTED_TOOLS_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected ks-tools SHA-256 digest is invalid: $EXPECTED_TOOLS_SHA256"; exit 1; }
+          [ -d "$TOOLS_DIR" ] || { echo "::error::ks-tools directory is missing: $TOOLS_DIR"; exit 1; }
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          files="$(cd "$TOOLS_DIR" && find . -type f | LC_ALL=C sort)"
+          [ -n "$files" ] || { echo "::error::ks-tools directory is empty: $TOOLS_DIR"; exit 1; }
+          actual="$(cd "$TOOLS_DIR" && while IFS= read -r f; do $hasher "$f"; done <<< "$files" | $hasher | awk '{print $1}')"
+          if [ "$actual" != "$EXPECTED_TOOLS_SHA256" ]; then
+            echo "::error::ks-tools SHA-256 digest mismatch: expected $EXPECTED_TOOLS_SHA256, got $actual"
+            exit 1
+          fi
+          echo "ks-tools SHA-256 verified: $actual"
+          # tools-digest script: end
       - name: ks-utility's release tools
         env:
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
         run: |
           tools="$RUNNER_TEMP/ks-utility-tools"
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility $TOOLS_REF has no release verification."; exit 1; }
+      - name: Verify unsigned Android artifact digests (PROD)
+        if: needs.version.outputs.prod == 'true'
+        env:
+          ANDROID_SUMS: ${{ needs.android.outputs.sums }}
+        run: |
+          : > "$RUNNER_TEMP/android.sums"
+          IFS=';' read -r -a pairs <<< "$ANDROID_SUMS"
+          n=0
+          for p in "${pairs[@]}"; do
+            [ -n "${p// /}" ] || continue
+            sha="${p%% *}"; file="${p#* }"
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::invalid SHA-256 digest for $file: $sha"; exit 1; }
+            case "$file" in */*|.*|"") echo "::error::invalid artifact file name: $file"; exit 1 ;; esac
+            printf '%s  %s\n' "$sha" "$file" >> "$RUNNER_TEMP/android.sums"
+            n=$((n + 1))
+          done
+          [ "$n" -gt 0 ] || { echo "::error::the android build job recorded no artifact SHA-256 digests"; exit 1; }
+          (cd release/files && sha256sum -c "$RUNNER_TEMP/android.sums")
       - name: The files tested here
         id: tested
         run: |
           (cd release/files && sha256sum $(ls | LC_ALL=C sort)) | tee "$RUNNER_TEMP/tested.sums"
           echo "sums=$(awk '{printf "%s %s;", $1, $2}' "$RUNNER_TEMP/tested.sums")" >> "$GITHUB_OUTPUT"
-      - name: The previous release's files
-        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Sign throwaway copy for emulator (PROD)
+        id: throwaway
+        if: needs.version.outputs.prod == 'true'
         run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify previous --previous previous --only apk,aab
+          umask 077
+          mkdir -p "$RUNNER_TEMP/throwaway/release/files"
+          cp release/files/*.apk "$RUNNER_TEMP/throwaway/release/files/"
+          PASS="$(openssl rand -hex 24)"
+          keystore="$RUNNER_TEMP/throwaway/ephemeral.jks"
+          keytool -genkeypair -v -keystore "$keystore" -alias throwaway -keyalg RSA -keysize 2048 -validity 2 -storepass "$PASS" -keypass "$PASS" -dname "CN=KS Throwaway"
+          cert_sha256="$(keytool -exportcert -keystore "$keystore" -storepass "$PASS" -alias throwaway 2> /dev/null | openssl dgst -sha256 -r | cut -d ' ' -f 1)"
+          echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner="$(command -v apksigner || find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name apksigner 2> /dev/null | sort -V | tail -n 1)"
+          zipalign="$(command -v zipalign || find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name zipalign 2> /dev/null | sort -V | tail -n 1)"
+          [ -n "$apksigner" ] || { echo "::error::apksigner not found."; exit 1; }
+          [ -n "$zipalign" ] || { echo "::error::zipalign not found."; exit 1; }
+          for apk in "$RUNNER_TEMP/throwaway/release/files"/*.apk; do
+            [ -f "$apk" ] || continue
+            aligned="$RUNNER_TEMP/throwaway/aligned-$(basename "$apk")"
+            signed="$RUNNER_TEMP/throwaway/signed-$(basename "$apk")"
+            if "$zipalign" -c 4 "$apk" > /dev/null 2>&1; then
+              cp "$apk" "$aligned"
+            else
+              "$zipalign" -f 4 "$apk" "$aligned"
+            fi
+            "$apksigner" sign --ks "$keystore" --ks-key-alias throwaway --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$signed" "$aligned"
+            mv "$signed" "$apk"
+            rm -f "$aligned"
+            "$apksigner" verify "$apk"
+          done
+          rm -f "$keystore"
       - name: Android identity and signing
         if: ${{ !cancelled() }}
         env:
-          CERT: ${{ needs.android.outputs.cert }}
+          PROD: ${{ needs.version.outputs.prod }}
+          CERT: ${{ needs.version.outputs.prod == 'true' && steps.throwaway.outputs.cert_sha256 || needs.android.outputs.cert }}
           KS_RENAMED_FROM: ${{ inputs.renamed-from }}
         run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
-          verify identity --previous previous --only apk,aab --cert "$CERT" ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
+          if [ "$PROD" = true ]; then
+            node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" identity --dir "$RUNNER_TEMP/throwaway/release" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only apk --cert "$CERT" ${KS_APPS:+--apps "$KS_APPS"} ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
+          else
+            node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" identity --dir release --previous previous --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only apk,aab --cert "$CERT" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"} ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
+          fi
       - name: Install and start on an emulator
         if: ${{ !cancelled() }}
+        env:
+          PROD: ${{ needs.version.outputs.prod }}
         run: |
-          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           sdk="${ANDROID_HOME:?}"
           export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
           timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' ||
             { tail -n 40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator did not start"; exit 1; }
-          verify start --previous previous --only apk
+          if [ "$PROD" = true ]; then
+            node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" start --dir "$RUNNER_TEMP/throwaway/release" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only apk ${KS_APPS:+--apps "$KS_APPS"}
+          else
+            node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" start --dir release --previous previous --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only apk $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}
+          fi
+      - name: Remove throwaway keystore and copies
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/throwaway"
       - name: Keep the emulator system image (DEV)
         if: ${{ !cancelled() && needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.emu-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2994,13 +3088,14 @@ jobs:
   #   6. Tells the site with the org secret KS_SITE_DISPATCH_TOKEN (non-fatal).
   publish:
     name: Sign and publish
-    needs: [version, android, mac, windows, self-test-android, sizes, ready]
+    needs: [version, android, mac, windows, verify-android, self-test-android, sizes, ready]
     if: >-
       !cancelled() &&
       needs.version.result == 'success' &&
       needs.version.outputs.prod == 'true' &&
       (needs.self-test-android.result == 'success' || (needs.self-test-android.result == 'skipped' && (needs.version.outputs.self_test_android == '' || needs.version.outputs.self_test_android == '[]'))) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true')) &&
+      (needs.verify-android.result == 'success' || (needs.verify-android.result == 'skipped' && needs.version.outputs.phone != 'true' && needs.version.outputs.tv != 'true')) &&
       (needs.mac.result == 'success' || (needs.mac.result == 'skipped' && needs.version.outputs.mac != 'true')) &&
       (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.version.outputs.windows != 'true')) &&
       (needs.sizes.result == 'success' || (needs.sizes.result == 'skipped' && inputs.size-budgets == ''))
@@ -3064,6 +3159,26 @@ jobs:
         with:
           name: ${{ needs.version.outputs.prefix }}ks-tools
           path: ${{ runner.temp }}/ks-utility-tools
+      - name: Verify ks-tools digest
+        env:
+          EXPECTED_TOOLS_SHA256: ${{ needs.version.outputs.tools_sha256 }}
+          TOOLS_DIR: ${{ runner.temp }}/ks-utility-tools
+        run: |
+          # tools-digest script: begin
+          TOOLS_DIR="${TOOLS_DIR:-$RUNNER_TEMP/ks-utility-tools}"
+          [ -n "${EXPECTED_TOOLS_SHA256:-}" ] || { echo "::error::expected ks-tools SHA-256 digest is empty."; exit 1; }
+          [[ "$EXPECTED_TOOLS_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected ks-tools SHA-256 digest is invalid: $EXPECTED_TOOLS_SHA256"; exit 1; }
+          [ -d "$TOOLS_DIR" ] || { echo "::error::ks-tools directory is missing: $TOOLS_DIR"; exit 1; }
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          files="$(cd "$TOOLS_DIR" && find . -type f | LC_ALL=C sort)"
+          [ -n "$files" ] || { echo "::error::ks-tools directory is empty: $TOOLS_DIR"; exit 1; }
+          actual="$(cd "$TOOLS_DIR" && while IFS= read -r f; do $hasher "$f"; done <<< "$files" | $hasher | awk '{print $1}')"
+          if [ "$actual" != "$EXPECTED_TOOLS_SHA256" ]; then
+            echo "::error::ks-tools SHA-256 digest mismatch: expected $EXPECTED_TOOLS_SHA256, got $actual"
+            exit 1
+          fi
+          echo "ks-tools SHA-256 verified: $actual"
+          # tools-digest script: end
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -3250,6 +3365,27 @@ jobs:
             bash "$RUNNER_TEMP/verify-release-signing.sh" signed "$apk" "$aab" "$EXPECTED_CERT_SHA256"
           done
           node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-version.mjs" --expected "$VERSION" dist/*.apk
+      - name: The previous release's files
+        if: needs.version.outputs.prod == 'true' && (needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_AAB: ${{ inputs.build-aab }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/prev-check/files"
+          cp dist/*.apk "$RUNNER_TEMP/prev-check/files/"
+          if [ "$BUILD_AAB" = true ]; then cp dist/*.aab "$RUNNER_TEMP/prev-check/files/"; fi
+          only="apk"; [ "$BUILD_AAB" != true ] || only="apk,aab"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" previous --dir "$RUNNER_TEMP/prev-check" --previous "$RUNNER_TEMP/previous" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only "$only" ${KS_APPS:+--apps "$KS_APPS"}
+      - name: Verify previous release identity and certificate
+        if: needs.version.outputs.prod == 'true' && (needs.version.outputs.phone == 'true' || needs.version.outputs.tv == 'true')
+        env:
+          CERT_SHA256: ${{ steps.sign-android.outputs.cert_sha256 }}
+          KS_RENAMED_FROM: ${{ inputs.renamed-from }}
+          BUILD_AAB: ${{ inputs.build-aab }}
+        run: |
+          only="apk"; [ "$BUILD_AAB" != true ] || only="apk,aab"
+          node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" identity --dir "$RUNNER_TEMP/prev-check" --previous "$RUNNER_TEMP/previous" --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" --only "$only" --cert "$CERT_SHA256" ${KS_APPS:+--apps "$KS_APPS"} ${KS_RENAMED_FROM:+--renamed-from "$KS_RENAMED_FROM"}
+          rm -rf "$RUNNER_TEMP/prev-check" "$RUNNER_TEMP/previous"
       - name: SHA256SUMS
         run: |
           mkdir -p release/meta release/files

@@ -87,7 +87,7 @@ test("Kotlin has ONE post-build environment: production job (publish); builds ru
     assert.match(kotlin.get(id)!, /\n    outputs:[\s\S]*?sums: \$\{\{ steps\.collect\.outputs\.sums \}\}/, `${id} emits artifact SHA-256 sums`);
   }
   const pub = kotlin.get("publish")!;
-  assert.match(pub, /\n    needs: \[version, android, mac, windows, self-test-android, sizes, ready\]\n/);
+  assert.match(pub, /\n    needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]\n/);
   assert.match(pub, /\n    environment: production\n/);
   assert.ok(pub.indexOf("- name: Check required production secrets") < pub.indexOf("- name: Create the draft release"), "fail fast before drafting");
   assert.ok(pub.indexOf("- name: Verify artifact digests from build jobs") < pub.indexOf("- name: Sign Android artifacts"), "verify SHA-256 before signing");
@@ -369,4 +369,106 @@ test("the apps are told one after the other, a minute apart, and one failure doe
   const without = tell("");
   assert.deepEqual([without.status, without.log], [0, [""]]);
   assert.match(without.out, /KS_APPS_DISPATCH_TOKEN is not set/);
+});
+
+test("1a: verify-android runs on prod with throwaway keystore copy only, and publish requires it", () => {
+  const kotlin = jobs("kotlin-app-release.yml");
+  const va = kotlin.get("verify-android")!;
+  const vaIf = /\n    if: >-\n([\s\S]*?)\n    runs-on:/.exec(va)?.[1] ?? "";
+  assert.doesNotMatch(vaIf, /prod != 'true'/, "verify-android must run on prod too");
+  assert.match(vaIf, /needs\.android\.result == 'success'/);
+  assert.doesNotMatch(va, /\n    environment:/, "verify-android must not use any environment");
+  for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(va, new RegExp(`secrets\\.${s}\\b`), `verify-android must not read ${s}`);
+  assert.doesNotMatch(va, /upload-artifact/, "verify-android must never upload throwaway-signed APKs");
+  assert.match(va, /ANDROID_SUMS: \$\{\{ needs\.android\.outputs\.sums \}\}/, "verify-android checks unsigned APK digests first");
+  assert.match(va, /\$RUNNER_TEMP\/throwaway\/release\/files/, "throwaway copy lives under $RUNNER_TEMP/throwaway/");
+  assert.match(va, /keytool -genkeypair -v -keystore "\$keystore" -alias throwaway/, "generates ephemeral throwaway keystore");
+  assert.match(va, /openssl rand -hex 24/, "random password per run");
+  assert.match(va, /"\$apksigner" verify "\$apk"/, "verifies throwaway signature");
+  assert.match(va, /steps\.throwaway\.outputs\.cert_sha256/, "uses throwaway cert SHA-256 on prod");
+  assert.match(va, /- name: Remove throwaway keystore and copies\n        if: always\(\)\n        run: rm -rf "\$RUNNER_TEMP\/throwaway"/, "deletes throwaway dir in if: always()");
+
+  const pub = kotlin.get("publish")!;
+  assert.match(pub, /\n    needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]\n/);
+  assert.match(pub, /\(needs\.verify-android\.result == 'success' \|\| \(needs\.verify-android\.result == 'skipped' && needs\.version\.outputs\.phone != 'true' && needs\.version\.outputs\.tv != 'true'\)\)/);
+  assert.doesNotMatch(pub, /verify-android\.outputs\.sums/, "publish must not consume APKs from verify-android");
+});
+
+test("1b: publish compares against previous release identity and cert after signing and before drafting", () => {
+  const pub = jobs("kotlin-app-release.yml").get("publish")!;
+  const signVerifyIdx = pub.indexOf("- name: Verify Android signatures and version");
+  const prevIdx = pub.indexOf("- name: The previous release's files");
+  const idIdx = pub.indexOf("- name: Verify previous release identity and certificate");
+  const draftIdx = pub.indexOf("- name: Create the draft release");
+  assert.ok(signVerifyIdx > 0 && prevIdx > signVerifyIdx && idIdx > prevIdx && draftIdx > idIdx, "order: verify signed -> previous -> identity -> create draft");
+  const idStep = pub.slice(idIdx, draftIdx);
+  assert.match(idStep, /release-verify\.mjs" identity --dir "\$RUNNER_TEMP\/prev-check" --previous "\$RUNNER_TEMP\/previous"/);
+  assert.match(idStep, /--cert "\$CERT_SHA256"/);
+  assert.match(idStep, /--renamed-from "\$KS_RENAMED_FROM"/);
+  assert.match(idStep, /CERT_SHA256: \$\{\{ steps\.sign-android\.outputs\.cert_sha256 \}\}/);
+  assert.match(idStep, /KS_RENAMED_FROM: \$\{\{ inputs\.renamed-from \}\}/);
+  const prevStep = pub.slice(prevIdx, idIdx);
+  assert.match(prevStep, /release-verify\.mjs" previous --dir "\$RUNNER_TEMP\/prev-check" --previous "\$RUNNER_TEMP\/previous"/);
+  assert.doesNotMatch(prevStep, /--report/, "publish must fail hard on mismatch");
+  assert.doesNotMatch(idStep, /--report/, "publish must fail hard on mismatch");
+});
+
+test("1c: ks-tools digest is computed in version/draft and verified before running any tool", shell, () => {
+  const kVer = jobs("kotlin-app-release.yml").get("version")!;
+  assert.match(kVer, /tools_sha256: \$\{\{ steps\.tools-digest\.outputs\.sha256 \}\}/);
+  assert.match(kVer, /- name: Digest of ks-tools bundle\n        id: tools-digest/);
+  assert.ok(kVer.indexOf("- name: Digest of ks-tools bundle") < kVer.indexOf("name: ${{ steps.variant.outputs.prefix }}ks-tools"));
+
+  const kPub = jobs("kotlin-app-release.yml").get("publish")!;
+  const kVa = jobs("kotlin-app-release.yml").get("verify-android")!;
+  for (const [label, job] of [["kotlin publish", kPub], ["kotlin verify-android", kVa]] as const) {
+    const vIdx = job.indexOf("- name: Verify ks-tools digest");
+    const toolIdx = job.indexOf("- name: ks-utility's release tools");
+    assert.ok(vIdx > 0 && toolIdx > vIdx, `${label}: verifies digest before running any ks-tools script`);
+    assert.match(job, /EXPECTED_TOOLS_SHA256: \$\{\{ needs\.version\.outputs\.tools_sha256 \}\}/, label);
+  }
+
+  const tDraft = jobs("tauri-app-release-publish.yml").get("draft")!;
+  const tPub = jobs("tauri-app-release-publish.yml").get("publish")!;
+  assert.match(tDraft, /tools_sha256: \$\{\{ steps\.tools-digest\.outputs\.sha256 \}\}/);
+  assert.ok(tPub.indexOf("- name: Verify ks-tools digest") > 0 && tPub.indexOf("- name: Verify ks-tools digest") < tPub.indexOf("- name: ks-utility's release tools"));
+  assert.match(tPub, /EXPECTED_TOOLS_SHA256: \$\{\{ needs\.draft\.outputs\.tools_sha256 \}\}/);
+
+  // Execute the actual # tools-digest script against valid, modified, added, missing, and empty cases.
+  const verifyScript = script(workflow("kotlin-app-release.yml"), "tools-digest");
+  const computeStep = kVer.slice(kVer.indexOf("- name: Digest of ks-tools bundle"));
+  const computeScript = computeStep.slice(computeStep.indexOf("run: |\n") + 7).split("\n      - ")[0];
+  const baseDir = temp();
+  const bundleDir = join(baseDir, "ks-tools-bundle");
+  const outFile = join(baseDir, "out");
+  spawnSync("bash", ["-c", `mkdir -p "${bundleDir}/sub" && printf "hello\\n" > "${bundleDir}/a.txt" && printf "world\\n" > "${bundleDir}/sub/b.txt"`]);
+  const comp = spawnSync("bash", ["-eo", "pipefail", "-c", computeScript], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: baseDir, GITHUB_OUTPUT: outFile } });
+  assert.equal(comp.status, 0, comp.stderr);
+  const digest = /^sha256=([0-9a-f]{64})$/m.exec(readFileSync(outFile, "utf8"))?.[1] ?? "";
+  assert.match(digest, /^[0-9a-f]{64}$/);
+
+  const check = (dir: string, expected: string) =>
+    spawnSync("bash", ["-eo", "pipefail", "-c", verifyScript], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: baseDir, TOOLS_DIR: dir, EXPECTED_TOOLS_SHA256: expected } });
+
+  assert.equal(check(bundleDir, digest).status, 0, "matching bundle passes");
+  assert.equal(check(bundleDir, "").status, 1, "empty expected digest fails");
+  assert.equal(check(bundleDir, "not-a-hash").status, 1, "invalid expected digest fails");
+
+  // Modified file fails
+  const modDir = join(baseDir, "mod");
+  spawnSync("cp", ["-R", bundleDir, modDir]);
+  writeFileSync(join(modDir, "a.txt"), "tampered\n");
+  assert.equal(check(modDir, digest).status, 1, "modified file fails");
+
+  // Added file fails
+  const addDir = join(baseDir, "add");
+  spawnSync("cp", ["-R", bundleDir, addDir]);
+  writeFileSync(join(addDir, "extra.txt"), "sneaky\n");
+  assert.equal(check(addDir, digest).status, 1, "added file fails");
+
+  // Missing file fails
+  const missDir = join(baseDir, "miss");
+  spawnSync("cp", ["-R", bundleDir, missDir]);
+  spawnSync("rm", [join(missDir, "sub/b.txt")]);
+  assert.equal(check(missDir, digest).status, 1, "missing file fails");
 });

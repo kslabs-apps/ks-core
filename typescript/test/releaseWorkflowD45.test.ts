@@ -24,7 +24,8 @@ test("the emulator checks need only the Android build, and the release files onl
   assert.match(job("verify-android"), /\n    needs: \[version, android\]\n/);
   assert.match(job("verify-release"), /\n    needs: \[version, draft\]\n/);
   assert.doesNotMatch(job("verify-release"), /emulator|verify start|verify identity/, "nothing Android is left waiting for the draft");
-  for (const step of ["Android identity and signing", "Install and start on an emulator", "The previous release's files"]) assert.match(job("verify-android"), new RegExp(`name: ${step}`));
+  for (const step of ["Android identity and signing", "Install and start on an emulator"]) assert.match(job("verify-android"), new RegExp(`name: ${step}`));
+  assert.match(job("publish"), /name: The previous release's files/);
   // The emulator boots while the files download and are checked.
   const v = job("verify-android");
   assert.ok(v.indexOf("nohup emulator") < v.indexOf("pattern: ${{ needs.version.outputs.prefix }}android*"));
@@ -33,7 +34,7 @@ test("the emulator checks need only the Android build, and the release files onl
 
 test("publish waits for all builds, self-test, sizes, and ready, and verifies build-job SHA-256 digests", () => {
   const p = job("publish");
-  assert.match(p, /needs: \[version, android, mac, windows, self-test-android, sizes, ready\]/);
+  assert.match(p, /needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]/);
   assert.match(p, /needs\.sizes\.result == 'success' \|\| \(needs\.sizes\.result == 'skipped' && inputs\.size-budgets == ''\)/);
   assert.doesNotMatch(p, /needs\.ready\.result/, "a failed summary never blocks a release");
   assert.match(job("discard"), /needs: \[version, publish\]/);

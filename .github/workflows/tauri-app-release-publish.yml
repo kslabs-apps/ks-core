@@ -141,6 +141,7 @@ jobs:
       attestations: write
     outputs:
       tools_ref: ${{ steps.tools.outputs.ref }}
+      tools_sha256: ${{ steps.tools-digest.outputs.sha256 }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -177,6 +178,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ks-tools-bundle"
           cp -R "$tools/typescript" "$RUNNER_TEMP/ks-tools-bundle/"
           [ ! -d "$tools/lang" ] || cp -R "$tools/lang" "$RUNNER_TEMP/ks-tools-bundle/"
+      - name: Digest of ks-tools bundle
+        id: tools-digest
+        run: |
+          [ -d "$RUNNER_TEMP/ks-tools-bundle" ] || { echo "::error::ks-tools-bundle directory is missing."; exit 1; }
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          files="$(cd "$RUNNER_TEMP/ks-tools-bundle" && find . -type f | LC_ALL=C sort)"
+          [ -n "$files" ] || { echo "::error::ks-tools-bundle is empty."; exit 1; }
+          digest="$(cd "$RUNNER_TEMP/ks-tools-bundle" && while IFS= read -r f; do $hasher "$f"; done <<< "$files" | $hasher | awk '{print $1}')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::invalid ks-tools digest: $digest"; exit 1; }
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
@@ -652,6 +663,26 @@ jobs:
         with:
           name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-ks-tools' || 'dev-ks-tools') || 'ks-tools' }}
           path: ${{ runner.temp }}/ks-utility-tools
+      - name: Verify ks-tools digest
+        env:
+          EXPECTED_TOOLS_SHA256: ${{ needs.draft.outputs.tools_sha256 }}
+          TOOLS_DIR: ${{ runner.temp }}/ks-utility-tools
+        run: |
+          # tools-digest script: begin
+          TOOLS_DIR="${TOOLS_DIR:-$RUNNER_TEMP/ks-utility-tools}"
+          [ -n "${EXPECTED_TOOLS_SHA256:-}" ] || { echo "::error::expected ks-tools SHA-256 digest is empty."; exit 1; }
+          [[ "$EXPECTED_TOOLS_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected ks-tools SHA-256 digest is invalid: $EXPECTED_TOOLS_SHA256"; exit 1; }
+          [ -d "$TOOLS_DIR" ] || { echo "::error::ks-tools directory is missing: $TOOLS_DIR"; exit 1; }
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          files="$(cd "$TOOLS_DIR" && find . -type f | LC_ALL=C sort)"
+          [ -n "$files" ] || { echo "::error::ks-tools directory is empty: $TOOLS_DIR"; exit 1; }
+          actual="$(cd "$TOOLS_DIR" && while IFS= read -r f; do $hasher "$f"; done <<< "$files" | $hasher | awk '{print $1}')"
+          if [ "$actual" != "$EXPECTED_TOOLS_SHA256" ]; then
+            echo "::error::ks-tools SHA-256 digest mismatch: expected $EXPECTED_TOOLS_SHA256, got $actual"
+            exit 1
+          fi
+          echo "ks-tools SHA-256 verified: $actual"
+          # tools-digest script: end
       - name: ks-utility's release tools
         env:
           KS_TOOLS: ${{ needs.draft.outputs.tools_ref }}
