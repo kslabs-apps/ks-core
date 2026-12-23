@@ -46,6 +46,17 @@ jobs:
           node-version: "26"
       - name: No app's package in ks-utility
         run: node typescript/tools/suite-check.mjs .
+      - name: Check workflows with actionlint
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          # -shellcheck= skips 58 pre-existing shellcheck info/style warnings (tracked separately);
+          # -ignore skips only job.workflow_sha / job.workflow_repository not yet in actionlint v1.7.12's job schema.
+          # All YAML, expression, context, secret, needs, and jobs.<id>.env checks remain strictly enforced.
+          "$RUNNER_TEMP/actionlint" -shellcheck= -ignore 'property "workflow_(sha|repository)" is not defined' .github/workflows/*.yml
       # D60: every new commit is the owner's, with no AI attribution. Only the new ones: a pull
       # request's base..head (not GitHub's merge ref, whose merge commit GitHub makes), or a push's
       # before..after. Without a base: what main does not have, and for a rewritten main all of it.
