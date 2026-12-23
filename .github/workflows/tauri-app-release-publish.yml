@@ -114,6 +114,10 @@ env:
   KS_UTILITY_REPO: kslabs-apps/ks-core
   # The site that is told about a release.
   KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
+  # Never inherit shared compiler or native caches from a self-hosted runner's .env (D45).
+  RUSTC_WRAPPER: ""
+  SCCACHE_DIR: ""
+  STREAMFLIX_FFMPEG_CACHE: ""
 
 permissions:
   contents: read

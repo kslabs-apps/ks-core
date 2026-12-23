@@ -838,6 +838,11 @@ jobs:
     # The production key is a secret of this environment. Empty in a DEV build: no approval, no key.
     environment: ${{ needs.version.outputs.prod == 'true' && 'production' || '' }}
     timeout-minutes: 40
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
       verified: ${{ steps.verify.outputs.verified }}
@@ -1125,7 +1130,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1136,29 +1141,29 @@ jobs:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
-          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata || runner.environment == 'self-hosted' }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
       # tag reads only its own and the default branch's caches). Strict verification checks every
       # file it uses, so a changed file fails the build.
       - name: Restore Gradle dependency downloads (read-only, PROD)
         id: deps
-        if: needs.version.outputs.prod == 'true'
+        if: needs.version.outputs.prod == 'true' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
         id: gradle-deps
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
           NAME: ${{ inputs.native-cache-env }}
         run: |
@@ -1166,7 +1171,7 @@ jobs:
           echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1485,7 +1490,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1493,16 +1498,16 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1524,6 +1529,11 @@ jobs:
     runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || (inputs.mac-runner || 'macos-15') }}
     # The build and the checks of its dmg (and the DEV build's self-test).
     timeout-minutes: ${{ inputs.self-test != '' && 80 || 50 }}
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     outputs:
       started: ${{ steps.started.outputs.started }}
     steps:
@@ -1617,7 +1627,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1628,29 +1638,29 @@ jobs:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
-          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata || runner.environment == 'self-hosted' }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
       # tag reads only its own and the default branch's caches). Strict verification checks every
       # file it uses, so a changed file fails the build.
       - name: Restore Gradle dependency downloads (read-only, PROD)
         id: deps
-        if: needs.version.outputs.prod == 'true'
+        if: needs.version.outputs.prod == 'true' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
         id: gradle-deps
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
           NAME: ${{ inputs.native-cache-env }}
         run: |
@@ -1658,7 +1668,7 @@ jobs:
           echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1914,7 +1924,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1922,16 +1932,16 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -1971,6 +1981,11 @@ jobs:
       needs.version.outputs.windows == 'true'
     runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","Windows","X64"]') || (inputs.windows-runner || 'windows-2025') }}
     timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2051,7 +2066,7 @@ jobs:
         run: echo "pin=$(git rev-parse HEAD:ks-utility 2>/dev/null || echo none)" >> "$GITHUB_OUTPUT"
       - name: Gradle's cache is kept for these build files (DEV)
         id: gradle-home
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -2062,29 +2077,29 @@ jobs:
           # job.status: setup-gradle's post step evaluates this again, so a failed job saves
           # no Gradle home (KU-070).
           cache-read-only: ${{ github.ref != 'refs/heads/main' || steps.gradle-home.outputs.cache-hit == 'true' || job.status != 'success' }}
-          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || inputs.write-verification-metadata || runner.environment == 'self-hosted' }}
       # D44/D45: a production build restores downloaded dependencies only (no Gradle distribution,
       # no transforms, no compiled output), read-only, from the cache a DEV build of main keeps (a
       # tag reads only its own and the default branch's caches). Strict verification checks every
       # file it uses, so a changed file fails the build.
       - name: Restore Gradle dependency downloads (read-only, PROD)
         id: deps
-        if: needs.version.outputs.prod == 'true'
+        if: needs.version.outputs.prod == 'true' && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
         id: gradle-deps
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata && runner.environment != 'self-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
-        if: needs.version.outputs.prod != 'true' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && inputs.native-cache-env != '' && inputs.native-cache-files != ''
         env:
           NAME: ${{ inputs.native-cache-env }}
         run: |
@@ -2092,7 +2107,7 @@ jobs:
           echo "$NAME=$GITHUB_WORKSPACE/.ks-native-cache" >> "$GITHUB_ENV"
       - name: Restore the native sources and builds
         id: native
-        if: needs.version.outputs.prod != 'true' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
+        if: needs.version.outputs.prod != 'true' && runner.environment != 'self-hosted' && (inputs.native-cache-paths != '' || inputs.native-cache-env != '') && inputs.native-cache-files != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -2351,7 +2366,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the native sources and builds
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.native.outcome == 'success' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -2359,16 +2374,16 @@ jobs:
             ${{ inputs.native-cache-env != '' && '.ks-native-cache' || '' }}
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Save Gradle dependency downloads (for PROD read-only restore)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         run: mkdir -p "$RUNNER_TEMP/ks-gradle-home-kept" && date -u > "$RUNNER_TEMP/ks-gradle-home-kept/at"
       - name: Save the mark (DEV)
-        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
+        if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && runner.environment != 'self-hosted' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ks-gradle-home-kept
@@ -2387,6 +2402,11 @@ jobs:
         include: ${{ fromJSON(needs.version.outputs.self_test_android || '[{"platform":"none"}]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2420,7 +2440,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: true
-          cache-disabled: ${{ needs.version.outputs.prod == 'true' }}
+          cache-disabled: ${{ needs.version.outputs.prod == 'true' || runner.environment == 'self-hosted' }}
       - name: Start the emulator
         env:
           IMAGE: ${{ matrix.image }}

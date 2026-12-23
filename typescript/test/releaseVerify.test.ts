@@ -13,7 +13,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, assertNoMacConflicts, assertNoWindowsConflicts, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, findMacConflicts, findWindowsConflicts, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -621,4 +621,91 @@ test("the self-test gate: the runner's exit code decides, and only a DEV install
   const missingServer = selfTestTargets([files[1]], appsList, { app: "ks-app", required: "r.json", only: "macos-arm64" });
   assert.match(missingServer.problems.join(), /no desktop file to self-test/);
   assert.match((await command("selftest", { dir: folder({ "ks-app-dev-1.2.0-dev+abc1234-macos-arm64.dmg": "x" }), repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0", only: "macos-arm64", app: "ks-app", required: "r.json", apps: JSON.stringify(appsList) })).join(), /no desktop file to self-test/);
+});
+
+test("pre-install/pre-launch guards refuse existing installs, user data, or Uninstall registry entries", () => {
+  const root = mkdtempSync(join(tmpdir(), "ks-guard-"));
+  const macApps = join(root, "Applications");
+  const macSupport = join(root, "Application Support");
+  mkdirSync(macApps, { recursive: true });
+  mkdirSync(macSupport, { recursive: true });
+
+  // Clean macOS environment allows proceeding.
+  assert.deepEqual(findMacConflicts("KS App", { applicationsDir: macApps, appSupportDir: macSupport }), []);
+  assert.doesNotThrow(() => assertNoMacConflicts("KS App", { applicationsDir: macApps, appSupportDir: macSupport }));
+
+  // Existing /Applications/<App>.app refuses.
+  mkdirSync(join(macApps, "KS App.app"));
+  assert.throws(
+    () => assertNoMacConflicts("KS App", { applicationsDir: macApps, appSupportDir: macSupport }),
+    new RegExp(`Refusing to launch "KS App".*existing app install:.*KS App\\.app`),
+  );
+
+  // Existing ~/Library/Application Support/<App> refuses.
+  const macAppsClean = join(root, "Applications-clean");
+  mkdirSync(macAppsClean);
+  mkdirSync(join(macSupport, "KS App"));
+  assert.throws(
+    () => assertNoMacConflicts("KS App", { applicationsDir: macAppsClean, appSupportDir: macSupport }),
+    /Refusing to launch "KS App".*existing user app data:.*KS App/,
+  );
+
+  // Clean Windows environment allows proceeding.
+  const winPf = join(root, "ProgramFiles");
+  const winLocal = join(root, "LocalAppData");
+  const winApp = join(root, "AppData");
+  mkdirSync(winPf);
+  mkdirSync(winLocal);
+  mkdirSync(winApp);
+  const noReg = () => "null";
+  assert.deepEqual(findWindowsConflicts("KS App", { programFiles: winPf, localAppData: winLocal, appData: winApp, checkRegistry: true, ps: noReg }), []);
+  assert.doesNotThrow(() => assertNoWindowsConflicts("KS App", { programFiles: winPf, localAppData: winLocal, appData: winApp, checkRegistry: true, ps: noReg }));
+
+  // Existing ProgramFiles install dir refuses.
+  mkdirSync(join(winPf, "KS App"));
+  assert.throws(
+    () => assertNoWindowsConflicts("KS App", { programFiles: winPf, localAppData: winLocal, appData: winApp, checkRegistry: true, ps: noReg }),
+    /Refusing to install\/launch "KS App".*existing install dir:.*KS App/,
+  );
+
+  // Existing %APPDATA% dir refuses.
+  const winPfClean = join(root, "ProgramFiles-clean");
+  mkdirSync(winPfClean);
+  mkdirSync(join(winApp, "KS App"));
+  assert.throws(
+    () => assertNoWindowsConflicts("KS App", { programFiles: winPfClean, localAppData: winLocal, appData: winApp, checkRegistry: true, ps: noReg }),
+    /Refusing to install\/launch "KS App".*existing user app data:.*KS App/,
+  );
+
+  // Existing %LOCALAPPDATA% dir refuses.
+  const winAppClean = join(root, "AppData-clean");
+  mkdirSync(winAppClean);
+  mkdirSync(join(winLocal, "KS App"));
+  assert.throws(
+    () => assertNoWindowsConflicts("KS App", { programFiles: winPfClean, localAppData: winLocal, appData: winAppClean, checkRegistry: true, ps: noReg }),
+    /Refusing to install\/launch "KS App".*existing install\/data dir:.*KS App/,
+  );
+
+  // Existing Uninstall registry entry refuses even with no directories on disk.
+  const winLocalClean = join(root, "LocalAppData-clean");
+  mkdirSync(winLocalClean);
+  assert.throws(
+    () => assertNoWindowsConflicts("KS App", {
+      programFiles: winPfClean,
+      localAppData: winLocalClean,
+      appData: winAppClean,
+      checkRegistry: true,
+      ps: () => JSON.stringify({ DisplayName: "KS App", InstallLocation: "C:\\Program Files\\KS App" }),
+    }),
+    /Refusing to install\/launch "KS App".*existing Windows Uninstall registry entry for "KS App".*C:\\Program Files\\KS App/,
+  );
+});
+
+test("release workflows clear shared compiler and native cache env vars", () => {
+  for (const name of ["tauri-app-release-publish.yml", "kotlin-app-release.yml"]) {
+    const wf = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.match(wf, /RUSTC_WRAPPER: ""/, name);
+    assert.match(wf, /SCCACHE_DIR: ""/, name);
+    assert.match(wf, /STREAMFLIX_FFMPEG_CACHE: ""/, name);
+  }
 });
