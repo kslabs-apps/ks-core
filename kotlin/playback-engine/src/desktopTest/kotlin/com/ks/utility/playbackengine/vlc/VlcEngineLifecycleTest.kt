@@ -3,6 +3,7 @@ package com.ks.utility.playbackengine.vlc
 import com.ks.utility.playbackengine.player.MediaRef
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.PlayerError
+import com.ks.utility.playbackengine.player.ServerPin
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -190,6 +191,64 @@ class VlcEngineLifecycleTest {
             assertFalse(engine.state.value.timedOut)
             assertEquals(0, unblockCalls.get())
         } finally {
+            engine.release()
+        }
+    }
+
+    @Test fun recoveryAfterTimeoutTransitionsToPlayingAndStaleTimeoutKeepsNewProxyOpen(): Unit = runBlocking {
+        val stopEntered = CountDownLatch(1)
+        val allowStopToReturn = CountDownLatch(1)
+        val blockStop = java.util.concurrent.atomic.AtomicBoolean(true)
+        val currentState = AtomicInteger(LibVlc.STATE_OPENING)
+        val unblockCalls = AtomicInteger(0)
+        val vlc = FakeVlc { name, _ ->
+            when (name) {
+                "libvlc_media_player_stop" -> if (blockStop.get()) {
+                    stopEntered.countDown()
+                    allowStopToReturn.await(10, TimeUnit.SECONDS)
+                }
+                "libvlc_media_player_get_state" -> return@FakeVlc currentState.get()
+            }
+            null
+        }
+        val engine = VlcPlayerEngine.of(
+            vlc.loaded,
+            openTimeoutMs = 150,
+            onOpenTimeout = { unblockCalls.incrementAndGet() },
+        )
+        try {
+            // Generation 1 blocks inside libvlc_media_player_stop and trips the off-thread watchdog.
+            engine.open(MediaRef("http://127.0.0.1:9/blocked.m3u8", "blocked"))
+            val gen1 = engine.currentOpenGeneration()
+            assertTrue(stopEntered.await(10, TimeUnit.SECONDS), "libVLC stop was never entered")
+
+            val timedOutState = withTimeout(5_000) { engine.state.first { it.status == PlaybackStatus.Error } }
+            assertEquals(PlayerError.Network, timedOutState.error)
+            assertTrue(timedOutState.timedOut)
+            until("watchdog unblock hook") { unblockCalls.get() == 1 }
+
+            // Release the blocked stop and open a new pinned stream as generation 2.
+            blockStop.set(false)
+            allowStopToReturn.countDown()
+            currentState.set(LibVlc.STATE_PLAYING)
+            val pins = setOf(ServerPin("0".repeat(64)))
+            engine.open(MediaRef("https://127.0.0.1:9/recovered.m3u8", "recovered", serverPins = pins))
+            val gen2 = engine.currentOpenGeneration()
+            assertTrue(gen2 > gen1, "second open must advance generation")
+
+            withTimeout(5_000) { engine.state.first { it.status == PlaybackStatus.Playing } }
+            until("generation 2 proxy installed") { engine.currentProxyGeneration() == gen2 }
+
+            // A late timeout or generation-scoped proxy close from generation 1 must not touch generation 2.
+            engine.onOpenTimeout(gen1)
+            engine.closeProxy(forGeneration = gen1)
+            assertEquals(gen2, engine.currentProxyGeneration(), "stale gen1 timeout must not close gen2 proxy")
+            assertEquals(PlaybackStatus.Playing, engine.state.value.status)
+            assertFalse(engine.state.value.timedOut)
+            assertEquals(1, unblockCalls.get())
+        } finally {
+            blockStop.set(false)
+            allowStopToReturn.countDown()
             engine.release()
         }
     }

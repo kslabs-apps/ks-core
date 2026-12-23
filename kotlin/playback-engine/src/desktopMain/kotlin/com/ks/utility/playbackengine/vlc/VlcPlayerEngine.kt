@@ -232,20 +232,37 @@ class VlcPlayerEngine private constructor(
     /** The question to a failed stream's server about why; null while nothing failed. */
     private var classifying: Deferred<PlayerError>? = null
 
+    /** A [PinnedProxy] tagged with the open generation that created it. */
+    private class OwnedProxy(val generation: Long, val proxy: PinnedProxy)
+
     /**
      * The local route of pinned media: libVLC cannot check a server key the host chose, so it
      * fetches through [PinnedProxy], which can. Null for other media; replaced with the media.
      */
-    private val proxyRef = AtomicReference<PinnedProxy?>()
-    private var proxy: PinnedProxy?
-        get() = proxyRef.get()
-        set(value) = proxyRef.set(value)
+    private val proxyRef = AtomicReference<OwnedProxy?>()
+    private val proxy: PinnedProxy?
+        get() = proxyRef.get()?.proxy
 
     private val encryptedSources = ConcurrentHashMap<String, EncryptedMediaSource>()
     @Volatile private var activeCallback: CallbackMediaSession? = null
 
-    private fun closeProxy() {
-        proxyRef.getAndSet(null)?.close()
+    internal fun currentOpenGeneration(): Long = openGeneration.get()
+
+    internal fun currentProxyGeneration(): Long? = proxyRef.get()?.generation
+
+    internal fun closeProxy(forGeneration: Long? = null) {
+        if (forGeneration == null) {
+            proxyRef.getAndSet(null)?.proxy?.close()
+            return
+        }
+        while (true) {
+            val current = proxyRef.get() ?: return
+            if (current.generation != forGeneration) return
+            if (proxyRef.compareAndSet(current, null)) {
+                current.proxy.close()
+                return
+            }
+        }
     }
 
     private fun closeCallbackMedia() {
@@ -296,10 +313,11 @@ class VlcPlayerEngine private constructor(
         }
     }
 
-    private fun onOpenTimeout(generation: Long) {
+    internal fun onOpenTimeout(generation: Long) {
         if (openGeneration.get() != generation) return
         var didTimeOut = false
         _state.update { current ->
+            didTimeOut = false
             if (openGeneration.get() != generation || current.status != PlaybackStatus.Opening) {
                 current
             } else {
@@ -316,8 +334,8 @@ class VlcPlayerEngine private constructor(
         timedOutGeneration = generation
         openDeadline = 0
         cancelOpenWatchdog()
-        // Close the proxy first so any libVLC network read waiting on it unblocks immediately.
-        closeProxy()
+        // Close only this generation's proxy so a late timeout never closes a newer open's proxy.
+        closeProxy(forGeneration = generation)
         onOpenTimeoutHook?.invoke()
         stayAwake()
         scope.launch {
@@ -416,9 +434,9 @@ class VlcPlayerEngine private constructor(
                     media.uri
                 } else {
                     val pinned = PinnedProxy(media.serverPins, media.headers)
-                    proxyRef.set(pinned)
+                    proxyRef.getAndSet(OwnedProxy(generation, pinned))?.proxy?.close()
                     if (openGeneration.get() != generation || timedOutGeneration == generation) {
-                        closeProxy()
+                        closeProxy(forGeneration = generation)
                         return@launch
                     }
                     pinned.address(media.uri)
