@@ -135,7 +135,7 @@ test("a Tauri pin that is not the newest tag fails; the newest passes", () => {
 
 test("the shared workflows are called at @release; at @main or a commit only in a DEV build", () => {
   const root = goodApp();
-  const call = (ref: string) => write(root, ".github/workflows/release.yml", `jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@${ref}\n`);
+  const call = (ref: string) => write(root, ".github/workflows/release.yml", `jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@${ref}\n`);
   call("release");
   assert.deepEqual(check(root), []);
   assert.deepEqual(suiteCheck(root, { langTool, allowDev: true }), []);
@@ -154,12 +154,33 @@ test("the shared workflows are called at @release; at @main or a commit only in 
   }
 });
 
+test("workflows must not reference the old ks-utility repository name in uses:", () => {
+  const w = ".github/workflows/release.yml";
+  const cases: [string, boolean][] = [
+    ["jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/release.yml@release\n", true],
+    ["jobs:\n  r:\n    steps:\n      - uses: kumasumit/ks-utility/.github/actions/tauri-dev-cache@release\n", true],
+    ["jobs:\n  r:\n    # uses: kslabs-apps/ks-utility/.github/workflows/release.yml@release\n    runs-on: ubuntu-latest\n", false],
+    ["jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release\n", false],
+  ];
+  for (const [text, shouldFail] of cases) {
+    const root = goodApp();
+    write(root, w, text);
+    const problems = check(root).filter((p) => /old ks-utility repository name/.test(p));
+    if (shouldFail) {
+      assert.equal(problems.length, 1, text);
+      assert.match(problems[0], /use kslabs-apps\/ks-core instead/);
+    } else {
+      assert.deepEqual(problems, [], text);
+    }
+  }
+});
+
 test("the same rules hold under the suite's new owner", () => {
   const root = goodApp();
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@v0.17.0\n");
   assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.17\.0; use @release/);
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@release\n");
-  assert.deepEqual(check(root), []);
+  assert.match(check(root).join(" | "), /use kslabs-apps\/ks-core instead/);
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@v0.34.0\n");
   assert.match(check(root).join(" | "), /kotlin-app-release\.yml at @v0\.34\.0; use @release/);
   write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release\n");
