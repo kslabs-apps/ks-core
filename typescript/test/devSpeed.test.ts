@@ -21,8 +21,14 @@ test("production builds reuse no compiled output and only verified downloads; DE
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && \(inputs\.native-cache-paths != '' \|\| inputs\.native-cache-env != ''\)/g), 3);
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && inputs\.native-cache-env != ''/g), 3, "the variable too is for DEV builds only");
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/main' && steps\.native\.outcome == 'success'/g), 3);
-  // Release jobs isolate GRADLE_USER_HOME and clear shared compiler/native caches (D45, ARC-007).
-  assert.equal(count(/GRADLE_USER_HOME: \$\{\{ runner\.temp \}\}\/ks-gradle-home/g), 4);
+  // Release jobs clear shared compiler/native caches (D45, ARC-007).
+  // Job-level env: must never reference the runner context (GitHub Actions rejects it as a workflow file issue).
+  assert.equal(count(/GRADLE_USER_HOME: \$\{\{ runner\.temp \}\}/g), 0);
+  const jobEnvBlocks = [...text.matchAll(/^  [a-zA-Z0-9_-]+:\n(?:    .*\n)*?    env:\n((?:      .*\n)+)/gm)].map((m) => m[1]);
+  assert.ok(jobEnvBlocks.length >= 4, "expected job-level env blocks");
+  for (const block of jobEnvBlocks) {
+    assert.doesNotMatch(block, /\brunner\./, `job-level env block must not reference runner context:\n${block}`);
+  }
   assert.equal(count(/RUSTC_WRAPPER: ""/g), 4);
   assert.equal(count(/SCCACHE_DIR: ""/g), 4);
   assert.equal(count(/STREAMFLIX_FFMPEG_CACHE: ""/g), 4);
@@ -34,7 +40,7 @@ test("production builds reuse no compiled output and only verified downloads; DE
   assert.equal(restores.length, 3);
   for (const r of restores) {
     assert.match(r, /uses: actions\/cache\/restore@/);
-    assert.match(r, /path: \$\{\{ runner\.temp \}\}\/ks-gradle-home\/caches\/modules-2\n/);
+    assert.match(r, /path: ~\/\.gradle\/caches\/modules-2\n/);
     assert.doesNotMatch(r.replace(/key:[^\n]*/g, ""), /wrapper|transforms|build-cache/);
   }
   // Saved only by a DEV build of main (a tag reads its default branch's caches), never by a tag.

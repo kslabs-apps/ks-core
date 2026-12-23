@@ -107,6 +107,9 @@ on:
       # (specs/release-workflow.md, "Update signature").
       KS_UPDATE_KEY:
         required: false
+      # Organization secret used to dispatch the site rebuild after publishing a release.
+      KS_SITE_DISPATCH_TOKEN:
+        required: false
 
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
