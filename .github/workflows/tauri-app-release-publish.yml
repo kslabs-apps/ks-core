@@ -702,11 +702,16 @@ jobs:
       - name: Tell the site
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
         run: |
           # site script: begin
           later="the site shows $KS_TAG after its next scheduled run."
-          [ -n "$GH_TOKEN" ] || { echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: $later"; exit 0; }
+          if [ -z "$GH_TOKEN" ]; then
+            msg="KS_SITE_DISPATCH_TOKEN is not set in the environment production: $later"
+            echo "::warning::$msg"
+            [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "Warning: $msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
             echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
           else
