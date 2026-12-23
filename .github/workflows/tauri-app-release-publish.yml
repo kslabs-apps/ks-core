@@ -110,6 +110,10 @@ env:
   KS_UTILITY_REPO: kslabs-apps/ks-core
   # The site that is told about a release.
   KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
+  # Never inherit shared compiler or native caches from a self-hosted runner's .env (D45).
+  RUSTC_WRAPPER: ""
+  SCCACHE_DIR: ""
+  STREAMFLIX_FFMPEG_CACHE: ""
 
 permissions:
   contents: read
@@ -503,8 +507,8 @@ jobs:
   verify-windows:
     name: Verify Windows
     needs: draft
-    if: (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
-    runs-on: windows-2025
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
+    runs-on: ${{ inputs.windows-runner || 'windows-2025' }}
     timeout-minutes: 20
     permissions:
       contents: read
