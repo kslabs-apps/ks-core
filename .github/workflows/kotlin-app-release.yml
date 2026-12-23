@@ -838,6 +838,11 @@ jobs:
     # The production key is a secret of this environment. Empty in a DEV build: no approval, no key.
     environment: ${{ needs.version.outputs.prod == 'true' && 'production' || '' }}
     timeout-minutes: 40
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
       verified: ${{ steps.verify.outputs.verified }}
@@ -1146,7 +1151,7 @@ jobs:
         if: needs.version.outputs.prod == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
@@ -1154,7 +1159,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
@@ -1496,7 +1501,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
@@ -1521,9 +1526,14 @@ jobs:
       matrix:
         arch: [arm64]
     # Apple silicon only: jpackage packages the JDK it runs on.
-    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || (inputs.mac-runner || 'macos-15') }}
+    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
     # The build and the checks of its dmg (and the DEV build's self-test).
     timeout-minutes: ${{ inputs.self-test != '' && 80 || 50 }}
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     outputs:
       started: ${{ steps.started.outputs.started }}
     steps:
@@ -1638,7 +1648,7 @@ jobs:
         if: needs.version.outputs.prod == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
@@ -1646,7 +1656,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
@@ -1925,7 +1935,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
@@ -1969,8 +1979,13 @@ jobs:
       needs.version.result == 'success' &&
       (needs.approve.result == 'success' || (needs.approve.result == 'skipped' && needs.version.outputs.prod != 'true')) &&
       needs.version.outputs.windows == 'true'
-    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","Windows","X64"]') || (inputs.windows-runner || 'windows-2025') }}
+    runs-on: ${{ inputs.windows-runner || 'windows-2025' }}
     timeout-minutes: ${{ inputs.self-test != '' && 70 || 40 }}
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2072,7 +2087,7 @@ jobs:
         if: needs.version.outputs.prod == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           restore-keys: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check Gradle dependency downloads cache (DEV)
@@ -2080,7 +2095,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && !inputs.write-verification-metadata
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ks-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/gradle-wrapper.properties', '**/libs.versions.toml', '**/*.gradle.kts', 'gradle/verification-metadata.xml') }}
           lookup-only: true
       - name: The app's native cache folder
@@ -2362,7 +2377,7 @@ jobs:
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-deps.outcome == 'success' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.gradle/caches/modules-2
+          path: ${{ runner.temp }}/ks-gradle-home/caches/modules-2
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Gradle's cache is kept for these build files (DEV, mark)
         if: needs.version.outputs.prod != 'true' && github.ref == 'refs/heads/main' && steps.gradle-home.outcome == 'success' && steps.gradle-home.outputs.cache-hit != 'true'
@@ -2387,6 +2402,11 @@ jobs:
         include: ${{ fromJSON(needs.version.outputs.self_test_android || '[{"platform":"none"}]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/ks-gradle-home
+      RUSTC_WRAPPER: ""
+      SCCACHE_DIR: ""
+      STREAMFLIX_FFMPEG_CACHE: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

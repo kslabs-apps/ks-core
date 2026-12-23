@@ -30,7 +30,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appRelease, infixOf, parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
@@ -501,13 +501,86 @@ const startUse = (cleanExit, tray = isTrayApp()) => [
 ];
 const selfTestUse = (o) => ["self-test", (what, exe) => selfTestProblems(what, exe, o)];
 
-async function startDmg(file, version, [, use]) {
+/** Checks for an existing macOS app install or user app data dir that a launch could touch. */
+export function findMacConflicts(name, {
+  applicationsDir = "/Applications",
+  appSupportDir = join(homedir(), "Library", "Application Support"),
+  bundleName = name ? `${name}.app` : "",
+  bundleId = "",
+  exists = existsSync,
+} = {}) {
+  if (!name?.trim() && !bundleName?.trim()) return [];
+  const conflicts = [];
+  const checked = new Set();
+  const check = (label, path) => {
+    if (!path || checked.has(path)) return;
+    checked.add(path);
+    if (exists(path)) conflicts.push(`${label}: ${path}`);
+  };
+  if (applicationsDir && bundleName) check("existing app install", join(applicationsDir, bundleName));
+  if (appSupportDir && name?.trim()) check("existing user app data", join(appSupportDir, name));
+  if (appSupportDir && bundleId?.trim()) check("existing user app data", join(appSupportDir, bundleId));
+  return conflicts;
+}
+
+/** Refuses to launch a macOS app when it is already installed or has existing user app data. */
+export function assertNoMacConflicts(name, opts = {}) {
+  const conflicts = findMacConflicts(name, opts);
+  if (conflicts.length > 0) throw new Error(`Refusing to launch "${name}": ${conflicts.join("; ")}`);
+}
+
+/** Checks for an existing Windows install, user app data dir, or Uninstall registry entry. */
+export function findWindowsConflicts(name, {
+  programFiles = process.env.ProgramFiles ?? "",
+  localAppData = process.env.LOCALAPPDATA ?? "",
+  appData = process.env.APPDATA ?? "",
+  exists = existsSync,
+  ps = powershell,
+  checkRegistry = process.platform === "win32",
+} = {}) {
+  if (!name?.trim()) return [];
+  const conflicts = [];
+  const checked = new Set();
+  const check = (label, path) => {
+    if (!path || checked.has(path)) return;
+    checked.add(path);
+    if (exists(path)) conflicts.push(`${label}: ${path}`);
+  };
+  if (programFiles) check("existing install dir", join(programFiles, name));
+  if (localAppData) check("existing install/data dir", join(localAppData, name));
+  if (appData) check("existing user app data", join(appData, name));
+  if (checkRegistry) {
+    const raw = ps(
+      `$e = Get-ItemProperty ${UNINSTALL} -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:KS_NAME } | Select-Object -First 1 DisplayName, InstallLocation; if ($null -eq $e) { 'null' } else { $e | ConvertTo-Json -Compress }`,
+      { KS_NAME: name },
+    );
+    const entry = raw ? JSON.parse(raw) : null;
+    if (entry) {
+      conflicts.push(`existing Windows Uninstall registry entry for "${name}"${entry.InstallLocation ? ` (${entry.InstallLocation})` : ""}`);
+    }
+  }
+  return conflicts;
+}
+
+/** Refuses to install/launch a Windows app when it is already installed or has existing user app data. */
+export function assertNoWindowsConflicts(name, opts = {}) {
+  const conflicts = findWindowsConflicts(name, opts);
+  if (conflicts.length > 0) throw new Error(`Refusing to install/launch "${name}": ${conflicts.join("; ")}`);
+}
+
+async function startDmg(file, version, [, use], opts = {}) {
   const apps = mkdtempSync(join(tmpdir(), "ks-apps-"));
-  const app = withDmg(file, (source, bundle) => { run("ditto", [source, join(apps, bundle)]); return join(apps, bundle); });
-  const installed = plist(app, "CFBundleShortVersionString");
-  console.log(`${basename(file)}: installed, reports ${installed}`);
-  const problems = installed === installerWant(version, installed) ? [] : [`${basename(file)}: the installed app reports ${installed}`];
   try {
+    const app = withDmg(file, (source, bundle) => {
+      const productName = plist(source, "CFBundleName") || basename(bundle, ".app");
+      const bundleId = plist(source, "CFBundleIdentifier");
+      assertNoMacConflicts(productName, { bundleName: bundle, bundleId, ...opts });
+      run("ditto", [source, join(apps, bundle)]);
+      return join(apps, bundle);
+    });
+    const installed = plist(app, "CFBundleShortVersionString");
+    console.log(`${basename(file)}: installed, reports ${installed}`);
+    const problems = installed === installerWant(version, installed) ? [] : [`${basename(file)}: the installed app reports ${installed}`];
     return [...problems, ...(await use(basename(file), join(app, "Contents", "MacOS", plist(app, "CFBundleExecutable"))))];
   } finally {
     rmSync(apps, { recursive: true, force: true });
@@ -572,8 +645,9 @@ function windowsEvidence(file, evidence, problems) {
   return problems;
 }
 
-async function startWindows(file, kind, version, [label, use]) {
+async function startWindows(file, kind, version, [label, use], opts = {}) {
   const name = readIdentity(file, kind).name;
+  assertNoWindowsConflicts(name, opts);
   const evidence = [];
   const step = (what, found) => { evidence.push([what, found.length === 0]); return found; };
   if (kind === "msi") powershell("$p = Start-Process msiexec -ArgumentList '/i',('\"' + $env:KS_FILE + '\"'),'/qn','/norestart' -Wait -PassThru; if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 1 }", { KS_FILE: resolve(file) });
