@@ -54,10 +54,11 @@ function macJobs(): [string, string, string][] {
 // issue: KU-069
 test("no push and no pull request waits for a hosted Mac: this repository's Mac jobs run by hand only (D62)", () => {
   const own = macJobs().filter(([f]) => !/on:\n  workflow_call:/.test(read(f)));
-  assert.deepEqual(own.map(([f, job]) => `${f} ${job}`).sort(), ["archive-engine.yml macos", "ci.yml rust", "file-engine.yml macos", "playback-engine.yml macos"]);
+  assert.deepEqual(own.map(([f, job]) => `${f} ${job}`).sort(), ["archive-engine.yml macos", "build-ffmpeg.yml garuda-macos-arm64", "build-ffmpeg.yml griha-macos-arm64", "ci.yml rust", "file-engine.yml macos", "playback-engine.yml macos"]);
   for (const [f, job, text] of own) {
     assert.match(read(f), /\n  workflow_dispatch:\n/, f);
-    if (f !== "ci.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch'\n/, `${f} ${job}`);
+    if (f === "build-ffmpeg.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch' && /, `${f} ${job}`);
+    else if (f !== "ci.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch'\n/, `${f} ${job}`);
     else {
       const [, hand, routine] = /os: \$\{\{ fromJSON\(github\.event_name == 'workflow_dispatch' && '([^']*)' \|\| '([^']*)'\) \}\}/.exec(text)!;
       assert.deepEqual(JSON.parse(hand), ["ubuntu-24.04", "windows-2025", "macos-15"]);
