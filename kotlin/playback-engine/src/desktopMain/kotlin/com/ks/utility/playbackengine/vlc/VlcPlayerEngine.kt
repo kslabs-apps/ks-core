@@ -35,7 +35,11 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The desktop engine (macOS and Windows): libVLC 3.x, drawing through video callbacks.
@@ -58,6 +62,8 @@ class VlcPlayerEngine private constructor(
     private val openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
     /** How long a stream's colours may be looked for, counted from when playback is asked for. */
     private val colourBudgetMs: Long = StreamColour.BUDGET_MS,
+    /** Internal test hook called after the open-timeout watchdog closes the proxy. */
+    private val onOpenTimeoutHook: (() -> Unit)? = null,
 ) : PlayerEngine {
 
     private val _state = MutableStateFlow(
@@ -89,6 +95,14 @@ class VlcPlayerEngine private constructor(
 
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "libvlc").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+    /** Separate daemon timer so an open timeout still fires when the single-threaded libVLC executor is blocked. */
+    private val watchdogExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "libvlc-watchdog").apply { isDaemon = true }
+    }
+    private val openGeneration = AtomicLong(0L)
+    @Volatile private var timedOutGeneration = -1L
+    private val watchdogLock = Any()
+    private var watchdogFuture: ScheduledFuture<*>? = null
 
     private val lib = vlc?.lib
     private var instance: Pointer? = null
@@ -222,14 +236,16 @@ class VlcPlayerEngine private constructor(
      * The local route of pinned media: libVLC cannot check a server key the host chose, so it
      * fetches through [PinnedProxy], which can. Null for other media; replaced with the media.
      */
-    @Volatile private var proxy: PinnedProxy? = null
+    private val proxyRef = AtomicReference<PinnedProxy?>()
+    private var proxy: PinnedProxy?
+        get() = proxyRef.get()
+        set(value) = proxyRef.set(value)
 
     private val encryptedSources = ConcurrentHashMap<String, EncryptedMediaSource>()
     @Volatile private var activeCallback: CallbackMediaSession? = null
 
     private fun closeProxy() {
-        proxy?.close()
-        proxy = null
+        proxyRef.getAndSet(null)?.close()
     }
 
     private fun closeCallbackMedia() {
@@ -262,12 +278,64 @@ class VlcPlayerEngine private constructor(
         nativeOutput?.prepare(c.primaries, c.transfer, c.matrix, c.fullRange, c.hdr?.mastering, c.hdr?.lightLevel)
     }
 
-    /** Ends what an earlier open still runs: its colour read and the output's wait for it. */
-    private fun dropOpen() {
+    private fun armOpenWatchdog(generation: Long) {
+        val task = Runnable { onOpenTimeout(generation) }
+        synchronized(watchdogLock) {
+            if (openGeneration.get() != generation || watchdogExecutor.isShutdown) return
+            watchdogFuture?.cancel(false)
+            watchdogFuture = runCatching {
+                watchdogExecutor.schedule(task, openTimeoutMs, TimeUnit.MILLISECONDS)
+            }.getOrNull()
+        }
+    }
+
+    private fun cancelOpenWatchdog() {
+        synchronized(watchdogLock) {
+            watchdogFuture?.cancel(false)
+            watchdogFuture = null
+        }
+    }
+
+    private fun onOpenTimeout(generation: Long) {
+        if (openGeneration.get() != generation) return
+        var didTimeOut = false
+        _state.update { current ->
+            if (openGeneration.get() != generation || current.status != PlaybackStatus.Opening) {
+                current
+            } else {
+                didTimeOut = true
+                current.copy(
+                    status = PlaybackStatus.Error,
+                    error = PlayerError.Network,
+                    buffering = false,
+                    timedOut = true,
+                )
+            }
+        }
+        if (!didTimeOut) return
+        timedOutGeneration = generation
+        openDeadline = 0
+        cancelOpenWatchdog()
+        // Close the proxy first so any libVLC network read waiting on it unblocks immediately.
+        closeProxy()
+        onOpenTimeoutHook?.invoke()
+        stayAwake()
+        scope.launch {
+            if (openGeneration.get() == generation) {
+                player?.let { lib?.libvlc_media_player_stop(it) }
+            }
+        }
+    }
+
+    /** Ends what an earlier open still runs: its watchdog, its colour read and the output's wait for it. */
+    private fun dropOpen(): Long {
+        val generation = openGeneration.incrementAndGet()
+        cancelOpenWatchdog()
         wantedOpen = -1
         synchronized(nativeLock) { pendingNative = null }
         activeRead?.cancel()
         activeRead = null
+        return generation
     }
 
     /** With JAIPLAYER_PERF=1 and a platform output: notes its first decoded and shown pictures of open [number]. */
@@ -291,7 +359,7 @@ class VlcPlayerEngine private constructor(
         val l = lib ?: return
         stayAwake()
         // Everything the earlier open still runs ends at once, here, not when the libVLC thread gets to it.
-        dropOpen()
+        val generation = dropOpen()
         val number = timeline.begin()
         wantedOpen = number
         frames.onFirstDecoded = { timeline.mark(OpenTimeline.Stage.FirstFrameDecoded, number) }
@@ -302,11 +370,13 @@ class VlcPlayerEngine private constructor(
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
                 audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
         }
+        // Arm the off-thread watchdog before queuing blocking native calls (stop/play) on the libVLC thread.
+        if (media.isStream) armOpenWatchdog(generation)
         seeks.forget()
         stayAwake()
         scope.launch {
-            // Replaced, or stopped, before it began: there is nothing to start (and no second playback to stop again).
-            if (wantedOpen != number) return@launch
+            // Replaced, stopped, or timed out before it began: there is nothing to start.
+            if (wantedOpen != number || openGeneration.get() != generation || timedOutGeneration == generation) return@launch
             val inst = instance ?: return@launch
             val mp = player ?: return@launch
             timeline.mark(OpenTimeline.Stage.OnPlayerThread, number)
@@ -320,7 +390,7 @@ class VlcPlayerEngine private constructor(
             frames.clear()
             applyEffects(l, mp, audioOnly = false)
             bufferedPercent = 100f
-            if (wantedOpen != number) return@launch
+            if (wantedOpen != number || openGeneration.get() != generation || timedOutGeneration == generation) return@launch
             nativeOutput?.let { if (FrameStats.enabled) watchNativeFrames(it, number) }
 
             val encrypted = encryptedSources[media.uri]
@@ -342,8 +412,17 @@ class VlcPlayerEngine private constructor(
 
             // A stream goes to libVLC as its URL; a file as its path.
             val path = if (media.isStream) {
-                if (media.serverPins.isEmpty()) media.uri
-                else PinnedProxy(media.serverPins, media.headers).also { proxy = it }.address(media.uri)
+                if (media.serverPins.isEmpty()) {
+                    media.uri
+                } else {
+                    val pinned = PinnedProxy(media.serverPins, media.headers)
+                    proxyRef.set(pinned)
+                    if (openGeneration.get() != generation || timedOutGeneration == generation) {
+                        closeProxy()
+                        return@launch
+                    }
+                    pinned.address(media.uri)
+                }
             } else {
                 runCatching { File(URI(media.uri)).path }.getOrNull()
             }
@@ -381,11 +460,12 @@ class VlcPlayerEngine private constructor(
                 prepareNative(colour)
                 timeline.mark(OpenTimeline.Stage.ColourKnown, number)
             }
-            if (wantedOpen != number) return@launch
+            if (wantedOpen != number || openGeneration.get() != generation || timedOutGeneration == generation) return@launch
             // A stream's subtitle tracks are not known in advance, so it decodes in software,
             // which can always draw them.
             val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
             if (path == null || !start(l, inst, mp, path, hardware, startMs = startPositionMs.coerceAtLeast(0))) {
+                cancelOpenWatchdog()
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
             } else if (media.isStream) {
                 openDeadline = System.nanoTime() + openTimeoutMs * 1_000_000
@@ -606,6 +686,9 @@ class VlcPlayerEngine private constructor(
 
     override fun release() {
         dropOpen()
+        synchronized(watchdogLock) {
+            watchdogExecutor.shutdownNow()
+        }
         val l = lib
         scope.launch {
             closeProxy()
@@ -701,14 +784,15 @@ class VlcPlayerEngine private constructor(
                     l.libvlc_media_player_set_rate(mp, wantedSpeed)
                     everPlayed = true
                 }
-                if (everPlayed || status == PlaybackStatus.Error) openDeadline = 0
+                if (everPlayed || status == PlaybackStatus.Playing || status == PlaybackStatus.Paused ||
+                    status == PlaybackStatus.Ended || status == PlaybackStatus.Error
+                ) {
+                    openDeadline = 0
+                    cancelOpenWatchdog()
+                }
                 // libVLC can stay opening for ever, with no error: report it, so the host can retry.
                 if (openDeadline != 0L && status == PlaybackStatus.Opening && System.nanoTime() > openDeadline) {
-                    openDeadline = 0
-                    _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.Network, buffering = false, timedOut = true) }
-                    // The route first: libVLC's stop waits for what it is reading.
-                    closeProxy()
-                    l.libvlc_media_player_stop(mp)
+                    onOpenTimeout(openGeneration.get())
                     delay(POLL_MS)
                     continue
                 }
@@ -721,6 +805,8 @@ class VlcPlayerEngine private constructor(
                 _state.update {
                     // Stopped, or another file was opened, since this poll began: what it found is of the last one.
                     if (it.media != current.media) return@update it
+                    // Watchdog fired while this poll was running: never overwrite its timeout error back to Opening.
+                    if (it.timedOut && status != PlaybackStatus.Error) return@update it
                     var next = it.copy(
                         status = status,
                         buffering = status == PlaybackStatus.Opening || (status == PlaybackStatus.Playing && bufferedPercent < 100f),
@@ -870,7 +956,8 @@ class VlcPlayerEngine private constructor(
             openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
             videoOutput: NativeVideoOutput? = null,
             colourBudgetMs: Long = StreamColour.BUDGET_MS,
-        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs)
+            onOpenTimeout: (() -> Unit)? = null,
+        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs, onOpenTimeout)
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")
         /**

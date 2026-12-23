@@ -127,4 +127,70 @@ class VlcEngineLifecycleTest {
             engine.release()
         }
     }
+
+    @Test fun watchdogFiresOffThreadWhenLibVlcExecutorIsBlockedDuringOpen(): Unit = runBlocking {
+        val stopEntered = CountDownLatch(1)
+        val allowStopToReturn = CountDownLatch(1)
+        val unblockCalls = AtomicInteger(0)
+        val vlc = FakeVlc { name, _ ->
+            if (name == "libvlc_media_player_stop") {
+                stopEntered.countDown()
+                allowStopToReturn.await(10, TimeUnit.SECONDS)
+            }
+            null
+        }
+        val engine = VlcPlayerEngine.of(
+            vlc.loaded,
+            openTimeoutMs = 150,
+            onOpenTimeout = { unblockCalls.incrementAndGet() },
+        )
+        try {
+            engine.open(MediaRef("http://127.0.0.1:9/blocked.m3u8", "blocked"))
+            assertTrue(stopEntered.await(10, TimeUnit.SECONDS), "libVLC stop was never entered")
+
+            // Even though the libVLC executor thread is still blocked in stop(), the off-thread watchdog fires.
+            val state = withTimeout(5_000) { engine.state.first { it.status == PlaybackStatus.Error } }
+            assertEquals(PlayerError.Network, state.error)
+            assertTrue(state.timedOut)
+            assertFalse(state.buffering)
+            until("watchdog unblock hook") { unblockCalls.get() == 1 }
+            assertEquals(1, allowStopToReturn.count, "libVLC stop should still be blocked when watchdog fired")
+        } finally {
+            allowStopToReturn.countDown()
+            engine.release()
+        }
+    }
+
+    @Test fun cancellingOrReplacingOpenPreventsStaleWatchdogFiring(): Unit = runBlocking {
+        val unblockCalls = AtomicInteger(0)
+        val currentState = AtomicInteger(LibVlc.STATE_OPENING)
+        val vlc = FakeVlc { name, _ ->
+            if (name == "libvlc_media_player_get_state") currentState.get() else null
+        }
+        val engine = VlcPlayerEngine.of(
+            vlc.loaded,
+            openTimeoutMs = 200,
+            onOpenTimeout = { unblockCalls.incrementAndGet() },
+        )
+        try {
+            // Case 1: stop() cancels the pending watchdog.
+            engine.open(MediaRef("http://127.0.0.1:9/first.m3u8", "first"))
+            engine.stop()
+            Thread.sleep(350)
+            assertEquals(PlaybackStatus.Idle, engine.state.value.status)
+            assertFalse(engine.state.value.timedOut)
+            assertEquals(0, unblockCalls.get())
+
+            // Case 2: reaching Playing cancels/prevents the watchdog from overwriting state.
+            currentState.set(LibVlc.STATE_PLAYING)
+            engine.open(MediaRef("http://127.0.0.1:9/second.m3u8", "second"))
+            withTimeout(5_000) { engine.state.first { it.status == PlaybackStatus.Playing } }
+            Thread.sleep(350)
+            assertEquals(PlaybackStatus.Playing, engine.state.value.status)
+            assertFalse(engine.state.value.timedOut)
+            assertEquals(0, unblockCalls.get())
+        } finally {
+            engine.release()
+        }
+    }
 }
