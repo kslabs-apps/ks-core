@@ -429,7 +429,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
-    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || (inputs.mac-runner || 'macos-15') }}
+    runs-on: ${{ inputs.mac-runner || 'macos-15' }}
     timeout-minutes: 20
     outputs:
       started: ${{ steps.started.outputs.started }}
@@ -512,7 +512,7 @@ jobs:
     name: Verify Windows
     needs: draft
     if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
-    runs-on: ${{ vars.KS_RELEASE_RUNNERS == 'self-hosted' && fromJSON('["self-hosted","Windows","X64"]') || (inputs.windows-runner || 'windows-2025') }}
+    runs-on: ${{ inputs.windows-runner || 'windows-2025' }}
     timeout-minutes: 20
     permissions:
       contents: read
