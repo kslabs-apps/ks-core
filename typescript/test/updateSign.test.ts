@@ -67,7 +67,10 @@ test("the tool and the Kotlin updater hold the same two suite keys", () => {
 /** The publishing job's signing step, run as the workflow would. */
 function signingStep(env: Record<string, string>, tools = true, workflowFile = "kotlin-app-release.yml") {
   const workflow = readFileSync(join(root, ".github/workflows", workflowFile), "utf8");
-  const step = workflow.slice(workflow.indexOf("      - name: Sign SHA256SUMS\n"), workflow.indexOf("      - name: Attach the signature\n"));
+  const from = workflow.indexOf("      - name: Sign SHA256SUMS\n");
+  const rest = workflow.slice(from + 1);
+  const next = rest.indexOf("\n      - name: ");
+  const step = workflow.slice(from, from + 1 + next);
   const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length).split("\n").map((line) => line.slice(10)).join("\n");
   const dir = mkdtempSync(join(tmpdir(), "ks-step-"));
   mkdirSync(join(dir, "release/meta"), { recursive: true });
@@ -105,15 +108,18 @@ test(`${file}: the publishing step signs with the key, and publishes nothing wit
 });
 }
 
-test("the Kotlin workflow signs a release without desktop files when the app asks for it, and tries the key before it builds", () => {
+test("the Kotlin workflow checks KS_UPDATE_KEY and signs in the single post-build production job", () => {
   const w = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
   assert.match(w, /\n      signed-updates:\n[^\n]*\n        type: boolean\n        default: false\n/);
-  for (const name of ["The update key signs for the apps' public keys", "Sign SHA256SUMS", "Attach the signature"]) {
+  assert.doesNotMatch(w, /\n  check-publish-key:/);
+  assert.match(w, /\n  publish:[\s\S]*?environment: production\n[\s\S]*?- name: Check required production secrets\n/);
+  for (const name of ["Sign SHA256SUMS"]) {
     assert.ok(w.includes(`- name: ${name}\n        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'\n`), name);
   }
+  assert.ok(w.includes(`- name: Attach the signature\n        if: needs.version.outputs.release == 'true' && (inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true')\n`));
 });
 
-test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {
+test("the Tauri workflow signs in environment: production, fails fast before publishing, and holds the key apart from the token", () => {
   const w = readFileSync(join(root, ".github/workflows/tauri-app-release-publish.yml"), "utf8");
   const publish = w.slice(w.indexOf("\n  publish:\n"), w.indexOf("\n  discard:\n"));
   assert.match(publish, /environment: production/);
@@ -122,15 +128,13 @@ test("the Tauri workflow signs only after the approval, holds the key apart from
   assert.doesNotMatch(sign, /GH_TOKEN|github\.token/, "the step that holds the key holds no token");
   const attach = publish.slice(publish.indexOf("- name: Attach the signature"), publish.indexOf("- name: Publish the draft"));
   assert.doesNotMatch(attach, /KS_UPDATE_KEY/);
-  // After the draft is proven unchanged, before it is published.
+  // Fail-fast check runs before verify unchanged / signing / publishing.
   const at = (t: string) => publish.indexOf(t);
+  assert.ok(at("- name: Check required production secrets") < at("verify unchanged"));
   assert.ok(at("verify unchanged") < at("- name: Sign SHA256SUMS") && at("- name: Attach the signature") < at("gh release edit"));
-  // The key is read only there: a DEV build and a rehearsal's draft never reach it.
-  assert.equal(w.split("secrets.KS_UPDATE_KEY").length - 1, 1, "read in the publishing step only");
-  // Every production run, a rehearsal too, tries it right after the first approval.
   const approve = readFileSync(join(root, ".github/workflows/tauri-app-release-approve.yml"), "utf8");
+  assert.doesNotMatch(approve, /environment: publish|check-publish-key/);
   assert.match(approve, /environment: \$\{\{ inputs\.variant == 'prod' && 'production' \|\| '' \}\}/);
-  assert.match(approve, /if: inputs\.variant == 'prod' && inputs\.platform != 'chrome'\n        env:\n          KS_UPDATE_KEY/);
   assert.match(w, /update-public-keys:/);
 });
 

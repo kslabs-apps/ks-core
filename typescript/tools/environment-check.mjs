@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Is the environment "production" of an app's repository really protected? Run by both release checks
-// (kotlin-app-release.yml, tauri-app-release-check.yml) in every production run, before anything waits
-// for an approval or reads a secret (specs/release-workflow.md, "Secrets"). Node's standard library
-// and gh (GH_TOKEN: the job's own read token).
+// Is the environment "production" of an app's repository really protected? Run by both release
+// checks (kotlin-app-release.yml, tauri-app-release-check.yml) in every production run, before
+// anything waits for an approval or reads a secret (specs/release-workflow.md, "Secrets"). Node's
+// standard library and gh (GH_TOKEN: the job's own read token).
 //
 //   GH_REPO=<owner>/<repo> [KS_HANDS_FREE_RELEASE=true] node environment-check.mjs
 //
-// It fails when the environment does not exist, has no required reviewer, is not limited to branch and
+// Fails when the environment does not exist, has no required reviewer, is not limited to branch and
 // tag patterns, allows a pattern that is not in shared/release-secrets.json, or cannot be read. A
 // hands-free release (D53) may have no reviewer, only while GitHub's rules guard main instead. It
 // changes nothing.
@@ -81,12 +81,13 @@ export function environmentProblems(get, handsFree = false, note = () => {}, wan
 function main() {
   const repo = process.env.GH_REPO;
   if (!repo) { console.error("environment-check: GH_REPO is not set"); return 2; }
-  let gate = "";
-  const problems = environmentProblems((path) => {
+  const get = (path) => {
     try { return JSON.parse(execFileSync("gh", ["api", `repos/${repo}/${path}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })); } catch (e) {
       throw new Error(String(e.stderr || e.message).trim().split("\n")[0]);
     }
-  }, process.env.KS_HANDS_FREE_RELEASE === "true", (why) => { gate = why; });
+  };
+  let gate = "";
+  const problems = environmentProblems(get, process.env.KS_HANDS_FREE_RELEASE === "true", (why) => { gate = why; });
   for (const p of problems) console.log(`::error::The environment ${WANTED.name} of ${repo}: ${p}.`);
   if (problems.length) console.log("::error::This production run stops before any approval or secret. The owner repairs the environment with scripts/sync-prod-secrets.sh of KS-Suite, then runs it again.");
   else console.log(`${gate && `::notice::${gate}\n`}The environment ${WANTED.name} of ${repo} is protected: it allows only ${WANTED.branches.join(", ")} and the release tags.`);

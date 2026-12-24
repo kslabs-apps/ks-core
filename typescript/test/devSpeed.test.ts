@@ -233,7 +233,7 @@ test("a release tests before it builds; a DEV build tests after its files are up
     assert.doesNotMatch(all[after].text, /continue-on-error|always\(\)|cancelled\(\)|\|\| true/, job);
   }
   // Only the notice to the site, after everything is published, may fail (releaseSecrets.test.ts).
-  assert.doesNotMatch(text.replace("      - name: Tell the site\n        continue-on-error: true\n", ""), /continue-on-error/);
+  assert.doesNotMatch(text.replace(/      - name: Tell the site\n(?:        if: needs\.version\.outputs\.release == 'true'\n)?        continue-on-error: true\n/, ""), /continue-on-error/);
   // The keystore is gone before a DEV build's tests run.
   const android = steps("android").map((s) => s.name);
   assert.ok(android.indexOf("Remove keystore") < android.indexOf("Tests after the upload (DEV)"));
@@ -248,7 +248,7 @@ test("an AAB is built only with build-aab, and in a DEV build after the APKs are
   assert.deepEqual(aab.map((s) => s.name.split("@")[0]), ["Build the AAB (DEV)", "Verify and collect the AAB (DEV)", "actions/upload-artifact"]);
   for (const s of aab) assert.match(s.text, /if: inputs\.build-aab && needs\.version\.outputs\.prod != 'true'/);
   assert.match(aab[1].text, /verify-release-signing\.sh" "\$mode" "\$2" "\$aab"/);
-  assert.match(text, /pattern: "\{,dev-,rehearsal-\}\{android,android-aab,macos-\*,windows\}"/);
+  assert.match(text, /pattern: "\{,dev-\}\{android,android-aab,macos-\*,windows\}"/);
 });
 
 test("the signing check takes - for no AAB, never an empty argument, and still judges the APK", () => {
