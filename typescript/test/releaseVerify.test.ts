@@ -208,19 +208,65 @@ const fs = require("node:fs");
 const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
 const p = process.argv[3];
 if (p.endsWith("/releases?per_page=100")) process.stdout.write(JSON.stringify(s.list));
-else if (p.endsWith("/releases/latest")) process.stdout.write(JSON.stringify(s.latest));
-else process.stdout.write(JSON.stringify(s.release));
+else if (p.endsWith("/releases/latest")) {
+  if (s.latestError) { process.stderr.write(s.latestError + "\\n"); process.exit(1); }
+  process.stdout.write(JSON.stringify(s.latest));
+} else process.stdout.write(JSON.stringify(s.release));
 `, { mode: 0o755 });
-  const o = { repo: "kumasumit/ks-app", tag: "android-v1.0.0", version: "1.0.0" };
+  const o = { repo: "kumasumit/ks-app", tag: "android-v1.5.0", version: "1.5.0" };
   const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
   try {
+    // Platform-only repo with /releases/latest returning that platform tag (Kavach android-v1.6.0 / v1.7.0).
     writeFileSync(state, JSON.stringify({
-      list: [{ tag_name: "android-v1.0.0", draft: false, prerelease: false }, { tag_name: "v0.9.0", draft: true, prerelease: false }, { tag_name: "v0.8.0", draft: false, prerelease: true }],
-      latest: { tag_name: "android-v1.0.0" },
-      release: { tag_name: "android-v1.0.0", draft: false, prerelease: false },
+      list: [{ tag_name: "android-v1.5.0", draft: false, prerelease: false }, { tag_name: "v0.9.0", draft: true, prerelease: false }, { tag_name: "v0.8.0", draft: false, prerelease: true }],
+      latest: { tag_name: "android-v1.5.0" },
+      release: { tag_name: "android-v1.5.0", draft: false, prerelease: false },
     }));
     assert.deepEqual(await command("published", o), []);
+
+    // Platform-only repo where GitHub returns HTTP 404 for /releases/latest (Kavach android-v1.5.0, run 50194417442).
+    writeFileSync(state, JSON.stringify({
+      list: [{ tag_name: "android-v1.5.0", draft: false, prerelease: false }],
+      latestError: "gh: Not Found (HTTP 404)",
+      release: { tag_name: "android-v1.5.0", draft: false, prerelease: false },
+    }));
+    assert.deepEqual(await command("published", o), []);
+
+    // Real API failure (HTTP 500) on /releases/latest is NOT masked even for platform-only repos.
+    writeFileSync(state, JSON.stringify({
+      list: [{ tag_name: "android-v1.5.0", draft: false, prerelease: false }],
+      latestError: "gh: Internal Server Error (HTTP 500)",
+      release: { tag_name: "android-v1.5.0", draft: false, prerelease: false },
+    }));
+    await assert.rejects(command("published", o), /Command failed/);
+
+    // Plain v* release with HTTP 404 on /releases/latest is NOT masked.
+    writeFileSync(state, JSON.stringify({
+      list: [{ tag_name: "v1.5.0", draft: false, prerelease: false }],
+      latestError: "gh: Not Found (HTTP 404)",
+      release: { tag_name: "v1.5.0", draft: false, prerelease: false },
+    }));
+    await assert.rejects(command("published", { ...o, tag: "v1.5.0" }), /Command failed/);
+
+    // When a plain v* release exists, HTTP 404 on /releases/latest is NOT masked for a platform tag either.
+    writeFileSync(state, JSON.stringify({
+      list: [{ tag_name: "v1.4.0", draft: false, prerelease: false }, { tag_name: "android-v1.5.0", draft: false, prerelease: false }],
+      latestError: "gh: Not Found (HTTP 404)",
+      release: { tag_name: "android-v1.5.0", draft: false, prerelease: false },
+    }));
+    await assert.rejects(command("published", o), /Command failed/);
+
+    // Missing/changed files in `files` command still fail loudly (Spec 03 §3).
+    const changedDir = folder({ "ks-app-v1.5.0.apk": "good" });
+    writeFileSync(join(changedDir, "files", "ks-app-v1.5.0.apk"), "tampered");
+    assert.match((await command("files", { ...o, dir: changedDir })).join(), /does not match SHA256SUMS/);
+    const missingDir = folder({ "ks-app-v1.5.0.apk": "good", "ks-app-v1.5.0-extra.apk": "extra" });
+    writeFileSync(join(missingDir, "meta", "SHA256SUMS"), readFileSync(join(missingDir, "meta", "SHA256SUMS"), "utf8"));
+    const draftMissing = pretendRelease(missingDir, o.repo, o.tag);
+    draftMissing.assets = draftMissing.assets.filter((a) => a.name !== "ks-app-v1.5.0-extra.apk");
+    writeFileSync(join(missingDir, "meta", "release.json"), JSON.stringify(draftMissing));
+    assert.match((await command("files", { ...o, dir: missingDir })).join(), /lacks ks-app-v1\.5\.0-extra\.apk/);
   } finally {
     process.env.PATH = path;
   }

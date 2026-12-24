@@ -847,10 +847,18 @@ export async function command(name, o) {
     }
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
+    const plain = /^v\d/.test(o.tag);
     for (let tries = 0; ; tries++) {
       const list = api(`repos/${o.repo}/releases?per_page=100`);
       const hasPlainRelease = list.some((r) => !r.draft && !r.prerelease && /^v\d/.test(r.tag_name));
-      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag, { hasPlainRelease });
+      let latest = null;
+      try {
+        latest = api(`repos/${o.repo}/releases/latest`);
+      } catch (e) {
+        const is404 = /HTTP 404|\bNot Found\b/i.test(`${e.stderr ?? ""}\n${e.message ?? ""}`);
+        if (!(is404 && !plain && !hasPlainRelease)) throw e;
+      }
+      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), latest, o.tag, { hasPlainRelease });
       if (found.length === 0 || tries >= 5) { problems.push(...found); break; }
       await sleep(10_000);
     }
@@ -883,8 +891,8 @@ export function publishedProblems(release, latest, tag, { hasPlainRelease = true
   if (release.draft) problems.push(`${tag} is still a draft`);
   if (release.prerelease) problems.push(`${tag} is marked as a pre-release`);
   const plain = /^v\d/.test(tag);
-  if (plain && latest.tag_name !== tag) problems.push(`the latest release is ${latest.tag_name}, not ${tag}`);
-  if (!plain && hasPlainRelease === true && latest.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
+  if (plain && latest?.tag_name !== tag) problems.push(`the latest release is ${latest?.tag_name ?? "none"}, not ${tag}`);
+  if (!plain && hasPlainRelease === true && latest?.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
   return problems;
 }
 
