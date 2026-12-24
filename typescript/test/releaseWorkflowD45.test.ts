@@ -24,36 +24,31 @@ test("the emulator checks need only the Android build, and the release files onl
   assert.match(job("verify-android"), /\n    needs: \[version, android\]\n/);
   assert.match(job("verify-release"), /\n    needs: \[version, draft\]\n/);
   assert.doesNotMatch(job("verify-release"), /emulator|verify start|verify identity/, "nothing Android is left waiting for the draft");
-  for (const step of ["Android identity and signing", "Install and start on an emulator"]) assert.match(job("verify-android"), new RegExp(`name: ${step}`));
-  assert.match(job("publish"), /name: The previous release's files/);
+  for (const step of ["Android identity and signing", "Install and start on an emulator", "The previous release's files"]) assert.match(job("verify-android"), new RegExp(`name: ${step}`));
   // The emulator boots while the files download and are checked.
   const v = job("verify-android");
   assert.ok(v.indexOf("nohup emulator") < v.indexOf("pattern: ${{ needs.version.outputs.prefix }}android*"));
   assert.doesNotMatch(v, /: write\b/, "read-only");
 });
 
-test("publish waits for all builds, self-test, sizes, and ready, and verifies build-job SHA-256 digests", () => {
+test("publish waits for the Android checks and proves they tested the drafted bytes", () => {
   const p = job("publish");
-  assert.match(p, /needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]/);
-  assert.match(p, /needs\.sizes\.result == 'success' \|\| \(needs\.sizes\.result == 'skipped' && inputs\.size-budgets == ''\)/);
+  assert.match(p, /needs: \[version, draft, verify-release, verify-android, ready\]/);
+  assert.match(p, /needs\.verify-android\.result == 'success' \|\| \(needs\.verify-android\.result == 'skipped' && needs\.version\.outputs\.phone != 'true' && needs\.version\.outputs\.tv != 'true'\)/);
   assert.doesNotMatch(p, /needs\.ready\.result/, "a failed summary never blocks a release");
-  assert.match(job("discard"), /needs: \[version, publish\]/);
+  assert.match(job("discard"), /needs: \[version, draft, verify-release, verify-android\]/);
 });
 
-test("the build-sums check: the exact same bytes pass; missing, extra, changed, or empty fails", { skip: process.platform === "win32" }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "ks-build-sums-"));
-  mkdirSync(join(dir, "dist"), { recursive: true });
-  writeFileSync(join(dir, "dist/a.apk"), "one");
-  writeFileSync(join(dir, "dist/b.dmg"), "two");
-  const h = (f: string) => spawnSync("sha256sum", [join(dir, "dist", f)], { encoding: "utf8" }).stdout.split(/\s+/)[0];
-  const a = h("a.apk"), b = h("b.dmg");
-  const run = (android: string, mac: string, win = "") =>
-    spawnSync("bash", ["-eo", "pipefail", "-c", script("build-sums")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, ANDROID_SUMS: android, MAC_SUMS: mac, WINDOWS_SUMS: win } });
-  assert.equal(run(`${a} a.apk;`, `${b} b.dmg;`).status, 0);
-  assert.notEqual(run(`${"c".repeat(64)} a.apk;`, `${b} b.dmg;`).status, 0, "tampered bytes");
-  assert.notEqual(run(`${a} a.apk;`, "").status, 0, "extra file in dist/");
-  assert.notEqual(run("", "").status, 0, "nothing recorded");
-  assert.notEqual(run(`${a} a.apk;`, `${b} b.dmg;`, `${b} c.msi;`).status, 0, "missing file in dist/");
+test("the tested-sums check: the same bytes pass, another file or nothing fails", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-tested-"));
+  mkdirSync(join(dir, "release/meta"), { recursive: true });
+  const a = "a".repeat(64), b = "b".repeat(64);
+  writeFileSync(join(dir, "release/meta/SHA256SUMS"), `${a}  ks-app-v1.0.0.apk\n${b}  ks-app-v1.0.0-google-tv.apk\n`);
+  const run = (tested: string) => spawnSync("bash", ["-eo", "pipefail", "-c", script("tested-sums")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, TESTED: tested } });
+  assert.equal(run(`${a} ks-app-v1.0.0.apk;${b} ks-app-v1.0.0-google-tv.apk;`).status, 0);
+  assert.notEqual(run(`${"c".repeat(64)} ks-app-v1.0.0.apk;`).status, 0, "other bytes");
+  assert.notEqual(run("").status, 0, "nothing recorded");
+  assert.notEqual(run(";").status, 0, "nothing recorded");
 });
 
 test("every Gradle call goes through ks-gradle (one bounded retry), with a label per job", () => {

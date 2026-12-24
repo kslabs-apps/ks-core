@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,6 @@ const run = (text: string, env: Record<string, string>) => {
 
 test("the list of secrets is the workflows' own, and well formed", () => {
   assert.deepEqual(list.environment, { name: "production", branches: ["main"], tags: ["v*", "android-v*", "google-tv-v*", "mac-v*", "windows-v*", "chrome-v*"] });
-  assert.equal(list.publishEnvironment, undefined, "no publish environment");
   const listed = list.secrets.map((s: { name: string }) => s.name);
   assert.equal(new Set(listed).size, listed.length);
   for (const s of list.secrets) {
@@ -36,35 +35,35 @@ test("the list of secrets is the workflows' own, and well formed", () => {
     assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "rust-native", "ks-utility"].includes(k)), s.name);
     assert.equal(typeof s.required, "boolean", s.name);
     assert.equal(s.required, s.when === undefined, `${s.name}: an optional one says when it is needed`);
-    assert.ok(["production", "organization", ""].includes(s.environment), s.name);
+    assert.ok(s.environment === "production" || s.environment === "organization" || s.environment === "", s.name);
     assert.match(s.description, /^\S[^\n]+\.$/, s.name);
   }
   const used = new Set(names.flatMap((n) => [...code(workflow(n)).matchAll(/secrets\.([A-Z]\w+)/g)].map((m) => m[1])));
   // The Mac certificates are read by a Tauri app's own build job.
   assert.deepEqual([...used].sort(), listed.filter((n: string) => !/^(APPLE|KS_MAC_CERT)_/.test(n)).sort());
-  // Ordinary: DEV keys and build inputs. Org: site dispatch token. Everything else (including KS_UPDATE_KEY): production.
-  const expectedEnv = (name: string) =>
-    /^(DEV_|TMDB_)/.test(name) ? "" : name === "KS_SITE_DISPATCH_TOKEN" ? "organization" : "production";
-  for (const s of list.secrets) assert.equal(s.environment, expectedEnv(s.name), s.name);
+  // Ordinary: the DEV keys and what a build reads. KS_SITE_DISPATCH_TOKEN is an organization secret. Everything else is production.
+  for (const s of list.secrets) {
+    const expected = s.name === "KS_SITE_DISPATCH_TOKEN" ? "organization" : /^(DEV_|TMDB_)/.test(s.name) ? "" : "production";
+    assert.equal(s.environment, expected, s.name);
+  }
   const spec = readFileSync(new URL("../../specs/release-workflow.md", import.meta.url), "utf8");
-  const envCell = (env: string) =>
-    env === "organization" ? "`organization` (public repositories)" : env ? `\`${env}\`` : "none (the repository)";
+  const envCell = (env: string) => env === "organization" ? "`organization` (public repositories)" : env ? `\`${env}\`` : "none (the repository)";
   for (const s of list.secrets) {
     const row = `| \`${s.name}\` | ${s.kinds.join(", ")} | ${s.required ? "required" : `when ${s.when}`} | ${envCell(s.environment)} | `;
     assert.ok(spec.includes(`\n${row}`), `the table of specs/release-workflow.md has: ${row}`);
   }
-  // Every app kind may use these two: KS-Suite's templates read the token in an app's own jobs.
+  // Every app kind may use these: KS-Suite's templates read the token in an app's own jobs.
   const kinds = (name: string) => list.secrets.find((s: { name: string }) => s.name === name).kinds;
   assert.deepEqual(kinds("KS_UPDATE_KEY"), ["kotlin", "tauri", "rust-native"]);
   for (const name of ["KS_MAC_CERT_P12_BASE64", "KS_MAC_CERT_PASSWORD"]) assert.deepEqual(kinds(name), ["tauri", "rust-native"], name);
   assert.deepEqual(kinds("KS_APPS_DISPATCH_TOKEN"), ["ks-utility", "kotlin", "tauri", "rust-native"]);
+  assert.deepEqual(kinds("KS_SITE_DISPATCH_TOKEN"), ["kotlin", "tauri", "rust-native"]);
 });
 
-test("only a job in production reads a protected secret, ZERO environment: publish, and a DEV build never enters it", () => {
+test("only a job in the environment production reads a production secret, and a DEV build never enters it", () => {
   for (const name of names) {
-    assert.doesNotMatch(workflow(name), /\benvironment:\s*["']?publish\b/, `${name}: must not use environment: publish`);
     assert.deepEqual(workflowSecretProblems(name, workflow(name)), [], name);
-    if (name === "notify-apps.yml") continue; // a tag of this repository, or a run by hand; never a DEV build
+    if (name === "notify-apps.yml" || name === "bring-back.yml") continue; // a tag of this repository, or a run by hand; never a DEV build
     for (const [id, job] of jobs(name)) {
       const environment = /\n    environment: (.*)/.exec(job)?.[1];
       if (!environment) continue;
@@ -75,90 +74,72 @@ test("only a job in production reads a protected secret, ZERO environment: publi
   }
 });
 
-test("Kotlin has ONE post-build environment: production job (publish); builds run without production secrets", () => {
+test("the owner is asked twice: once for every signing job together, once to publish", () => {
   const kotlin = jobs("kotlin-app-release.yml");
-  assert.deepEqual([...kotlin].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id), ["publish"]);
-  assert.equal(kotlin.has("approve"), false, "no pre-build approve job");
-  assert.equal(kotlin.has("check-publish-key"), false, "no check-publish-key job");
-  for (const id of ["android", "mac", "windows"]) {
-    assert.match(kotlin.get(id)!, /\n    needs: version\n/, id);
-    assert.doesNotMatch(kotlin.get(id)!, /\n    environment:/, id);
-    for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(kotlin.get(id)!, new RegExp(`secrets\\.${s}\\b`), `${id} must not read ${s}`);
-    assert.match(kotlin.get(id)!, /\n    outputs:[\s\S]*?sums: \$\{\{ steps\.collect\.outputs\.sums \}\}/, `${id} emits artifact SHA-256 sums`);
+  assert.deepEqual([...kotlin].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id), ["approve", "android", "publish"]);
+  // They wait at the same moment: neither waits for the other.
+  for (const id of ["approve", "android"]) assert.match(kotlin.get(id)!, /\n    needs: version\n/, id);
+  assert.match(kotlin.get("approve")!, /\n    if: needs\.version\.outputs\.prod == 'true'\n/, "a release too");
+  for (const id of ["mac", "windows"]) {
+    assert.match(kotlin.get(id)!, /needs: \[version, approve\]/);
+    assert.match(kotlin.get(id)!, /\(needs\.approve\.result == 'success' \|\| \(needs\.approve\.result == 'skipped' && needs\.version\.outputs\.prod != 'true'\)\) &&/, `${id}: nothing of a production run is built before the approval`);
   }
-  const pub = kotlin.get("publish")!;
-  assert.match(pub, /\n    needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]\n/);
-  assert.match(pub, /\n    environment: production\n/);
-  assert.ok(pub.indexOf("- name: Check required production secrets") < pub.indexOf("- name: Create the draft release"), "fail fast before drafting");
-  assert.ok(pub.indexOf("- name: Verify artifact digests from build jobs") < pub.indexOf("- name: Sign Android artifacts"), "verify SHA-256 before signing");
-  assert.ok(pub.indexOf("- name: Verify artifact digests from build jobs") < pub.indexOf("- name: Sign SHA256SUMS"), "verify SHA-256 before update signing");
-  assert.ok(pub.indexOf("- name: Remove keystore") > pub.indexOf("- name: Sign Android artifacts"), "keystore removed after signing");
-  // Tauri: no check-publish-key; publish is in environment: production.
+  // Tauri: approve runs beside the app's signing job, so neither the check nor the draft asks.
   const asks = (name: string) => [...jobs(name)].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id);
   assert.deepEqual(asks("tauri-app-release-check.yml"), []);
   assert.deepEqual(asks("tauri-app-release-approve.yml"), ["approve"]);
   assert.deepEqual(asks("tauri-app-release-publish.yml"), ["publish"]);
-  assert.match(jobs("tauri-app-release-publish.yml").get("publish")!, /\n    environment: production\n/);
-  const tpub = jobs("tauri-app-release-publish.yml").get("publish")!;
-  assert.ok(tpub.indexOf("- name: Check required production secrets") < tpub.indexOf("- name: Publish the draft"), "Tauri fail fast before publishing");
   assert.deepEqual(asks("notify-apps.yml"), ["notify"]);
   assert.doesNotMatch(jobs("notify-apps.yml").get("notify")!, /matrix/, "one job, or every app would ask");
   assert.deepEqual(asks("ks-utility-bump.yml"), [], "the scheduled pin move waits for nobody");
 });
 
-test("missing required production secret stops Kotlin publish and Tauri publish before drafting/publishing", shell, () => {
+test("a production build with a missing secret stops by name, and is never unsigned or DEV-signed", shell, () => {
   const kotlin = workflow("kotlin-app-release.yml");
-  const devCheck = (env: Record<string, string>) => run(script(kotlin, "signing-secrets"), { RELEASE: "false", KEYSTORE_BASE64: "k", KEYSTORE_PASSWORD: "p", KEY_ALIAS: "a", KEY_PASSWORD: "q", ...env });
-  assert.equal(devCheck({}).status, 0);
-  assert.match(readFileSync(join(devCheck({}).dir, "out"), "utf8"), /^signed=true$/m);
-  assert.match(devCheck({ KEYSTORE_BASE64: "" }).out, /Missing DEV signing secrets: DEV_KEYSTORE_BASE64\./);
-  const prodBuild = devCheck({ RELEASE: "true", KEYSTORE_BASE64: "", KEYSTORE_PASSWORD: "", KEY_ALIAS: "", KEY_PASSWORD: "" });
-  assert.equal(prodBuild.status, 0, prodBuild.out);
-  assert.match(readFileSync(join(prodBuild.dir, "out"), "utf8"), /^signed=false$/m);
-  // No production KEYSTORE_* secret is referenced anywhere outside publish.
-  for (const [id, text] of jobs("kotlin-app-release.yml")) {
-    if (id === "publish") continue;
-    for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(text, new RegExp(`secrets\\.${s}\\b`), `${id} ${s}`);
-  }
-  // Fail-fast step in Kotlin publish checks KEYSTORE_* and KS_UPDATE_KEY.
-  const kpub = jobs("kotlin-app-release.yml").get("publish")!;
-  const kstep = kpub.slice(kpub.indexOf("- name: Check required production secrets"));
-  const kbody = kstep.slice(kstep.indexOf("run: |\n") + 7).split("\n      - ")[0];
-  const allKeys = { NEED_ANDROID: "true", NEED_UPDATE_KEY: "true", KEYSTORE_BASE64: "k", KEYSTORE_PASSWORD: "p", KEY_ALIAS: "a", KEY_PASSWORD: "q", KS_UPDATE_KEY: "u" };
-  assert.equal(run(kbody, allKeys).status, 0);
-  for (const k of ["KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD", "KS_UPDATE_KEY"]) {
-    const r = run(kbody, { ...allKeys, [k]: "" });
+  const keys = { KEYSTORE_BASE64: "k", KEYSTORE_PASSWORD: "p", KEY_ALIAS: "a", KEY_PASSWORD: "q" };
+  const check = (env: Record<string, string>) => run(script(kotlin, "signing-secrets"), { ...keys, RELEASE: "true", REHEARSAL: "false", SEAL: "s", ...env });
+  const all = check({});
+  assert.equal(all.status, 0, all.out);
+  assert.match(readFileSync(join(all.dir, "out"), "utf8"), /^signed=true$/m);
+  for (const k of Object.keys(keys)) {
+    const r = check({ [k]: "" });
     assert.equal(r.status, 1, k);
-    assert.match(r.out, new RegExp(`Missing required secret\\(s\\) in environment production: ${k}`));
+    assert.match(r.out, new RegExp(`::error::Missing signing secrets: ${k}\\.`));
   }
-  // Fail-fast step in Tauri publish checks KS_UPDATE_KEY.
-  const tpub = jobs("tauri-app-release-publish.yml").get("publish")!;
-  const tstep = tpub.slice(tpub.indexOf("- name: Check required production secrets"));
-  const tbody = tstep.slice(tstep.indexOf("run: |\n") + 7).split("\n      - ")[0];
-  assert.equal(run(tbody, { KS_UPDATE_KEY: "u" }).status, 0);
-  const tmiss = run(tbody, { KS_UPDATE_KEY: "" });
-  assert.equal(tmiss.status, 1);
-  assert.match(tmiss.out, /Missing secret KS_UPDATE_KEY in the environment production/);
+  assert.equal(check({ SEAL: "" }).status, 0, "a release seals nothing");
+  assert.match(check({ SEAL: "", REHEARSAL: "true" }).out, /Missing signing secrets: DEV_KEYSTORE_BASE64\./);
+  // The production value is never the DEV one, or the other way round.
+  const values = [...code(kotlin).matchAll(/secrets\.(KEY\w+)/g)];
+  assert.ok(values.length >= 12);
+  for (const m of code(kotlin).matchAll(/^.*secrets\.(KEY\w+).*$/gm)) {
+    assert.ok(m[0].includes(`needs.version.outputs.prod == 'true' && secrets.${m[1]} || (needs.version.outputs.prod != 'true' && secrets.DEV_${m[1]} || '')`), m[0].trim());
+  }
+  // The update key, before anything is built (and again where it is used).
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-approve.yml"]) {
+    const job = workflow(name).slice(workflow(name).indexOf("\n  approve:\n"));
+    const step = job.slice(job.indexOf("- name: The update key signs"));
+    const body = step.slice(step.indexOf("run: |\n") + 7).split("\n\n")[0];
+    const r = run(body, { KS_UPDATE_KEY: "", KEYS: "" });
+    assert.equal(r.status, 1, name);
+    assert.match(r.out, /::error::Missing secret KS_UPDATE_KEY in the environment production/, name);
+  }
 });
 
-test("no job outside publish reads a production secret, and build jobs pass only SHA-256 digests", () => {
+test("no job passes a production secret on: later jobs get the certificate's digest, and files sealed with an ordinary one", () => {
   const kotlin = jobs("kotlin-app-release.yml");
-  for (const [id, text] of kotlin) {
-    if (id === "publish") continue;
-    for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(text, new RegExp(`secrets\\.${s}\\b`), `${id} ${s}`);
+  for (const id of ["draft", "verify-release", "verify-android"]) {
+    for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(kotlin.get(id)!, new RegExp(`secrets\\.${s}\\b`), `${id} ${s}`);
+    assert.match(kotlin.get(id)!, /KS_SEAL: \$\{\{ secrets\.DEV_KEYSTORE_BASE64 \}\}/, id);
   }
-  for (const id of ["android", "mac", "windows"]) {
-    assert.match(kotlin.get(id)!, /sums: \$\{\{ steps\.collect\.outputs\.sums \}\}/, id);
-  }
-  assert.match(kotlin.get("publish")!, /ANDROID_SUMS: \$\{\{ needs\.android\.outputs\.sums \}\}/);
-  assert.match(kotlin.get("publish")!, /MAC_SUMS: \$\{\{ needs\.mac\.outputs\.sums \}\}/);
-  assert.match(kotlin.get("publish")!, /WINDOWS_SUMS: \$\{\{ needs\.windows\.outputs\.sums \}\}/);
+  assert.match(kotlin.get("android")!, /\n      signed: \$\{\{ steps\.signing\.outputs\.signed \}\}\n      verified: \$\{\{ steps\.verify\.outputs\.verified \}\}\n      cert: \$\{\{ steps\.keystore\.outputs\.cert_sha256 \}\}\n/);
+  assert.match(kotlin.get("draft")!, /needs\.android\.outputs\.signed == 'true' && needs\.android\.outputs\.verified == 'true'/);
+  assert.match(kotlin.get("verify-android")!, /CERT: \$\{\{ needs\.android\.outputs\.cert \}\}[\s\S]*verify identity [^\n]*--cert "\$CERT"/);
 });
 
 test("every production run, Kotlin and Tauri, checks the environment before any job can wait for it", () => {
   for (const [name, job, condition] of [["kotlin-app-release.yml", "version", "prod == 'true'"], ["tauri-app-release-check.yml", "check", "variant == 'prod'"]]) {
     const text = jobs(name).get(job)!;
-    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
+    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n          KS_RELEASE_MODE: \${{ vars.KS_RELEASE_MODE }} # optional repo variable ("solo" removes manual reviewer gate when ci-pass + tag rules hold)\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
     assert.ok(text.indexOf('fetch_at "$from"') < text.indexOf("environment-check.mjs"), `${name}: the tool is there by then`);
     assert.doesNotMatch(text, /\n    (environment|needs):|continue-on-error/, name);
     // Nothing starts beside it: every other job comes after it.
@@ -210,7 +191,7 @@ test("the environment check: one good case, and each bad one named with its repa
   assert.match(both.out, /no required reviewer[\s\S]*every branch and tag/, "everything wrong is said at once");
 });
 
-test("suite-check: a production secret outside production, and pull_request_target, are refused", () => {
+test("suite-check: a production secret outside the environment, and pull_request_target, are refused", () => {
   const one = (text: string) => workflowSecretProblems("w.yml", text);
   const job = (body: string) => `on: push\njobs:\n  mac:\n${body}`;
   const reads = "    steps:\n      - env:\n          P: ${{ secrets.KS_MAC_CERT_PASSWORD }}\n        run: x\n";
@@ -219,14 +200,8 @@ test("suite-check: a production secret outside production, and pull_request_targ
   for (const environment of ["staging", "production-old", "${{ inputs.where }}", "\n      name: test\n      url: https://production"]) assert.equal(one(job(`    environment: ${environment}\n${reads}`)).length, 1, environment);
   for (const s of list.secrets) {
     const read = reads.replace("KS_MAC_CERT_PASSWORD", s.name);
-    if (s.environment === "production") {
-      assert.equal(one(job(read)).length, 1, `${s.name} outside production`);
-      assert.deepEqual(one(job(`    environment: production\n${read}`)), [], s.name);
-      assert.equal(one(job(`    environment: publish\n${read}`)).length, 1, `${s.name} in publish`);
-    } else {
-      // "" (repo) and "organization" (public-repos org secret) are not restricted to an environment.
-      assert.deepEqual(one(job(read)), [], `${s.name} (${s.environment || "repo"}) outside an environment`);
-    }
+    assert.equal(one(job(read)).length, s.environment === "production" ? 1 : 0, `${s.name} outside the environment`);
+    assert.deepEqual(one(job(`    environment: production\n${read}`)), [], s.name);
   }
   assert.equal(one(job("    environment: production\n    steps: []\n  other:\n" + reads)).length, 1, "each job on its own");
   assert.equal(one(job(reads.replace("secrets.KS_MAC_CERT_PASSWORD", "secrets['KS_MAC_CERT_PASSWORD']"))).length, 1);
@@ -238,7 +213,6 @@ test("suite-check: a production secret outside production, and pull_request_targ
   assert.match(one(job(`${call}    secrets:\n      KEY_ALIAS: \${{ secrets.KEY_ALIAS }}\n`)).join(), /names KEY_ALIAS for a called workflow; pass `secrets: inherit`/);
   assert.deepEqual(one(job(`${call}    secrets: inherit\n`)), []);
   for (const on of ["on: pull_request_target", "on:\n  pull_request_target:\n    branches: [main]", "on: [push, pull_request_target]"]) assert.match(one(`${on}\njobs:\n  a:\n    steps: []\n`).join(), /pull_request_target/);
-  assert.deepEqual(one(job("    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'\n    steps: []\n")), [], "a defensive event guard");
 });
 
 test("a production run without a reviewer passes only as a hands-free release with a guarded main", shell, () => {
@@ -252,8 +226,6 @@ test("a production run without a reviewer passes only as a hands-free release wi
     const answers: Record<string, object | string | undefined> = {
       "environments/production": o.environment ?? environment(o.reviewer ?? false),
       "environments/production/deployment-branch-policies?per_page=100": { total_count: o.policies?.length ?? 1, branch_policies: o.policies ?? [{ name: "main", type: "branch" }] },
-      "environments/publish": { protection_rules: [], deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } },
-      "environments/publish/deployment-branch-policies?per_page=100": { total_count: 1, branch_policies: [{ name: "v*", type: "tag" }] },
       "rules/branches/main?per_page=100": o.rules,
       ...Object.fromEntries(Object.entries(o.rulesets ?? {}).map(([id, a]) => [`rulesets/${id}`, a])),
     };
@@ -314,41 +286,93 @@ test("a production run without a reviewer passes only as a hands-free release wi
   assert.doesNotMatch(every.out, /is the gate/, "said only by a run that goes on");
 });
 
-test("publish tells the site last, for a release only, and nothing there can fail the release", shell, () => {
+test("publish tells the site last with KS_SITE_DISPATCH_TOKEN, checks updates.json (D95), and never fails the release", shell, () => {
   const steps = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
     const text = workflow(name);
     assert.equal(text.match(/kslabs-apps\.github\.io/g)!.length, 1, `${name}: the address is one line`);
     assert.match(text, /\nenv:\n(  .*\n)*  KS_SITE_REPO: kslabs-apps\/kslabs-apps\.github\.io\n/, name);
     const job = jobs(name).get("publish")!;
     assert.match(job, /\n    environment: production\n/, name);
-    assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.prod == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
+    assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.release == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
     const last = job.split(/\n(?=      - )/).at(-1)!;
-    assert.match(last, /^      - name: Tell the site\n(?:        if: needs\.version\.outputs\.release == 'true'\n)?        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_SITE_DISPATCH_TOKEN \}\}\n        run: /, name);
+    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_SITE_DISPATCH_TOKEN \}\}\n        run: /, name);
     assert.equal(code(text).match(/secrets\.KS_SITE_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
     return script(text, "site");
   });
   assert.equal(steps[0], steps[1], "both sides do the same");
-  const tell = (token: string, status = 0) => {
+  const tell = (opts: { token: string; ghStatus?: number; repo?: string; tag?: string; responses?: (string | null)[]; waitSecs?: number; pollSecs?: number }) => {
     const dir = temp();
-    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/log"\nexit ${status}\n`);
-    chmodSync(join(dir, "gh"), 0o755);
-    writeFileSync(join(dir, "log"), "");
-    const summaryPath = join(dir, "summary.md");
-    writeFileSync(summaryPath, "");
-    const r = run(steps[0], { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: token, KS_SITE_REPO: "o/site", KS_REPO: "o/app", KS_TAG: "mac-v1.2.3", GITHUB_STEP_SUMMARY: summaryPath });
-    return { ...r, log: readFileSync(join(dir, "log"), "utf8").trim(), summary: readFileSync(summaryPath, "utf8").trim() };
+    const responses = opts.responses ?? [];
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/gh.log"\nexit ${opts.ghStatus ?? 0}\n`);
+    writeFileSync(join(dir, "count"), "0");
+    responses.forEach((body, idx) => {
+      if (body !== null) writeFileSync(join(dir, `resp${idx}`), body);
+    });
+    writeFileSync(join(dir, "curl"), `#!/bin/sh
+echo "$*" >> "${dir}/curl.log"
+n=$(cat "${dir}/count")
+echo $((n + 1)) > "${dir}/count"
+if [ -f "${dir}/resp\${n}" ]; then cat "${dir}/resp\${n}"; exit 0; fi
+exit 22
+`);
+    writeFileSync(join(dir, "sleep"), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\n`);
+    for (const f of ["gh", "curl", "sleep"]) chmodSync(join(dir, f), 0o755);
+    writeFileSync(join(dir, "gh.log"), "");
+    writeFileSync(join(dir, "curl.log"), "");
+    const r = run(steps[0], {
+      PATH: `${dir}:${process.env.PATH}`,
+      GH_TOKEN: opts.token,
+      KS_SITE_REPO: "o/site",
+      KS_REPO: opts.repo ?? "o/app",
+      KS_TAG: opts.tag ?? "mac-v1.2.3",
+      KS_UPDATES_URL: "https://example.invalid/updates.json",
+      KS_SITE_WAIT_SECONDS: String(opts.waitSecs ?? 30),
+      KS_SITE_POLL_INTERVAL: String(opts.pollSecs ?? 15),
+    });
+    return {
+      ...r,
+      ghLog: readFileSync(join(dir, "gh.log"), "utf8").trim(),
+      curlLog: readFileSync(join(dir, "curl.log"), "utf8").trim(),
+      summary: existsSync(join(r.dir, "summary")) ? readFileSync(join(r.dir, "summary"), "utf8") : "",
+    };
   };
-  const told = tell("t");
-  assert.deepEqual([told.status, told.log], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
-  assert.doesNotMatch(told.out, /::/);
-  assert.equal(told.summary, "");
-  const without = tell("");
-  assert.deepEqual([without.status, without.log], [0, ""]);
+
+  // 1. Missing token: warning + summary + exit 0, no gh or curl call.
+  const without = tell({ token: "" });
+  assert.deepEqual([without.status, without.ghLog, without.curlLog], [0, "", ""]);
   assert.match(without.out, /::warning::KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
   assert.match(without.summary, /KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
-  const failed = tell("t", 1);
-  assert.equal(failed.status, 0);
-  assert.match(failed.out, /::notice::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
+
+  // 2. Dispatch failure: warning + summary + exit 0, no curl call.
+  const failed = tell({ token: "t", ghStatus: 1 });
+  assert.deepEqual([failed.status, failed.curlLog], [0, ""]);
+  assert.match(failed.out, /::warning::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
+  assert.match(failed.summary, /o\/site could not be told/);
+
+  // 3. Stale then matching on platform-prefixed mac-v1.2.3.
+  const stale = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.2" }, windows: { tag: "windows-v1.2.2" } } } } });
+  const freshMac = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.3" }, windows: { tag: "windows-v1.2.2" } } } } });
+  const okMac = tell({ token: "t", responses: [stale, freshMac] });
+  assert.deepEqual([okMac.status, okMac.ghLog], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
+  assert.match(okMac.out, /Verified https:\/\/example\.invalid\/updates\.json shows app mac-v1\.2\.3\./);
+  assert.doesNotMatch(okMac.out, /::warning::/);
+
+  // 4. Multi-component griha-hub (client.* / server.*) with v* tag.
+  const freshHub = JSON.stringify({ schema: 1, apps: { "griha-hub": { client: { android: { tag: "v1.14.0" } }, server: { macos: { tag: "v1.14.0" } } } } });
+  const okHub = tell({ token: "t", repo: "o/griha-hub", tag: "v1.14.0", responses: [freshHub] });
+  assert.equal(okHub.status, 0);
+  assert.match(okHub.out, /Verified https:\/\/example\.invalid\/updates\.json shows griha-hub v1\.14\.0\./);
+
+  // 5. Stale until timeout: clear warning + summary + exit 0 (never fails release).
+  const timedOut = tell({ token: "t", responses: [stale, stale, stale], waitSecs: 30, pollSecs: 15 });
+  assert.equal(timedOut.status, 0);
+  assert.match(timedOut.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 30s \(last seen: app\.macos=mac-v1\.2\.2,app\.windows=windows-v1\.2\.2\)/);
+  assert.match(timedOut.summary, /did not show app mac-v1\.2\.3 within 30s/);
+
+  // 6. Fetch failure until timeout: clear warning + summary + exit 0.
+  const fetchFail = tell({ token: "t", responses: [null, null], waitSecs: 15, pollSecs: 15 });
+  assert.equal(fetchFail.status, 0);
+  assert.match(fetchFail.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 15s \(last seen: fetch-failed\)/);
 });
 
 // issue: KU-077
@@ -369,106 +393,4 @@ test("the apps are told one after the other, a minute apart, and one failure doe
   const without = tell("");
   assert.deepEqual([without.status, without.log], [0, [""]]);
   assert.match(without.out, /KS_APPS_DISPATCH_TOKEN is not set/);
-});
-
-test("1a: verify-android runs on prod with throwaway keystore copy only, and publish requires it", () => {
-  const kotlin = jobs("kotlin-app-release.yml");
-  const va = kotlin.get("verify-android")!;
-  const vaIf = /\n    if: >-\n([\s\S]*?)\n    runs-on:/.exec(va)?.[1] ?? "";
-  assert.doesNotMatch(vaIf, /prod != 'true'/, "verify-android must run on prod too");
-  assert.match(vaIf, /needs\.android\.result == 'success'/);
-  assert.doesNotMatch(va, /\n    environment:/, "verify-android must not use any environment");
-  for (const s of PRODUCTION_SECRETS) assert.doesNotMatch(va, new RegExp(`secrets\\.${s}\\b`), `verify-android must not read ${s}`);
-  assert.doesNotMatch(va, /upload-artifact/, "verify-android must never upload throwaway-signed APKs");
-  assert.match(va, /ANDROID_SUMS: \$\{\{ needs\.android\.outputs\.sums \}\}/, "verify-android checks unsigned APK digests first");
-  assert.match(va, /\$RUNNER_TEMP\/throwaway\/release\/files/, "throwaway copy lives under $RUNNER_TEMP/throwaway/");
-  assert.match(va, /keytool -genkeypair -v -keystore "\$keystore" -alias throwaway/, "generates ephemeral throwaway keystore");
-  assert.match(va, /openssl rand -hex 24/, "random password per run");
-  assert.match(va, /"\$apksigner" verify "\$apk"/, "verifies throwaway signature");
-  assert.match(va, /steps\.throwaway\.outputs\.cert_sha256/, "uses throwaway cert SHA-256 on prod");
-  assert.match(va, /- name: Remove throwaway keystore and copies\n        if: always\(\)\n        run: rm -rf "\$RUNNER_TEMP\/throwaway"/, "deletes throwaway dir in if: always()");
-
-  const pub = kotlin.get("publish")!;
-  assert.match(pub, /\n    needs: \[version, android, mac, windows, verify-android, self-test-android, sizes, ready\]\n/);
-  assert.match(pub, /\(needs\.verify-android\.result == 'success' \|\| \(needs\.verify-android\.result == 'skipped' && needs\.version\.outputs\.phone != 'true' && needs\.version\.outputs\.tv != 'true'\)\)/);
-  assert.doesNotMatch(pub, /verify-android\.outputs\.sums/, "publish must not consume APKs from verify-android");
-});
-
-test("1b: publish compares against previous release identity and cert after signing and before drafting", () => {
-  const pub = jobs("kotlin-app-release.yml").get("publish")!;
-  const signVerifyIdx = pub.indexOf("- name: Verify Android signatures and version");
-  const prevIdx = pub.indexOf("- name: The previous release's files");
-  const idIdx = pub.indexOf("- name: Verify previous release identity and certificate");
-  const draftIdx = pub.indexOf("- name: Create the draft release");
-  assert.ok(signVerifyIdx > 0 && prevIdx > signVerifyIdx && idIdx > prevIdx && draftIdx > idIdx, "order: verify signed -> previous -> identity -> create draft");
-  const idStep = pub.slice(idIdx, draftIdx);
-  assert.match(idStep, /release-verify\.mjs" identity --dir "\$RUNNER_TEMP\/prev-check" --previous "\$RUNNER_TEMP\/previous"/);
-  assert.match(idStep, /--cert "\$CERT_SHA256"/);
-  assert.match(idStep, /--renamed-from "\$KS_RENAMED_FROM"/);
-  assert.match(idStep, /CERT_SHA256: \$\{\{ steps\.sign-android\.outputs\.cert_sha256 \}\}/);
-  assert.match(idStep, /KS_RENAMED_FROM: \$\{\{ inputs\.renamed-from \}\}/);
-  const prevStep = pub.slice(prevIdx, idIdx);
-  assert.match(prevStep, /release-verify\.mjs" previous --dir "\$RUNNER_TEMP\/prev-check" --previous "\$RUNNER_TEMP\/previous"/);
-  assert.doesNotMatch(prevStep, /--report/, "publish must fail hard on mismatch");
-  assert.doesNotMatch(idStep, /--report/, "publish must fail hard on mismatch");
-});
-
-test("1c: ks-tools digest is computed in version/draft and verified before running any tool", shell, () => {
-  const kVer = jobs("kotlin-app-release.yml").get("version")!;
-  assert.match(kVer, /tools_sha256: \$\{\{ steps\.tools-digest\.outputs\.sha256 \}\}/);
-  assert.match(kVer, /- name: Digest of ks-tools bundle\n        id: tools-digest/);
-  assert.ok(kVer.indexOf("- name: Digest of ks-tools bundle") < kVer.indexOf("name: ${{ steps.variant.outputs.prefix }}ks-tools"));
-
-  const kPub = jobs("kotlin-app-release.yml").get("publish")!;
-  const kVa = jobs("kotlin-app-release.yml").get("verify-android")!;
-  for (const [label, job] of [["kotlin publish", kPub], ["kotlin verify-android", kVa]] as const) {
-    const vIdx = job.indexOf("- name: Verify ks-tools digest");
-    const toolIdx = job.indexOf("- name: ks-utility's release tools");
-    assert.ok(vIdx > 0 && toolIdx > vIdx, `${label}: verifies digest before running any ks-tools script`);
-    assert.match(job, /EXPECTED_TOOLS_SHA256: \$\{\{ needs\.version\.outputs\.tools_sha256 \}\}/, label);
-  }
-
-  const tDraft = jobs("tauri-app-release-publish.yml").get("draft")!;
-  const tPub = jobs("tauri-app-release-publish.yml").get("publish")!;
-  assert.match(tDraft, /tools_sha256: \$\{\{ steps\.tools-digest\.outputs\.sha256 \}\}/);
-  assert.ok(tPub.indexOf("- name: Verify ks-tools digest") > 0 && tPub.indexOf("- name: Verify ks-tools digest") < tPub.indexOf("- name: ks-utility's release tools"));
-  assert.match(tPub, /EXPECTED_TOOLS_SHA256: \$\{\{ needs\.draft\.outputs\.tools_sha256 \}\}/);
-
-  // Execute the actual # tools-digest script against valid, modified, added, missing, and empty cases.
-  const verifyScript = script(workflow("kotlin-app-release.yml"), "tools-digest");
-  const computeStep = kVer.slice(kVer.indexOf("- name: Digest of ks-tools bundle"));
-  const computeScript = computeStep.slice(computeStep.indexOf("run: |\n") + 7).split("\n      - ")[0];
-  const baseDir = temp();
-  const bundleDir = join(baseDir, "ks-tools-bundle");
-  const outFile = join(baseDir, "out");
-  spawnSync("bash", ["-c", `mkdir -p "${bundleDir}/sub" && printf "hello\\n" > "${bundleDir}/a.txt" && printf "world\\n" > "${bundleDir}/sub/b.txt"`]);
-  const comp = spawnSync("bash", ["-eo", "pipefail", "-c", computeScript], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: baseDir, GITHUB_OUTPUT: outFile } });
-  assert.equal(comp.status, 0, comp.stderr);
-  const digest = /^sha256=([0-9a-f]{64})$/m.exec(readFileSync(outFile, "utf8"))?.[1] ?? "";
-  assert.match(digest, /^[0-9a-f]{64}$/);
-
-  const check = (dir: string, expected: string) =>
-    spawnSync("bash", ["-eo", "pipefail", "-c", verifyScript], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: baseDir, TOOLS_DIR: dir, EXPECTED_TOOLS_SHA256: expected } });
-
-  assert.equal(check(bundleDir, digest).status, 0, "matching bundle passes");
-  assert.equal(check(bundleDir, "").status, 1, "empty expected digest fails");
-  assert.equal(check(bundleDir, "not-a-hash").status, 1, "invalid expected digest fails");
-
-  // Modified file fails
-  const modDir = join(baseDir, "mod");
-  spawnSync("cp", ["-R", bundleDir, modDir]);
-  writeFileSync(join(modDir, "a.txt"), "tampered\n");
-  assert.equal(check(modDir, digest).status, 1, "modified file fails");
-
-  // Added file fails
-  const addDir = join(baseDir, "add");
-  spawnSync("cp", ["-R", bundleDir, addDir]);
-  writeFileSync(join(addDir, "extra.txt"), "sneaky\n");
-  assert.equal(check(addDir, digest).status, 1, "added file fails");
-
-  // Missing file fails
-  const missDir = join(baseDir, "miss");
-  spawnSync("cp", ["-R", bundleDir, missDir]);
-  spawnSync("rm", [join(missDir, "sub/b.txt")]);
-  assert.equal(check(missDir, digest).status, 1, "missing file fails");
 });

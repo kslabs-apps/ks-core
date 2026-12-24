@@ -32,6 +32,9 @@ on:
         description: "As for tauri-app-release-publish.yml: only for an app with update keys of its own."
         type: string
         default: ""
+    secrets:
+      KS_UPDATE_KEY:
+        required: false
 
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
@@ -55,6 +58,20 @@ jobs:
       - name: A DEV build needs no approval
         if: inputs.variant != 'prod'
         run: echo "A DEV build needs no approval."
-      - name: Approved
-        if: inputs.variant == 'prod'
-        run: echo "The production build is approved."
+      - name: ks-utility's release tools
+        if: inputs.variant == 'prod' && inputs.platform != 'chrome'
+        run: |
+          newest=$(git ls-remote --tags --refs "https://github.com/$KS_UTILITY_REPO.git" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          git clone -q --depth 1 --branch "$newest" -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-utility-tools"
+      # The update key is tried as publishing will use it, on a stand-in file: a missing key, or one
+      # the apps would refuse, shows before anything is published.
+      - name: The update key signs for the apps' public keys
+        if: inputs.variant == 'prod' && inputs.platform != 'chrome'
+        env:
+          KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+        run: |
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: a release with desktop files is signed for in-app updates. Nothing was published."; exit 1; }
+          tools="$RUNNER_TEMP/ks-utility-tools"
+          echo "stand-in" > "$RUNNER_TEMP/stand-in"
+          node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
