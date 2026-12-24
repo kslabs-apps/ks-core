@@ -156,7 +156,11 @@ export function detectAppConfig(dir) {
   const code = releaseYml.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   const signedUpdates = /^\s*signed-updates:\s*true\b/m.test(code);
   const usesMacCert = /\bKS_MAC_CERT_P12_BASE64\b/.test(code);
-  const usesAppleDevId = /\bAPPLE_CERTIFICATE\b/.test(code);
+  const hasAppleSecrets = /\bAPPLE_CERTIFICATE\b/.test(code);
+  const appleDevIdOptional = hasAppleSecrets
+    && /mode=ad-hoc/.test(code)
+    && /0\)\s*echo\s+["']?mode=ad-hoc/i.test(code);
+  const usesAppleDevId = hasAppleSecrets && !appleDevIdOptional;
   const usesTmdb = walkFiles(dir).some((f) => {
     const rel = relative(dir, f);
     return (rel.startsWith(".github/workflows/") || basename(f) === "build.gradle.kts") && /\bTMDB_API_KEY\b/.test(readText(f));
@@ -168,6 +172,7 @@ export function detectAppConfig(dir) {
     signedUpdates,
     usesMacCert,
     usesAppleDevId,
+    appleDevIdOptional,
     usesTmdb,
     hasReleaseYml: releaseYml.length > 0,
   };
@@ -179,15 +184,35 @@ export function targetPlatformsForTag(parsed, appPlatforms) {
   return appPlatforms;
 }
 
+function normalizeRelativePath(dir, filePath) {
+  const rel = relative(dir, resolve(dir, filePath)).replaceAll("\\", "/");
+  return rel.startsWith("./") ? rel.slice(2) : rel;
+}
+
+function unquoteGitPath(rawPath) {
+  if (rawPath.startsWith('"') && rawPath.endsWith('"')) {
+    return rawPath.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  return rawPath;
+}
+
 /** Gate 1: clean tree, on main, synced with origin/main, CI green on HEAD. */
-export function checkGitAndCi({ dir, repo, git = defaultRunGit, ghApi = defaultGhApi }) {
+export function checkGitAndCi({ dir, repo, git = defaultRunGit, ghApi = defaultGhApi, recordPath = DEFAULT_RECORD_PATH }) {
   let status;
-  try { status = git(dir, ["status", "--porcelain"]); } catch (e) {
+  try { status = git(dir, ["status", "--porcelain", "-uall"]); } catch (e) {
     return gate(1, "Git & CI", "fail", `git status failed (${e.message})`, "Run this command inside a valid git checkout of the app.");
   }
   if (status) {
-    const count = status.split("\n").filter(Boolean).length;
-    return gate(1, "Git & CI", "fail", `working tree has ${count} uncommitted change(s)`, "Commit, stash, or discard your local changes before tagging.");
+    const normalizedRecord = recordPath ? normalizeRelativePath(dir, recordPath) : "";
+    const dirtyLines = status.split("\n").filter(Boolean).filter((line) => {
+      if (!normalizedRecord || normalizedRecord.startsWith("../")) return true;
+      const entry = line.length >= 4 ? line.slice(3) : "";
+      if (!entry || entry.includes(" -> ")) return true;
+      return unquoteGitPath(entry) !== normalizedRecord;
+    });
+    if (dirtyLines.length > 0) {
+      return gate(1, "Git & CI", "fail", `working tree has ${dirtyLines.length} uncommitted change(s)`, "Commit, stash, or discard your local changes before tagging.");
+    }
   }
 
   let branch;
@@ -442,8 +467,12 @@ export function requiredSecretsForRelease(appConfig, targetPlatforms, manifest =
       needed.push(s);
     } else if (/^KS_MAC_CERT_/.test(s.name) && targetPlatforms.includes("mac") && appConfig.usesMacCert) {
       needed.push(s);
-    } else if (/^APPLE_/.test(s.name) && targetPlatforms.includes("mac") && appConfig.usesAppleDevId) {
-      needed.push(s);
+    } else if (/^APPLE_/.test(s.name) && targetPlatforms.includes("mac")) {
+      if (appConfig.usesAppleDevId) {
+        needed.push(s);
+      } else if (appConfig.appleDevIdOptional) {
+        needed.push({ ...s, optionalCheck: true, allOrNoneGroup: "APPLE_*" });
+      }
     } else if (s.name === "TMDB_API_KEY" && appConfig.usesTmdb) {
       needed.push(s);
     } else if (s.name === "KS_SITE_DISPATCH_TOKEN" && s.environment === "organization") {
@@ -462,7 +491,7 @@ export function checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi = d
   const needed = requiredSecretsForRelease(appConfig, targetPlatforms, manifest);
   const scopes = [...new Set(needed.map((s) => s.environment || "repo"))];
   const namesByScope = new Map();
-  const unreadable = [];
+  const unreadableByScope = new Map();
 
   for (const scope of scopes) {
     const path = scope === "production"
@@ -472,12 +501,12 @@ export function checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi = d
         : `repos/${repo}/actions/secrets?per_page=100`;
     const res = ghStatusApi(path);
     if (!res.ok) {
-      unreadable.push({ scope, status: res.status, error: res.error });
+      unreadableByScope.set(scope, { scope, status: res.status, error: res.error });
       continue;
     }
     const list = res.data?.secrets;
     if (!Array.isArray(list)) {
-      unreadable.push({ scope, status: res.status, error: "response missing secrets array" });
+      unreadableByScope.set(scope, { scope, status: res.status, error: "response missing secrets array" });
       continue;
     }
     // Store NAMES only — never touch any other field.
@@ -486,11 +515,24 @@ export function checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi = d
 
   const missing = [];
   const notChecked = [];
+  const notCheckedScopes = new Set();
+  const optionalNotes = [];
+  const appleGroup = [];
   for (const s of needed) {
     const scope = s.environment || "repo";
     const set = namesByScope.get(scope);
     if (!set) {
-      notChecked.push(`${s.name} (${scope})`);
+      const u = unreadableByScope.get(scope);
+      if (s.optionalCheck) {
+        optionalNotes.push(`${s.name} (${scope}: HTTP ${u?.status || "err"} not checked)`);
+      } else {
+        notChecked.push(`${s.name} (${scope})`);
+        notCheckedScopes.add(scope);
+      }
+      continue;
+    }
+    if (s.allOrNoneGroup === "APPLE_*") {
+      appleGroup.push({ name: s.name, scope, present: set.has(s.name) });
       continue;
     }
     if (!set.has(s.name) && !s.optionalCheck) {
@@ -498,11 +540,28 @@ export function checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi = d
     }
   }
 
+  if (appleGroup.length > 0) {
+    const presentCount = appleGroup.filter((x) => x.present).length;
+    if (presentCount === 0) {
+      optionalNotes.push("macOS signing: ad-hoc (0 of 6 optional APPLE_* secrets set)");
+    } else if (presentCount === appleGroup.length) {
+      optionalNotes.push(`macOS signing: Developer ID (all ${appleGroup.length} APPLE_* secrets set)`);
+    } else {
+      const absent = appleGroup.filter((x) => !x.present).map((x) => `${x.name} (${x.scope})`);
+      missing.push(`partial APPLE_* set (${presentCount}/${appleGroup.length}): missing ${absent.join(", ")}`);
+    }
+  }
+
   if (missing.length > 0) {
     return gate(5, "Signing secrets", "fail", `missing secret(s): ${missing.join(", ")}`, "Add the missing secret(s) with KS-Suite/scripts/sync-prod-secrets.sh before tagging.");
   }
   if (notChecked.length > 0) {
-    const scopeSummary = unreadable.map((u) => `${u.scope}: HTTP ${u.status || "err"}`).join(", ");
+    const scopeSummary = [...notCheckedScopes]
+      .map((scope) => {
+        const u = unreadableByScope.get(scope);
+        return `${scope}: HTTP ${u?.status || "err"}`;
+      })
+      .join(", ");
     return gate(
       5,
       "Signing secrets",
@@ -512,7 +571,8 @@ export function checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi = d
     );
   }
   const checkedCount = needed.filter((s) => !s.optionalCheck).length;
-  return gate(5, "Signing secrets", "pass", `all ${checkedCount} required secret name(s) exist (names only)`);
+  const noteSuffix = optionalNotes.length > 0 ? `; optional: ${optionalNotes.join("; ")}` : "";
+  return gate(5, "Signing secrets", "pass", `all ${checkedCount} required secret name(s) exist (names only)${noteSuffix}`);
 }
 
 /** Gate 6: environment-check.mjs passes for the repository's production environment. */
@@ -589,8 +649,9 @@ export function runReadyToTag(tagArg, opts = {}) {
   const appConfig = opts.appConfig ?? detectAppConfig(dir);
   const targetPlatforms = parsed ? targetPlatformsForTag(parsed, appConfig.platforms) : appConfig.platforms;
 
+  const recordPath = opts.record ?? DEFAULT_RECORD_PATH;
   const gates = [
-    checkGitAndCi({ dir, repo, git, ghApi }),
+    checkGitAndCi({ dir, repo, git, ghApi, recordPath }),
     checkVersion({ dir, parsed, appPlatforms: appConfig.platforms, git }),
     parsed
       ? checkChangelog({ dir, parsed })
@@ -598,7 +659,7 @@ export function runReadyToTag(tagArg, opts = {}) {
     checkSuite({ dir, newest: opts.newest, fetchNewest: opts.fetchNewest, runSuiteCheck: opts.runSuiteCheck, langTool: opts.langTool }),
     checkSecrets({ repo, appConfig, targetPlatforms, ghStatusApi, manifest: opts.manifest }),
     checkEnvironment({ repo, ghApi, ghStatusApi }),
-    checkLocalRecord({ dir, targetPlatforms, git, recordPath: opts.record ?? DEFAULT_RECORD_PATH }),
+    checkLocalRecord({ dir, targetPlatforms, git, recordPath }),
   ];
 
   const ok = gates.every((g) => g.status === "pass");

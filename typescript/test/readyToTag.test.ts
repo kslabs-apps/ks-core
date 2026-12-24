@@ -2,13 +2,13 @@
 // and deterministic replays of the 12 real failed release runs from 2026-12-17..2026-12-22.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: plain ESM .mjs tool
-import { compareVersions, formatResult, parseTag, runReadyToTag } from "../tools/ready-to-tag.mjs";
+import { compareVersions, detectAppConfig, formatResult, parseTag, runReadyToTag } from "../tools/ready-to-tag.mjs";
 
 const TOOL = fileURLToPath(new URL("../tools/ready-to-tag.mjs", import.meta.url));
 const HEAD = "1111111111111111111111111111111111111111";
@@ -87,7 +87,7 @@ function makeFixture(o: FixtureOpts = {}) {
 
   const git = (_d: string, args: string[]) => {
     const cmd = args.join(" ");
-    if (cmd === "status --porcelain") return status;
+    if (cmd === "status --porcelain -uall" || cmd === "status --porcelain") return status;
     if (cmd === "rev-parse --abbrev-ref HEAD") return branch;
     if (cmd === "rev-parse HEAD") return head;
     if (cmd === "ls-remote origin refs/heads/main") return remoteMain ? `${remoteMain}\trefs/heads/main` : "";
@@ -245,19 +245,169 @@ test("gate 4 (Suite check): fails when strict suite-check reports problems", () 
   assert.match(res.gates[3].detail, /v0\.33\.0/);
 });
 
-test("gate 5 (Signing secrets): catches missing secret name and prints 'not checked' on HTTP 403 (never OK)", () => {
+test("gate 5 (Signing secrets): optional 403 passes with note, required 403 is not checked, missing fails", () => {
   const missing = makeFixture({ prodSecrets: ["KEYSTORE_BASE64"] }).run();
   assert.equal(missing.ok, false);
   assert.equal(missing.gates[4].status, "fail");
   assert.match(missing.gates[4].detail, /KS_UPDATE_KEY/);
 
+  // Optional org secret (KS_SITE_DISPATCH_TOKEN) returning HTTP 403 passes with an informational note.
   const forbiddenOrg = makeFixture({ orgSecrets: { status: 403 } }).run();
-  assert.equal(forbiddenOrg.ok, false);
-  assert.equal(forbiddenOrg.gates[4].status, "not_checked");
-  const text = formatResult(forbiddenOrg);
-  assert.match(text, /\[NOT CHECKED\] 5\. Signing secrets: not checked \(organization: HTTP 403\)/);
-  assert.doesNotMatch(text, /\[PASS\] 5\. Signing secrets/);
-  assert.doesNotMatch(text, /OK \(/);
+  assert.equal(forbiddenOrg.ok, true, formatResult(forbiddenOrg));
+  assert.equal(forbiddenOrg.gates[4].status, "pass");
+  const orgText = formatResult(forbiddenOrg);
+  assert.match(orgText, /\[PASS\] 5\. Signing secrets: .*KS_SITE_DISPATCH_TOKEN \(organization: HTTP 403 not checked\)/);
+  assert.doesNotMatch(orgText, /\[NOT CHECKED\]/);
+  assert.match(orgText, /ready-to-tag: OK \(7\/7 gates passed\)/);
+
+  // Required production secret returning HTTP 403 MUST still be [NOT CHECKED] and fail.
+  const forbiddenProd = makeFixture({ prodSecrets: { status: 403 } }).run();
+  assert.equal(forbiddenProd.ok, false);
+  assert.equal(forbiddenProd.gates[4].status, "not_checked");
+  const prodText = formatResult(forbiddenProd);
+  assert.match(prodText, /\[NOT CHECKED\] 5\. Signing secrets: not checked \(production: HTTP 403\): KS_UPDATE_KEY \(production\)/);
+  assert.doesNotMatch(prodText, /\[PASS\] 5\. Signing secrets/);
+  assert.doesNotMatch(prodText, /OK \(/);
+});
+
+test("gate 5 (Signing secrets): Garuda optional ad-hoc APPLE_* fallback allows 0 or 6 secrets, fails partial", () => {
+  const garudaWorkflow = `
+name: Release
+jobs:
+  check:
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release
+    with:
+      platforms: "mac windows chrome"
+  mac:
+    steps:
+      - name: Signing mode (Developer ID only when every Apple secret is set)
+        env:
+          C: \${{ secrets.APPLE_CERTIFICATE }}
+          P: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          S: \${{ secrets.APPLE_SIGNING_IDENTITY }}
+          I: \${{ secrets.APPLE_ID }}
+          W: \${{ secrets.APPLE_PASSWORD }}
+          T: \${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          case $n in
+            6) echo "mode=developer-id" >> "$GITHUB_OUTPUT" ;;
+            0) echo "mode=ad-hoc" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Only $n of the 6 Apple secrets are set."; exit 1 ;;
+          esac
+`;
+  const dir = mkdtempSync(join(tmpdir(), "ks-garuda-cfg-"));
+  write(dir, ".github/workflows/release.yml", garudaWorkflow);
+  const cfg = detectAppConfig(dir);
+  assert.equal(cfg.usesAppleDevId, false);
+  assert.equal(cfg.appleDevIdOptional, true);
+
+  // 0 of 6 APPLE_* secrets -> PASS (ad-hoc).
+  const none = makeFixture({ appConfig: cfg, prodSecrets: ["KS_UPDATE_KEY"] }).run("v1.1.0");
+  assert.equal(none.gates[4].status, "pass", formatResult(none));
+  assert.match(none.gates[4].detail, /ad-hoc \(0 of 6 optional APPLE_\* secrets set\)/);
+
+  // 6 of 6 APPLE_* secrets -> PASS (Developer ID).
+  const allSix = [
+    "KS_UPDATE_KEY",
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+  ];
+  const full = makeFixture({ appConfig: cfg, prodSecrets: allSix }).run("v1.1.0");
+  assert.equal(full.gates[4].status, "pass", formatResult(full));
+  assert.match(full.gates[4].detail, /Developer ID \(all 6 APPLE_\* secrets set\)/);
+
+  // Partial (2 of 6) -> FAIL.
+  const partial = makeFixture({ appConfig: cfg, prodSecrets: ["KS_UPDATE_KEY", "APPLE_CERTIFICATE", "APPLE_ID"] }).run("v1.1.0");
+  assert.equal(partial.gates[4].status, "fail", formatResult(partial));
+  assert.match(partial.gates[4].detail, /partial APPLE_\* set \(2\/6\)/);
+});
+
+test("gate 1 and gate 7 end-to-end: real git repo with untracked .local/ready-to-tag.json and optional org 403 passes all 7 gates", () => {
+  const remoteDir = mkdtempSync(join(tmpdir(), "ks-e2e-bare-"));
+  const repoDir = mkdtempSync(join(tmpdir(), "ks-e2e-repo-"));
+  const gitExec = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+  gitExec(remoteDir, ["init", "--bare", "-b", "main"]);
+  gitExec(repoDir, ["init", "-b", "main"]);
+  gitExec(repoDir, ["config", "user.name", "Kumar Sumit"]);
+  gitExec(repoDir, ["config", "user.email", "coding.kumarsumit@gmail.com"]);
+  write(repoDir, "CHANGELOG.md", "# Changelog\n\n## [1.1.0] - 2026-12-24\n\n- End-to-end pass.\n");
+  write(repoDir, "package.json", JSON.stringify({ name: "sample-app", version: "0.0.0" }));
+  gitExec(repoDir, ["add", "."]);
+  gitExec(repoDir, ["commit", "-m", "initial"]);
+  gitExec(repoDir, ["tag", "v1.0.0"]);
+  gitExec(repoDir, ["remote", "add", "origin", remoteDir]);
+  gitExec(repoDir, ["push", "-u", "origin", "main", "v1.0.0"]);
+  const head = gitExec(repoDir, ["rev-parse", "HEAD"]);
+
+  // Write the local record file (untracked in .local/) so Gates 1 and 7 both see it.
+  write(repoDir, ".local/ready-to-tag.json", JSON.stringify({
+    commit: head,
+    tests: { mac: "pass", windows: "pass" },
+    selftest: { mac: "pass", windows: "pass" },
+  }));
+
+  const ghApi = (path: string) => {
+    if (path.includes("/actions/runs")) {
+      return { workflow_runs: [{ id: 1, path: ".github/workflows/ci.yml", event: "push", status: "completed", conclusion: "success", head_sha: head }] };
+    }
+    if (path.endsWith("/environments/production")) return GOOD_ENV;
+    if (path.includes("/deployment-branch-policies")) return { total_count: GOOD_ENV_POLICY.length, branch_policies: GOOD_ENV_POLICY };
+    throw new Error(`unexpected ghApi path: ${path}`);
+  };
+  const ghStatusApi = (path: string) => {
+    if (path.includes("/actions/variables/KS_HANDS_FREE_RELEASE")) return { ok: false, status: 404, error: "HTTP 404" };
+    if (path.includes("/environments/production/secrets")) {
+      return { ok: true, status: 200, data: { total_count: ALL_SECRETS.production.length, secrets: ALL_SECRETS.production.map((name) => ({ name })) } };
+    }
+    if (path.startsWith("orgs/")) return { ok: false, status: 403, error: "HTTP 403" };
+    if (path.includes("/actions/secrets")) {
+      return { ok: true, status: 200, data: { total_count: ALL_SECRETS.repo.length, secrets: ALL_SECRETS.repo.map((name) => ({ name })) } };
+    }
+    return { ok: false, status: 404, error: "HTTP 404" };
+  };
+  const appConfig = {
+    kind: "tauri",
+    platforms: ["mac", "windows"],
+    signedUpdates: false,
+    usesMacCert: false,
+    usesAppleDevId: false,
+    appleDevIdOptional: false,
+    usesTmdb: false,
+    hasReleaseYml: true,
+  };
+
+  const passRes = runReadyToTag("v1.1.0", {
+    dir: repoDir,
+    repo: "kslabs-apps/sample-app",
+    ghApi,
+    ghStatusApi,
+    appConfig,
+    newest: NEWEST,
+    runSuiteCheck: () => [],
+  });
+  assert.equal(passRes.ok, true, formatResult(passRes));
+  for (const g of passRes.gates) assert.equal(g.status, "pass", `${g.name}: ${g.detail}`);
+  assert.match(formatResult(passRes), /ready-to-tag: OK \(7\/7 gates passed\)/);
+
+  // Any other untracked file — even inside .local/ — MUST still fail Gate 1.
+  write(repoDir, ".local/extra.txt", "stray file");
+  const dirtyRes = runReadyToTag("v1.1.0", {
+    dir: repoDir,
+    repo: "kslabs-apps/sample-app",
+    ghApi,
+    ghStatusApi,
+    appConfig,
+    newest: NEWEST,
+    runSuiteCheck: () => [],
+  });
+  assert.equal(dirtyRes.ok, false);
+  assert.equal(dirtyRes.gates[0].status, "fail");
+  assert.match(dirtyRes.gates[0].detail, /1 uncommitted change/);
 });
 
 test("gate 6 (Environment): fails when production environment is missing or unprotected", () => {
