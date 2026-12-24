@@ -15,10 +15,13 @@ name: Tauri app release, publish (shared)
 #             build job already checked (input `verified`) has no second runner here.
 #   publish   In the environment "production" (with the owner's approval, after all builds and
 #             verification pass): verifies KS_UPDATE_KEY is present before changing anything, checks
-#             the draft still holds the verified files, adds SHA256SUMS.sig (the suite's update
-#             signature, for the apps' in-place update; specs/release-workflow.md, "Update
-#             signature"), and publishes; a plain tag's release is marked latest, a platform tag's
-#             is not. Then the releases API is checked.
+#             the draft still holds the verified files, optionally verifies `unsigned-digests` and
+#             runs `mac-sign` on a macOS runner (removing any signing keychain, recomputing
+#             SHA256SUMS, attesting newly signed files, uploading with --clobber, and re-checking
+#             the draft), adds SHA256SUMS.sig (the suite's update signature, for the apps'
+#             in-place update; specs/release-workflow.md, "Update signature"), and publishes; a
+#             plain tag's release is marked latest, a platform tag's is not. Then the releases API
+#             is checked.
 #   discard   A release that failed its verification leaves no draft.
 #   Rehearsal Everything but attesting, drafting and publishing; the checks only report, and the
 #             files and notes stay as artifacts.
@@ -102,6 +105,18 @@ on:
         description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release (Chrome extension, or installers not checked with verify-installer). Bundle ID and UpgradeCode still never change. Empty: none."
         type: string
         default: ""
+      mac-sign:
+        description: "Optional shell command run in the app's checkout inside the single environment: production job `publish` to sign the macOS .app/.dmg (and optional extension archives) after verifying unsigned build artifact SHA-256 digests. Empty: no macOS signing in publish (legacy callers)."
+        type: string
+        default: ""
+      unsigned-digests:
+        description: "Optional newline-, semicolon-, or space-separated `<sha256> <filename>` entries verified inside `publish` against downloaded unsigned artifacts before running `mac-sign`."
+        type: string
+        default: ""
+      mac-sign-mode:
+        description: "Optional signing mode hint passed as KS_MAC_SIGN_MODE to `mac-sign` (`ks-cert`, `apple`, or empty)."
+        type: string
+        default: ""
     # The caller passes `secrets: inherit` (see tauri-app-release-approve.yml).
     secrets:
       # The private key of in-app updates: a secret of the environment "production" only
@@ -110,6 +125,23 @@ on:
         required: false
       # Organization secret used to dispatch the site rebuild after publishing a release.
       KS_SITE_DISPATCH_TOKEN:
+        required: false
+      # Optional macOS signing secrets, read ONLY inside publish (environment: production) when mac-sign is set.
+      KS_MAC_CERT_P12_BASE64:
+        required: false
+      KS_MAC_CERT_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
         required: false
 
 env:
@@ -633,12 +665,15 @@ jobs:
       needs.verify-release.result == 'success' &&
       (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'mac') || contains(inputs.verified, '.dmg;')))) &&
       (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'windows') || contains(inputs.verified, '.exe;') || contains(inputs.verified, '.msi;'))))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome') && (inputs.mac-runner || 'macos-15') || 'ubuntu-24.04' }}
     # Publishes the verified draft from the environment "production" (with the owner's approval).
+    # When `mac-sign` is set for a macOS/all release, signing runs here too — ONE approval total.
     environment: production
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       KS_REPO: ${{ github.repository }}
       KS_TAG: ${{ inputs.tag }}
@@ -652,10 +687,59 @@ jobs:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
         run: |
           [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."; exit 1; }
+      - name: Check macOS signing secrets
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome' && inputs.mac-sign-mode != ''
+        env:
+          KS_MAC_SIGN_MODE: ${{ inputs.mac-sign-mode }}
+          KS_MAC_CERT_P12_BASE64: ${{ secrets.KS_MAC_CERT_P12_BASE64 }}
+          KS_MAC_CERT_PASSWORD: ${{ secrets.KS_MAC_CERT_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          case "$KS_MAC_SIGN_MODE" in
+            ks-cert)
+              [ -n "$KS_MAC_CERT_P12_BASE64" ] || missing+=("KS_MAC_CERT_P12_BASE64")
+              [ -n "$KS_MAC_CERT_PASSWORD" ] || missing+=("KS_MAC_CERT_PASSWORD")
+              ;;
+            apple)
+              [ -n "$APPLE_CERTIFICATE" ] || missing+=("APPLE_CERTIFICATE")
+              [ -n "$APPLE_CERTIFICATE_PASSWORD" ] || missing+=("APPLE_CERTIFICATE_PASSWORD")
+              [ -n "$APPLE_SIGNING_IDENTITY" ] || missing+=("APPLE_SIGNING_IDENTITY")
+              [ -n "$APPLE_ID" ] || missing+=("APPLE_ID")
+              [ -n "$APPLE_PASSWORD" ] || missing+=("APPLE_PASSWORD")
+              [ -n "$APPLE_TEAM_ID" ] || missing+=("APPLE_TEAM_ID")
+              ;;
+            *)
+              echo "::error::Unknown mac-sign-mode '$KS_MAC_SIGN_MODE' (expected 'ks-cert', 'apple', or empty). Nothing was signed or published."
+              exit 1
+              ;;
+          esac
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required macOS signing secret(s) in environment production for mode $KS_MAC_SIGN_MODE: ${missing[*]}. Nothing was signed or published."
+            exit 1
+          fi
+      - name: Check out tagged commit for macOS signing
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.production-commit }}
+          persist-credentials: false
+          path: app
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mac-sign == '' || inputs.platform == 'windows' || inputs.platform == 'chrome'
         with:
           name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-meta' || 'dev-release-meta') || 'release-meta' }}
           path: release/meta
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        with:
+          name: ${{ inputs.rehearsal == 'true' && (inputs.production-commit != '' && 'rehearsal-release-files' || 'dev-release-files') || 'release-files' }}
+          path: release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -691,6 +775,126 @@ jobs:
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: The draft still holds the verified files
         if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
+          verify unchanged
+      - name: Verify unsigned artifact digests
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome' && inputs.unsigned-digests != ''
+        env:
+          KS_UNSIGNED_DIGESTS: ${{ inputs.unsigned-digests }}
+        run: |
+          # unsigned-digests script: begin
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          normalized="$(printf '%s' "$KS_UNSIGNED_DIGESTS" | tr ';\r\n' '   ')"
+          tokens=()
+          read -r -a tokens <<< "$normalized" || true
+          count="${#tokens[@]}"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::unsigned-digests was provided but contains no entries."
+            exit 1
+          fi
+          if [ $((count % 2)) -ne 0 ]; then
+            echo "::error::unsigned-digests must contain <sha256> <filename> pairs (got $count token(s))."
+            exit 1
+          fi
+          seen_files=" "
+          i=0
+          while [ "$i" -lt "$count" ]; do
+            sha="${tokens[$i]}"
+            file="${tokens[$((i + 1))]}"
+            i=$((i + 2))
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::invalid SHA-256 digest for $file: $sha"; exit 1; }
+            case "$file" in */*|.*|"") echo "::error::invalid artifact file name: $file"; exit 1 ;; esac
+            case "$seen_files" in *" $file "*) echo "::error::duplicate artifact file name in unsigned-digests: $file"; exit 1 ;; esac
+            seen_files="$seen_files$file "
+            target="release/files/$file"
+            [ -f "$target" ] || { echo "::error::unsigned artifact listed in unsigned-digests is missing: $file"; exit 1; }
+            actual="$($hasher "$target" | awk '{print $1}')"
+            if [ "$actual" != "$sha" ]; then
+              echo "::error::unsigned artifact SHA-256 mismatch for $file: expected $sha, got $actual"
+              exit 1
+            fi
+          done
+          echo "$((count / 2)) unsigned artifact(s) verified against unsigned-digests."
+          # unsigned-digests script: end
+      # Signing runs only here inside environment: production, with no GH_TOKEN or KS_UPDATE_KEY.
+      - name: Sign macOS artifacts
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        working-directory: app
+        env:
+          KS_MAC_SIGN: ${{ inputs.mac-sign }}
+          KS_MAC_SIGN_MODE: ${{ inputs.mac-sign-mode }}
+          KS_RELEASE_DIR: ${{ github.workspace }}/release
+          KS_FILES_DIR: ${{ github.workspace }}/release/files
+          KS_MAC_CERT_P12_BASE64: ${{ secrets.KS_MAC_CERT_P12_BASE64 }}
+          KS_MAC_CERT_PASSWORD: ${{ secrets.KS_MAC_CERT_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          eval "$KS_MAC_SIGN"
+      - name: Remove macOS signing keychain
+        if: always() && inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        working-directory: app
+        run: |
+          if [ -f scripts/mac/remove-keychain.sh ]; then
+            sh scripts/mac/remove-keychain.sh
+          fi
+      - name: Recompute SHA256SUMS after macOS signing
+        id: mac-rehash
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        run: |
+          # mac-rehash script: begin
+          if command -v sha256sum > /dev/null 2>&1; then hasher="sha256sum"; else hasher="shasum -a 256"; fi
+          mkdir -p release/meta "$RUNNER_TEMP/signed-files"
+          rm -rf "$RUNNER_TEMP/signed-files"/*
+          want="$(awk '{print $2}' release/meta/SHA256SUMS | LC_ALL=C sort)"
+          got="$(cd release/files && ls -1 | LC_ALL=C sort)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::Files in release/files changed unexpectedly during mac-sign."
+            echo "Expected:"; echo "$want"; echo "Got:"; echo "$got"
+            exit 1
+          fi
+          cp release/meta/SHA256SUMS "$RUNNER_TEMP/pre-sign.sums"
+          (cd release/files && $hasher $(ls -1 | LC_ALL=C sort)) > release/meta/SHA256SUMS
+          changed=0
+          while IFS= read -r line; do
+            sha="${line%% *}"
+            file="${line#* }"
+            file="${file# }"
+            file="${file#\*}"
+            old="$(awk -v f="$file" '$2 == f { print $1 }' "$RUNNER_TEMP/pre-sign.sums")"
+            if [ "$sha" != "$old" ]; then
+              cp "release/files/$file" "$RUNNER_TEMP/signed-files/$file"
+              changed=$((changed + 1))
+            fi
+          done < release/meta/SHA256SUMS
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          cat release/meta/SHA256SUMS
+          # mac-rehash script: end
+      - name: Build provenance for newly signed files
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome' && steps.mac-rehash.outputs.changed != '0'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/signed-files/*
+      - name: Upload signed assets to the draft release
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ -d "$RUNNER_TEMP/signed-files" ] && compgen -G "$RUNNER_TEMP/signed-files/*" > /dev/null; then
+            gh release upload "$KS_TAG" "$RUNNER_TEMP/signed-files"/* --clobber
+          fi
+          cp release/meta/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS"
+          gh release upload "$KS_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber
+      - name: Verify draft holds newly signed files
+        if: inputs.mac-sign != '' && inputs.platform != 'windows' && inputs.platform != 'chrome'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

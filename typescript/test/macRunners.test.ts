@@ -121,11 +121,15 @@ test("a Mac job that no runner takes is reported as a failure, not left as a can
 
 test("every Mac job of the shared release workflows takes the label `mac-runner`, macos-15 by default", () => {
   const shared = macJobs().filter(([f]) => f === "kotlin-app-release.yml" || f === "tauri-app-release-publish.yml").filter(([, , t]) => /runs-on: .*mac/.test(t));
-  assert.deepEqual(shared.map(([f, job]) => `${f} ${job}`).sort(), ["kotlin-app-release.yml mac", "tauri-app-release-publish.yml verify-mac"]);
-  for (const [f, , text] of shared) {
-    assert.match(text, /\n    runs-on: \$\{\{ inputs\.mac-runner \|\| 'macos-15' \}\}\n/, f);
+  assert.deepEqual(shared.map(([f, job]) => `${f} ${job}`).sort(), ["kotlin-app-release.yml mac", "tauri-app-release-publish.yml publish", "tauri-app-release-publish.yml verify-mac"]);
+  for (const [f, job, text] of shared) {
+    if (f === "tauri-app-release-publish.yml" && job === "publish") {
+      assert.match(text, /\n    runs-on: \$\{\{ \(inputs\.mac-sign != '' && inputs\.platform != 'windows' && inputs\.platform != 'chrome'\) && \(inputs\.mac-runner \|\| 'macos-15'\) \|\| 'ubuntu-24\.04' \}\}\n/, f);
+    } else {
+      assert.match(text, /\n    runs-on: \$\{\{ inputs\.mac-runner \|\| 'macos-15' \}\}\n/, f);
+      assert.match(text, /github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target'/, f);
+    }
     assert.doesNotMatch(text, /KS_RELEASE_RUNNERS|self-hosted/i, f);
-    assert.match(text, /github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target'/, f);
     assert.match(read(f), /\n      mac-runner:\n        description: .*\n        type: string\n        default: "macos-15"\n/, f);
   }
   for (const [f, winJob] of [["kotlin-app-release.yml", "windows"], ["tauri-app-release-publish.yml", "verify-windows"]]) {
