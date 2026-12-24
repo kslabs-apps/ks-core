@@ -134,7 +134,7 @@ test("no job passes a production secret on: later jobs get the certificate's dig
 test("every production run, Kotlin and Tauri, checks the environment before any job can wait for it", () => {
   for (const [name, job, condition] of [["kotlin-app-release.yml", "version", "prod == 'true'"], ["tauri-app-release-check.yml", "check", "variant == 'prod'"]]) {
     const text = jobs(name).get(job)!;
-    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
+    assert.ok(text.includes(`- name: The environment production is protected\n        if: steps.variant.outputs.${condition}\n        env:\n          GH_TOKEN: \${{ github.token }}\n          GH_REPO: \${{ github.repository }}\n          KS_HANDS_FREE_RELEASE: \${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable\n          KS_RELEASE_MODE: \${{ vars.KS_RELEASE_MODE }} # optional repo variable ("solo" removes manual reviewer gate when ci-pass + tag rules hold)\n        run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"\n`), name);
     assert.ok(text.indexOf('fetch_at "$from"') < text.indexOf("environment-check.mjs"), `${name}: the tool is there by then`);
     assert.doesNotMatch(text, /\n    (environment|needs):|continue-on-error/, name);
     // Nothing starts beside it: every other job comes after it.
