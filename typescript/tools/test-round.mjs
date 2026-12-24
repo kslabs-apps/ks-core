@@ -489,32 +489,44 @@ export function buildStatusDescription(tree, deviceResults) {
     const res = deviceResults[device];
     if (res && res.coreComplete === true && res.status === "pass") {
       parts.push(`${device}=pass`);
+    } else if (res && res.status === "fail") {
+      parts.push(`${device}=fail`);
     }
   }
   return parts.join(" ");
 }
 
-function defaultRecorder({ repo, sha, tree, results, dryRun }) {
-  if (dryRun) return { posted: false, description: buildStatusDescription(tree, results) };
+/** Determines the GitHub commit status state (`success` or `failure`) from device results and description. */
+export function statusStateFor(description, deviceResults = {}) {
+  const hasFail =
+    description.includes("=fail") ||
+    Object.values(deviceResults).some((r) => r && r.status === "fail");
+  if (hasFail) return "failure";
+  return description.includes("=pass") ? "success" : null;
+}
+
+export function defaultRecorder({ repo, sha, tree, results, dryRun, exec = execFileSync }) {
+  const description = buildStatusDescription(tree, results);
+  const state = statusStateFor(description, results);
+  if (dryRun) return { posted: false, state, description };
   if (!repo || !sha || !HEX_40.test(tree)) {
     throw new Error("cannot post device-round status without repo, sha, and 40-char tree hash");
   }
-  const description = buildStatusDescription(tree, results);
-  if (!description.includes("=pass")) {
-    return { posted: false, description };
+  if (!state) {
+    return { posted: false, state: null, description };
   }
-  execFileSync(
+  exec(
     "gh",
     [
       "api",
       `repos/${repo}/statuses/${sha}`,
-      "-f", "state=success",
+      "-f", `state=${state}`,
       "-f", "context=device-round",
       "-f", `description=${description}`,
     ],
     { encoding: "utf8" },
   );
-  return { posted: true, description };
+  return { posted: true, state, description };
 }
 
 function renderMarkdownReport(report) {
@@ -662,8 +674,8 @@ export async function runTestRound({
       recordReason = "dirty-working-tree";
     } else if (!HEX_40.test(safety.tree)) {
       recordReason = "missing-tree-hash";
-    } else if (!Object.values(deviceResults).some((r) => r.coreComplete && r.status === "pass")) {
-      recordReason = "no-device-passed-core";
+    } else if (!Object.values(deviceResults).some((r) => (r.coreComplete && r.status === "pass") || r.status === "fail")) {
+      recordReason = "no-device-ran";
     } else {
       const outcome = recorder({
         repo,
