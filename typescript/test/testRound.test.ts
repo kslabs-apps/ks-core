@@ -10,8 +10,8 @@ import {
   TOTAL_BUDGET_SECS,
   buildStatusDescription,
   checkBudgets,
+  cleanupReleasedResults,
   loadAndValidateSuite,
-  pruneOldResults,
   resolveResultsDir,
   runTestRound,
   selectCases,
@@ -172,7 +172,7 @@ test("dirty tree and foreign fork PR refuse execution/recording", async () => {
   }
 });
 
-test("incomplete core does not mark device passed; passing core records tree=<40hex> outside repo and keeps last 3 versions", async () => {
+test("incomplete core does not mark device passed; passing core records tree=<40hex> outside repo without keep-3 pruning", async () => {
   const repo = makeTemp("run");
   const resultsRoot = makeTemp("run-out");
   try {
@@ -185,6 +185,12 @@ test("incomplete core does not mark device passed; passing core records tree=<40
 
     // Refuse writing inside repo.
     assert.throws(() => resolveResultsDir(repo, path.join(repo, "out"), "demo", "1.0.0"), /inside repository/);
+
+    // Pre-populate 3 other versions to confirm test-round no longer silently prunes "keep 3" (D86).
+    const appDir = path.join(resultsRoot, "demo");
+    for (const ver of ["0.9.0", "0.9.1", "0.9.2"]) {
+      fs.mkdirSync(path.join(appDir, ver), { recursive: true });
+    }
 
     let recordedDesc = "";
     const partial = await runTestRound({
@@ -221,20 +227,71 @@ test("incomplete core does not mark device passed; passing core records tree=<40
 
     // Zero writes inside repo directory.
     assert.deepEqual(fs.readdirSync(repo).sort(), ["scripts", "test-suite"]);
-
-    // Verify keep-last-3 versions pruning.
-    const appDir = path.join(resultsRoot, "demo");
-    for (const [idx, ver] of ["1.0.1", "1.0.2", "1.0.3"].entries()) {
-      const dir = path.join(appDir, ver);
-      fs.mkdirSync(dir, { recursive: true });
-      const ts = new Date(Date.now() + (idx + 1) * 1000);
-      fs.utimesSync(dir, ts, ts);
-    }
-    const removed = pruneOldResults(appDir, 3);
-    assert.deepEqual(removed, ["1.0.0"]);
-    assert.deepEqual(fs.readdirSync(appDir).sort(), ["1.0.1", "1.0.2", "1.0.3"]);
+    // All 4 versions stay until explicit cleanupReleasedResults after release + update check.
+    assert.deepEqual(fs.readdirSync(appDir).sort(), ["0.9.0", "0.9.1", "0.9.2", "1.0.0"]);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(resultsRoot, { recursive: true, force: true });
+  }
+});
+
+test("cleanupReleasedResults deletes exact version folder and refuses outside root or symlink traversal (D86)", () => {
+  const resultsRoot = makeTemp("cleanup-root");
+  const outside = makeTemp("cleanup-outside");
+  try {
+    const v1 = path.join(resultsRoot, "demo", "1.4.0");
+    const v2 = path.join(resultsRoot, "demo", "1.5.0");
+    fs.mkdirSync(v1, { recursive: true });
+    fs.mkdirSync(v2, { recursive: true });
+    fs.writeFileSync(path.join(v1, "report.json"), "{}");
+
+    // Deletes only 1.4.0, leaving 1.5.0 intact.
+    const removed = cleanupReleasedResults("demo", "1.4.0", { resultsRoot, allowedRoot: resultsRoot });
+    assert.equal(removed.removed, true);
+    assert.equal(removed.reason, "deleted");
+    assert.equal(fs.existsSync(v1), false);
+    assert.equal(fs.existsSync(v2), true);
+
+    // Repeating returns not-found safely.
+    const again = cleanupReleasedResults("demo", "1.4.0", { resultsRoot, allowedRoot: resultsRoot });
+    assert.equal(again.removed, false);
+    assert.equal(again.reason, "not-found");
+
+    // Refuses outside allowedRoot, invalid names, and traversal.
+    assert.throws(
+      () => cleanupReleasedResults("demo", "1.5.0", { resultsRoot: outside, allowedRoot: resultsRoot }),
+      /outside/,
+    );
+    assert.throws(
+      () => cleanupReleasedResults("../outside", "1.5.0", { resultsRoot, allowedRoot: resultsRoot }),
+      /invalid app name/,
+    );
+    assert.throws(
+      () => cleanupReleasedResults("demo", "../other", { resultsRoot, allowedRoot: resultsRoot }),
+      /invalid version/,
+    );
+    assert.throws(
+      () => cleanupReleasedResults("", "1.5.0", { resultsRoot, allowedRoot: resultsRoot }),
+      /invalid app name/,
+    );
+
+    // Refuses symlink traversal at version folder.
+    const victim = path.join(outside, "victim");
+    fs.mkdirSync(victim, { recursive: true });
+    const link = path.join(resultsRoot, "demo", "1.6.0-link");
+    fs.symlinkSync(victim, link);
+    assert.throws(
+      () => cleanupReleasedResults("demo", "1.6.0-link", { resultsRoot, allowedRoot: resultsRoot }),
+      /symlink/,
+    );
+    assert.equal(fs.existsSync(victim), true);
+
+    // Deleting last real version removes empty app dir cleanly.
+    const last = cleanupReleasedResults("demo", "1.5.0", { resultsRoot, allowedRoot: resultsRoot });
+    assert.equal(last.removed, true);
+    assert.equal(fs.existsSync(v2), false);
+  } finally {
+    fs.rmSync(resultsRoot, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
 });

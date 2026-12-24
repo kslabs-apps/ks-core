@@ -5,8 +5,10 @@
 // Usage:
 //   node typescript/tools/test-round.mjs [--repo <dir>] [--version <ver>] [--results-root <dir>]
 //     [--large] [--base <git-ref>] [--changed <a,b>] [--device <name>] [--validate-only] [--dry-run]
+//   node typescript/tools/test-round.mjs --cleanup-released <app> <version>
 //
 // Never writes results inside the repository. Never accepts hand-typed pass flags.
+// Per D86, test results are deleted after release + in-app update check (no keep-N retention).
 
 import fs from "node:fs";
 import os from "node:os";
@@ -18,7 +20,7 @@ export const VALID_DEVICES = ["android", "google-tv", "mac", "windows", "chrome"
 export const VALID_LEVELS = ["core", "changed", "large"];
 export const DEVICE_BUDGET_SECS = 1200; // 20 minutes (D80)
 export const TOTAL_BUDGET_SECS = 1800; // 30 minutes (D80)
-export const KEEP_VERSIONS = 3;
+export const DEFAULT_RESULTS_ROOT = path.join(os.homedir(), "aiDevTest", "results");
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const HEX_40 = /^[0-9a-f]{40}$/i;
@@ -346,25 +348,63 @@ export function inspectRepoState(repoDir, { isForkPr = false, git = defaultGit }
   }
 }
 
-/** Keeps only the `keep` newest version folders under `<resultsRoot>/<app>/`. */
-export function pruneOldResults(appResultsDir, keep = KEEP_VERSIONS) {
-  if (!fs.existsSync(appResultsDir)) return [];
-  const entries = fs
-    .readdirSync(appResultsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => {
-      const fullPath = path.join(appResultsDir, d.name);
-      const mtimeMs = fs.statSync(fullPath).mtimeMs;
-      return { name: d.name, fullPath, mtimeMs };
-    })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
-
-  const removed = [];
-  for (const stale of entries.slice(keep)) {
-    fs.rmSync(stale.fullPath, { recursive: true, force: true });
-    removed.push(stale.name);
+/**
+ * Deletes `<resultsRoot>/<app>/<version>` after a release and its in-app update check finish (D86).
+ * Refuses empty/invalid segments, any path outside `allowedRoot` (default `~/aiDevTest/results`),
+ * and any symlink at `resultsRoot`, `<app>`, or `<version>` so traversal is impossible.
+ */
+export function cleanupReleasedResults(
+  app,
+  version,
+  { resultsRoot = DEFAULT_RESULTS_ROOT, allowedRoot = DEFAULT_RESULTS_ROOT } = {},
+) {
+  if (typeof app !== "string" || !SAFE_SEGMENT.test(app) || app === "." || app === "..") {
+    throw new Error(`refusing cleanup: invalid app name ${JSON.stringify(app)}`);
   }
-  return removed;
+  if (typeof version !== "string" || !SAFE_SEGMENT.test(version) || version === "." || version === "..") {
+    throw new Error(`refusing cleanup: invalid version ${JSON.stringify(version)}`);
+  }
+  const resolvedAllowed = path.resolve(allowedRoot);
+  const resolvedRoot = path.resolve(resultsRoot);
+  if (!isInside(resolvedRoot, resolvedAllowed)) {
+    throw new Error(`refusing cleanup outside ${resolvedAllowed}: ${resolvedRoot}`);
+  }
+  const appDir = path.resolve(resolvedRoot, app);
+  const versionDir = path.resolve(appDir, version);
+  if (!isInside(appDir, resolvedRoot) || appDir === resolvedRoot || !isInside(versionDir, appDir) || versionDir === appDir) {
+    throw new Error(`refusing cleanup: path escapes ${resolvedRoot}`);
+  }
+
+  for (const candidate of [resolvedRoot, appDir, versionDir]) {
+    if (fs.existsSync(candidate)) {
+      if (fs.lstatSync(candidate).isSymbolicLink()) {
+        throw new Error(`refusing cleanup through symlink: ${candidate}`);
+      }
+    } else {
+      // Check dangling symlink too (existsSync follows symlinks and returns false for dangling ones).
+      try {
+        if (fs.lstatSync(candidate).isSymbolicLink()) {
+          throw new Error(`refusing cleanup through symlink: ${candidate}`);
+        }
+      } catch (err) {
+        if (err?.code !== "ENOENT") throw err;
+      }
+    }
+  }
+
+  if (!fs.existsSync(versionDir)) {
+    return { removed: false, path: versionDir, reason: "not-found" };
+  }
+  const realRoot = fs.realpathSync(resolvedRoot);
+  const realTarget = fs.realpathSync(versionDir);
+  if (!isInside(realTarget, realRoot) || realTarget === realRoot) {
+    throw new Error(`refusing cleanup: real path escapes ${realRoot}: ${realTarget}`);
+  }
+  fs.rmSync(versionDir, { recursive: true, force: false });
+  if (fs.existsSync(appDir) && fs.readdirSync(appDir).length === 0) {
+    fs.rmdirSync(appDir);
+  }
+  return { removed: true, path: versionDir, reason: "deleted" };
 }
 
 /** Resolves and validates the external output directory (`<resultsRoot>/<app>/<version>`). */
@@ -544,7 +584,7 @@ export async function runTestRound({
     return { ok: false, phase: "dirty", errors: [safety.error], budgets };
   }
 
-  const { appDir, versionDir } = resolveResultsDir(repoDir, resultsRoot, suite.app, version);
+  const { versionDir } = resolveResultsDir(repoDir, resultsRoot, suite.app, version);
   fs.mkdirSync(path.join(versionDir, "logs"), { recursive: true });
 
   // Run all active devices in parallel; each device runs its cases sequentially.
@@ -652,17 +692,16 @@ export async function runTestRound({
 
   fs.writeFileSync(path.join(versionDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   fs.writeFileSync(path.join(versionDir, "report.md"), renderMarkdownReport(report));
-  const pruned = pruneOldResults(appDir, KEEP_VERSIONS);
 
   const ok = dryRun || !Object.values(deviceResults).some((r) => r.status === "fail");
-  return { ok, phase: dryRun ? "dry-run" : "done", report, resultsDir: versionDir, pruned };
+  return { ok, phase: dryRun ? "dry-run" : "done", report, resultsDir: versionDir };
 }
 
 function parseCliArgs(argv) {
   const opts = {
     repoDir: process.cwd(),
     version: "dev",
-    resultsRoot: path.join(os.homedir(), "aiDevTest", "results"),
+    resultsRoot: DEFAULT_RESULTS_ROOT,
     changedFiles: [],
     includeLarge: false,
     devices: null,
@@ -670,10 +709,18 @@ function parseCliArgs(argv) {
     dryRun: false,
     isForkPr: false,
     baseRef: null,
+    cleanupReleased: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--repo" && argv[i + 1]) opts.repoDir = argv[++i];
+    if (arg === "--cleanup-released") {
+      const app = argv[++i];
+      const version = argv[++i];
+      if (!app || !version) {
+        throw new Error("--cleanup-released requires <app> <version>");
+      }
+      opts.cleanupReleased = { app, version };
+    } else if (arg === "--repo" && argv[i + 1]) opts.repoDir = argv[++i];
     else if (arg === "--version" && argv[i + 1]) opts.version = argv[++i];
     else if (arg === "--results-root" && argv[i + 1]) opts.resultsRoot = argv[++i];
     else if (arg === "--changed" && argv[i + 1]) {
@@ -696,6 +743,14 @@ function parseCliArgs(argv) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     const opts = parseCliArgs(process.argv.slice(2));
+    if (opts.cleanupReleased) {
+      const res = cleanupReleasedResults(opts.cleanupReleased.app, opts.cleanupReleased.version, {
+        resultsRoot: opts.resultsRoot,
+        allowedRoot: DEFAULT_RESULTS_ROOT,
+      });
+      console.log(`test-round: cleanup ${res.reason} -> ${res.path}`);
+      process.exit(0);
+    }
     if (opts.baseRef && opts.changedFiles.length === 0) {
       const diff = defaultGit(opts.repoDir, ["diff", "--name-only", `${opts.baseRef}...HEAD`]);
       opts.changedFiles = diff.split("\n").map((s) => s.trim()).filter(Boolean);
