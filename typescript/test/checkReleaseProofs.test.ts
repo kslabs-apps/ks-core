@@ -1,5 +1,6 @@
-// Shared release proof gate tests (Spec 12 §§3a & 3b).
+// Shared release proof gate tests (Spec 12 §§3a & 3b, Spec 19 §4).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore: plain JavaScript modules
 import { ALLOWED_PLATFORMS, checkCiPass, checkReleaseProofs, evaluateDeviceRound, extractTreeSha, hasExactPlatformPass, isDocsOnly, parsePlatforms, resolveCodeCommit } from "../tools/check-release-proofs.mjs";
 // @ts-ignore: plain JavaScript modules
-import { buildStatusPayload, parseArgs } from "../tools/record-device-round.mjs";
+import { buildVerifiedStatusPayload, recordDeviceRoundFromResults } from "../tools/record-device-round.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const TARGET_SHA = "1111111111111111111111111111111111111111";
@@ -196,19 +197,99 @@ test("variant=dev skips production proof checks", async () => {
   assert.equal(res.skipped, true);
 });
 
-test("record-device-round emits full 40-char tree and exact platform=result tokens", () => {
-  const opts = parseArgs(["--repo", "example/app", "--sha", TARGET_SHA, "--results", "mac=pass windows=pass", "--dry-run"]);
-  const payload = buildStatusPayload(opts, () => TARGET_TREE);
-  assert.deepEqual(payload, {
-    context: "device-round",
-    state: "success",
-    description: `tree=${TARGET_TREE} mac=pass windows=pass`,
-  });
+test("recordDeviceRoundFromResults enforces clean tree, complete core results, and full 40-char tree", () => {
+  const cleanGit = (args: string[]) => (args[0] === "status" ? "" : TARGET_TREE);
+  const dirtyGit = (args: string[]) => (args[0] === "status" ? " M src/app.rs" : TARGET_TREE);
 
-  const failPayload = buildStatusPayload(parseArgs(["--repo", "example/app", "--sha", TARGET_SHA, "--results", "mac=pass windows=fail"]), () => TARGET_TREE);
-  assert.equal(failPayload.state, "failure");
-  assert.throws(() => parseArgs(["--repo", "example/app", "--sha", TARGET_SHA, "--results", "ios=pass"]), /unknown platform/);
-  assert.throws(() => parseArgs(["--repo", "example/app", "--sha", TARGET_SHA, "--results", "mac:pass"]), /invalid result token/);
+  const posted: any[] = [];
+  const recorded = recordDeviceRoundFromResults({
+    repo: "example/app",
+    sha: TARGET_SHA,
+    results: [
+      { platform: "mac", status: "pass", coreComplete: true },
+      { platform: "windows", status: "pass", coreComplete: true },
+    ],
+    git: cleanGit,
+    postStatus: (entry: any) => posted.push(entry),
+  });
+  assert.equal(recorded.state, "success");
+  assert.equal(recorded.description, `tree=${TARGET_TREE} mac=pass windows=pass`);
+  assert.equal(posted.length, 1);
+
+  const dry = recordDeviceRoundFromResults({
+    repo: "example/app",
+    sha: TARGET_SHA,
+    results: [
+      { platform: "mac", status: "pass", coreComplete: true },
+      { platform: "windows", status: "fail", coreComplete: true },
+    ],
+    dryRun: true,
+    git: cleanGit,
+    postStatus: () => {
+      throw new Error("should not post on dryRun");
+    },
+  });
+  assert.equal(dry.state, "failure");
+  assert.equal(dry.description, `tree=${TARGET_TREE} mac=pass windows=fail`);
+
+  assert.throws(
+    () =>
+      buildVerifiedStatusPayload(
+        {
+          sha: TARGET_SHA,
+          results: [{ platform: "mac", status: "pass", coreComplete: true }],
+        },
+        dirtyGit,
+      ),
+    /dirty/,
+  );
+
+  assert.throws(
+    () =>
+      buildVerifiedStatusPayload(
+        {
+          sha: TARGET_SHA,
+          results: [{ platform: "mac", status: "pass", coreComplete: false }],
+        },
+        cleanGit,
+      ),
+    /core cases are incomplete/,
+  );
+
+  assert.throws(
+    () =>
+      buildVerifiedStatusPayload(
+        {
+          sha: TARGET_SHA,
+          tree: TARGET_TREE.slice(0, 12),
+          results: [{ platform: "mac", status: "pass", coreComplete: true }],
+        },
+        cleanGit,
+      ),
+    /full 40-char hex hash/,
+  );
+
+  assert.throws(
+    () =>
+      buildVerifiedStatusPayload(
+        {
+          sha: TARGET_SHA,
+          results: [{ platform: "ios", status: "pass", coreComplete: true }],
+        },
+        cleanGit,
+      ),
+    /unknown platform/,
+  );
+});
+
+test("record-device-round CLI refuses direct hand-typed pass flags", () => {
+  const script = join(root, "typescript/tools/record-device-round.mjs");
+  const run = spawnSync(process.execPath, [script, "--repo", "example/app", "--sha", TARGET_SHA, "--mac", "pass"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /test-round\.mjs/);
+  assert.match(run.stderr, /recordDeviceRoundFromResults/);
 });
 
 test("release-proofs.yml uses zero secrets and required read-only permissions", () => {

@@ -1,99 +1,118 @@
 #!/usr/bin/env node
-// Records the `device-round` commit status checked by check-release-proofs.mjs (Spec 12 §§3a & 3b).
+// Verified programmatic `device-round` status recorder (Spec 19 §4 / D85).
 // Node standard library only.
 //
-//   node typescript/tools/record-device-round.mjs --repo <owner/repo> --sha <commit>
-//                                                 --results "mac=pass windows=pass"
-//                                                 [--tree <40hex>] [--target-url <url>] [--dry-run]
-//
-// Allowed platforms: android, google-tv, mac, windows, chrome.
-// Allowed results:   pass, fail, skip.
+// Hand-typed CLI pass flags are intentionally NOT accepted. Only the automated
+// test runner (`test-round.mjs`) may call `recordDeviceRoundFromResults(...)` after
+// verifying a clean git working tree and complete `core` case results.
 
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const ALLOWED_PLATFORMS = new Set(["android", "google-tv", "mac", "windows", "chrome"]);
-const ALLOWED_RESULTS = new Set(["pass", "fail", "skip"]);
+const ALLOWED_STATUSES = new Set(["pass", "fail", "skip"]);
 const FULL_HEX_40 = /^[0-9a-f]{40}$/i;
+const REPO_PATTERN = /^[^/\s]+\/[^/\s]+$/;
+const SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 
-export function parseResults(raw) {
-  const tokens = String(raw || "")
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (tokens.length === 0) throw new Error("--results is required (e.g. \"mac=pass windows=pass\")");
+function defaultGit(args) {
+  return execFileSync("git", args, { encoding: "utf8" }).trim();
+}
+
+function defaultPostStatus({ repo, sha, payload }) {
+  const args = [
+    "api",
+    `repos/${repo}/statuses/${sha}`,
+    "-X",
+    "POST",
+    "-f",
+    `context=${payload.context}`,
+    "-f",
+    `state=${payload.state}`,
+    "-f",
+    `description=${payload.description}`,
+  ];
+  if (payload.target_url) args.push("-f", `target_url=${payload.target_url}`);
+  execFileSync("gh", args, { stdio: "inherit" });
+}
+
+/**
+ * Normalizes and validates runner result objects before recording `device-round`.
+ * Every entry must come from a runner object with `{ platform, status, coreComplete }`.
+ */
+export function buildVerifiedStatusPayload({ sha, tree, results, targetUrl }, git = defaultGit) {
+  if (!sha || !SHA_PATTERN.test(sha)) {
+    throw new Error("sha (7-40 hex chars) is required");
+  }
+  const dirty = git(["status", "--porcelain"]);
+  if (dirty.length > 0) {
+    throw new Error("refusing to record device-round: git working tree is dirty");
+  }
+  const resolvedTree = (tree || git(["rev-parse", `${sha}^{tree}`])).toLowerCase();
+  if (!FULL_HEX_40.test(resolvedTree)) {
+    throw new Error(`resolved tree SHA "${resolvedTree}" is not a full 40-char hex hash`);
+  }
+  if (!Array.isArray(results) || results.length === 0) {
+    throw new Error("results must be a non-empty array of runner result objects");
+  }
+
   const seen = new Map();
-  for (const token of tokens) {
-    const idx = token.indexOf("=");
-    if (idx <= 0) throw new Error(`invalid result token "${token}"; expected <platform>=<pass|fail|skip>`);
-    const platform = token.slice(0, idx);
-    const result = token.slice(idx + 1);
+  for (const entry of results) {
+    if (!entry || typeof entry !== "object") {
+      throw new Error("each result must be an object with { platform, status, coreComplete }");
+    }
+    const { platform, status, coreComplete } = entry;
     if (!ALLOWED_PLATFORMS.has(platform)) {
       throw new Error(`unknown platform "${platform}" (allowed: ${[...ALLOWED_PLATFORMS].join(", ")})`);
     }
-    if (!ALLOWED_RESULTS.has(result)) {
-      throw new Error(`invalid result "${result}" for ${platform} (allowed: pass, fail, skip)`);
+    if (!ALLOWED_STATUSES.has(status)) {
+      throw new Error(`invalid status "${status}" for ${platform} (allowed: pass, fail, skip)`);
     }
-    seen.set(platform, result);
+    if (status === "pass" && coreComplete !== true) {
+      throw new Error(`refusing to record ${platform}=pass: core cases are incomplete`);
+    }
+    seen.set(platform, { platform, status, coreComplete: coreComplete === true });
   }
-  return [...seen.entries()].map(([platform, result]) => ({ platform, result }));
-}
 
-export function parseArgs(argv) {
-  const out = { dryRun: false, results: null };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--dry-run") out.dryRun = true;
-    else if (arg === "--repo") out.repo = argv[++i];
-    else if (arg === "--sha") out.sha = argv[++i];
-    else if (arg === "--results") out.results = parseResults(argv[++i]);
-    else if (arg === "--tree") out.tree = argv[++i];
-    else if (arg === "--target-url") out.targetUrl = argv[++i];
-    else throw new Error(`unknown argument: ${arg}`);
-  }
-  if (!out.repo || !/^[^/\s]+\/[^/\s]+$/.test(out.repo)) throw new Error("--repo <owner/repo> is required");
-  if (!out.sha || !/^[0-9a-f]{7,40}$/i.test(out.sha)) throw new Error("--sha <hex> is required");
-  if (!out.results || out.results.length === 0) throw new Error("--results is required (e.g. \"mac=pass windows=pass\")");
-  if (out.tree && !FULL_HEX_40.test(out.tree)) throw new Error("--tree must be a full 40-char hex tree SHA");
-  return out;
-}
-
-export function buildStatusPayload(opts, git = (args) => execFileSync("git", args, { encoding: "utf8" }).trim()) {
-  const tree = (opts.tree || git(["rev-parse", `${opts.sha}^{tree}`])).toLowerCase();
-  if (!FULL_HEX_40.test(tree)) throw new Error(`resolved tree SHA "${tree}" is not a full 40-char hex hash`);
-  const anyFail = opts.results.some((r) => r.result === "fail");
+  const normalized = [...seen.values()];
+  const anyFail = normalized.some((r) => r.status === "fail");
   const state = anyFail ? "failure" : "success";
-  const resultTokens = opts.results.map((r) => `${r.platform}=${r.result}`).join(" ");
-  const description = `tree=${tree} ${resultTokens}`;
+  const resultTokens = normalized
+    .map((r) => `${r.platform}=${r.status === "pass" && r.coreComplete ? "pass" : r.status}`)
+    .join(" ");
+  const description = `tree=${resolvedTree} ${resultTokens}`;
   const payload = { context: "device-round", state, description };
-  if (opts.targetUrl) payload.target_url = opts.targetUrl;
+  if (targetUrl) payload.target_url = targetUrl;
   return payload;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  try {
-    const opts = parseArgs(process.argv.slice(2));
-    const payload = buildStatusPayload(opts);
-    if (opts.dryRun) {
-      console.log(JSON.stringify({ repo: opts.repo, sha: opts.sha, ...payload }, null, 2));
-      process.exit(0);
-    }
-    const args = [
-      "api",
-      `repos/${opts.repo}/statuses/${opts.sha}`,
-      "-X",
-      "POST",
-      "-f",
-      `context=${payload.context}`,
-      "-f",
-      `state=${payload.state}`,
-      "-f",
-      `description=${payload.description}`,
-    ];
-    if (payload.target_url) args.push("-f", `target_url=${payload.target_url}`);
-    execFileSync("gh", args, { stdio: "inherit" });
-  } catch (err) {
-    console.error(`::error::${err.message}`);
-    process.exit(1);
+/**
+ * Programmatic entry point called only by `test-round.mjs` (never via hand-typed CLI flags).
+ */
+export function recordDeviceRoundFromResults({
+  repo,
+  sha,
+  tree,
+  results,
+  targetUrl,
+  dryRun = false,
+  git = defaultGit,
+  postStatus = defaultPostStatus,
+}) {
+  if (!repo || !REPO_PATTERN.test(repo)) {
+    throw new Error("repo (<owner/repo>) is required");
   }
+  const payload = buildVerifiedStatusPayload({ sha, tree, results, targetUrl }, git);
+  if (dryRun) {
+    return { repo, sha, dryRun: true, ...payload };
+  }
+  postStatus({ repo, sha, payload });
+  return { repo, sha, dryRun: false, ...payload };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  console.error(
+    "::error::Direct CLI recording is disabled (Spec 19 §4). Hand-typed pass flags are not accepted; only test-round.mjs may call recordDeviceRoundFromResults().",
+  );
+  process.exit(1);
 }
