@@ -56,4 +56,27 @@ class HttpsUpdatesTest {
         }
         to.delete()
     }
+
+    @Test fun aDownloadExceedingMaxSizeIsRefusedByContentLengthAndByStreamingCap() {
+        val c = client(emptyMap())
+        val overHeader = (c.maxInstallerBytes() + 1L).toString()
+        val to = File.createTempFile("ks-update-limit", ".dmg").apply { delete() }
+        assertFailsWith<IOException> {
+            client(mapOf("https://a.test/big" to Answer(200, "small", mapOf("Content-Length" to overHeader)))).download("https://a.test/big", to) { _, _ -> }
+        }
+        kotlin.test.assertFalse(to.exists(), "oversized Content-Length must fail before writing")
+
+        // Streaming cap: no Content-Length, body exceeds maxBytes (8).
+        val streamFile = File.createTempFile("ks-update-stream", ".dmg").apply { delete() }
+        assertFailsWith<IOException> {
+            client(mapOf("https://a.test/stream" to Answer(200, "123456789"))).download("https://a.test/stream", streamFile, maxBytes = 8L) { _, _ -> }
+        }
+        kotlin.test.assertFalse(streamFile.exists(), "partial oversized file must be deleted")
+
+        // Exact limit succeeds.
+        val exactFile = File.createTempFile("ks-update-exact", ".dmg").apply { delete() }
+        client(mapOf("https://a.test/exact" to Answer(200, "12345678"))).download("https://a.test/exact", exactFile, maxBytes = 8L) { _, _ -> }
+        assertEquals("12345678", exactFile.readText())
+        exactFile.delete()
+    }
 }
