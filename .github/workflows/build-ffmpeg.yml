@@ -21,14 +21,6 @@ on:
 permissions:
   contents: read
 
-env:
-  FFMPEG_VERSION: "9.1"
-  FFMPEG_URL: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
-  FFMPEG_SHA256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-  ZLIB_VERSION: "1.3.2"
-  ZLIB_URL: "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz"
-  ZLIB_SHA256: "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
-
 concurrency:
   group: build-ffmpeg-${{ inputs.target }}-${{ inputs.publish_tag || github.run_id }}
   cancel-in-progress: false
@@ -39,6 +31,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate and load FFmpeg manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs check
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+
       - name: Download and verify FFmpeg source tarball
         shell: bash
         run: |
@@ -67,6 +71,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags griha-macos-arm64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
       - name: Download verified source tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -89,21 +105,10 @@ jobs:
           tar -xf "${TARBALL}" -C "${WORK}"
           cd "${WORK}/ffmpeg-${FFMPEG_VERSION}"
 
-          COMMON_ENCODERS="aac,webvtt,mjpeg,pcm_s16le"
-          COMMON_FILTERS="scale,crop,format,overlay,aresample,aformat,anull,null,setpts,fps,xstack"
-          FLAGS=(
-            "--enable-shared" "--disable-static" "--disable-autodetect"
-            "--disable-doc" "--disable-ffplay" "--disable-network"
-            "--disable-avdevice" "--disable-indevs" "--disable-outdevs"
-            "--disable-protocols" "--enable-protocol=file,pipe,fd"
-            "--disable-muxers" "--enable-muxer=hls,mp4,webvtt,null,image2,pcm_s16le"
-            "--enable-zlib"
-            "--install-name-dir=@rpath"
-            "--extra-ldexeflags=-Wl,-rpath,@executable_path"
-            "--enable-pthreads" "--enable-videotoolbox" "--enable-audiotoolbox" "--enable-bzlib"
-            "--disable-encoders" "--enable-encoder=${COMMON_ENCODERS},h264_videotoolbox,hevc_videotoolbox"
-            "--disable-filters" "--enable-filter=${COMMON_FILTERS},scale_vt"
-          )
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
 
           ./configure --prefix="${OUT}" "${FLAGS[@]}"
 
@@ -155,6 +160,18 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags griha-windows-x64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
       - name: Download verified source tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -184,21 +201,12 @@ jobs:
           tar -xf "${TARBALL}" -C "${WORK}"
           cd "${WORK}/ffmpeg-${FFMPEG_VERSION}"
 
-          COMMON_ENCODERS="aac,webvtt,mjpeg,pcm_s16le"
-          COMMON_FILTERS="scale,crop,format,overlay,aresample,aformat,anull,null,setpts,fps,xstack"
-          FLAGS=(
-            "--enable-shared" "--disable-static" "--disable-autodetect"
-            "--disable-doc" "--disable-ffplay" "--disable-network"
-            "--disable-avdevice" "--disable-indevs" "--disable-outdevs"
-            "--disable-protocols" "--enable-protocol=file,pipe,fd"
-            "--disable-muxers" "--enable-muxer=hls,mp4,webvtt,null,image2,pcm_s16le"
-            "--enable-zlib"
-            "--enable-w32threads" "--enable-mediafoundation"
-            "--enable-ffnvcodec" "--enable-nvenc" "--enable-amf"
-            "--enable-d3d11va" "--enable-dxva2"
-            "--disable-encoders" "--enable-encoder=${COMMON_ENCODERS},h264_mf,hevc_mf,h264_nvenc,hevc_nvenc,h264_amf,hevc_amf"
-            "--disable-filters" "--enable-filter=${COMMON_FILTERS}"
-          )
+          FLAGS_FILE="$(cygpath -u "${RUNNER_TEMP}")/ffmpeg-flags.txt"
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            line="${line%$'\r'}"
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${FLAGS_FILE}"
 
           ./configure --prefix="${OUT}" "${FLAGS[@]}"
 
@@ -252,6 +260,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags garuda-macos-arm64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
       - name: Download verified source tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -274,20 +294,12 @@ jobs:
           tar -xf "${TARBALL}" -C "${SRC}" --strip-components 1
           cd "${SRC}"
 
-          COMMON=(
-            "--disable-autodetect" "--enable-zlib"
-            "--disable-gpl" "--disable-nonfree"
-            "--disable-shared" "--enable-static"
-            "--disable-doc" "--disable-debug"
-            "--disable-ffplay" "--enable-ffmpeg" "--enable-ffprobe"
-          )
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
 
-          ./configure \
-            --arch=arm64 --target-os=darwin --cc="clang -arch arm64" \
-            --extra-cflags="-mmacosx-version-min=11.0" \
-            --extra-ldflags="-mmacosx-version-min=11.0" \
-            --enable-securetransport \
-            "${COMMON[@]}"
+          ./configure "${FLAGS[@]}"
 
           for flag in GPL NONFREE; do
             grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
@@ -326,6 +338,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags garuda-windows-x64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
       - name: Download verified source tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -364,21 +388,14 @@ jobs:
           tar -xf "${TARBALL}" -C "${SRC}" --strip-components 1
           cd "${SRC}"
 
-          COMMON=(
-            "--disable-autodetect" "--enable-zlib"
-            "--disable-gpl" "--disable-nonfree"
-            "--disable-shared" "--enable-static"
-            "--disable-doc" "--disable-debug"
-            "--disable-ffplay" "--enable-ffmpeg" "--enable-ffprobe"
-          )
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
 
-          ./configure \
-            --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
-            --cross-prefix="${CROSS}" --cc="${CC}" \
+          ./configure "${FLAGS[@]}" \
             --extra-cflags="-I${ZDIR}" \
-            --extra-ldflags="-L${ZDIR} -static -static-libgcc" \
-            --enable-schannel --enable-w32threads \
-            "${COMMON[@]}"
+            --extra-ldflags="-L${ZDIR} -static -static-libgcc"
 
           for flag in GPL NONFREE; do
             grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
@@ -450,6 +467,14 @@ jobs:
     steps:
       - name: Checkout repository (read-only) to inspect tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest env
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
 
       - name: Refuse to overwrite an existing tag or release
         env:
@@ -507,6 +532,7 @@ jobs:
           - Integrity: verify against \`SHA256SUMS\` and GitHub build provenance attestations (\`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`).
           EOF
           gh release create "${TAG}" \
+            --latest=false \
             --target "${GITHUB_SHA}" \
             --title "Pre-built LGPL FFmpeg ${TAG}" \
             --notes-file notes.md \
