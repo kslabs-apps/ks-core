@@ -774,7 +774,7 @@ export async function command(name, o) {
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
     for (let tries = 0; ; tries++) {
-      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag);
+      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag, releases());
       if (found.length === 0 || tries >= 5) { problems.push(...found); break; }
       await sleep(10_000);
     }
@@ -801,14 +801,29 @@ export function downloadBaseline(release, downloaded, now = new Date()) {
   return { tag: release.tag_name, recordedAt: now.toISOString(), files, earlier: [...earlier.values()] };
 }
 
-/** After publishing: not a draft or pre-release; a plain tag is the latest, a platform tag is not. */
-export function publishedProblems(release, latest, tag) {
+function hasOtherReleaseKinds(tag, allReleases) {
+  if (!Array.isArray(allReleases) || !allReleases.length) return true;
+  const prefix = /^([a-z-]+-)?v\d/.exec(tag)?.[1] ?? "";
+  return allReleases.some((r) => {
+    const t = r?.tag_name;
+    if (!t || r.draft || r.prerelease) return false;
+    const otherPrefix = /^([a-z-]+-)?v\d/.exec(t)?.[1] ?? "";
+    return otherPrefix !== prefix;
+  });
+}
+
+/**
+ * After publishing: not a draft or pre-release; a plain tag is the latest. A platform tag is not
+ * allowed to be latest when the repository also has plain or other-platform releases; when a
+ * repository ships only that one platform (e.g. Kavach Vault `android-v*`), latest is accepted.
+ */
+export function publishedProblems(release, latest, tag, allReleases) {
   const problems = [];
   if (release.draft) problems.push(`${tag} is still a draft`);
   if (release.prerelease) problems.push(`${tag} is marked as a pre-release`);
   const plain = /^v\d/.test(tag);
   if (plain && latest.tag_name !== tag) problems.push(`the latest release is ${latest.tag_name}, not ${tag}`);
-  if (!plain && latest.tag_name === tag) problems.push(`${tag} is one platform's release, but is marked latest`);
+  if (!plain && latest.tag_name === tag && hasOtherReleaseKinds(tag, allReleases)) problems.push(`${tag} is one platform's release, but is marked latest`);
   return problems;
 }
 

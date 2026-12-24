@@ -1,0 +1,54 @@
+name: Retry dropped release jobs
+
+# Reusable workflow (Spec 12 §3b): retries a release run when GitHub cancels a job due to runner
+# capacity before step 1 (at most twice). Never retries real failures or jobs that started steps.
+on:
+  workflow_call:
+    inputs:
+      run-id:
+        description: Workflow run ID to inspect
+        required: true
+        type: string
+      app:
+        description: Human-readable app name
+        required: true
+        type: string
+      version:
+        description: Release version
+        required: true
+        type: string
+      dry-run:
+        description: Print planned action without rerunning
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-dropped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kslabs-apps/ks-core
+          ref: release
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Retry jobs dropped before step 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run-id }}
+          APP_NAME: ${{ inputs.app }}
+          APP_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          args=(--repo "$GH_REPO" --run-id "$RUN_ID" --app "$APP_NAME" --version "$APP_VERSION")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node typescript/tools/retry-dropped-jobs.mjs "${args[@]}"
