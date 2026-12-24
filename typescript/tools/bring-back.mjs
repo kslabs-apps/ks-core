@@ -1,8 +1,17 @@
 #!/usr/bin/env node
 // "Bring back the last good version" (Spec 12 §3a.4 step 1).
 // Finds the current "latest" published release (bad) and the previous non-draft, non-prerelease
-// release (last good) for kslabs-apps/<app>, flips make_latest via the GitHub API, and dispatches
-// a site rebuild so updates.json serves the last good version again.
+// release with a STRICTLY LOWER semver (last good) for kslabs-apps/<app>, marks the good release
+// make_latest="true" FIRST, then marks the bad release make_latest="false", and dispatches a site
+// rebuild. Single-platform tags (android-v*, mac-v*, windows-v*, chrome-v*, google-tv-v*) never
+// become "latest" for all platforms unless the repository has only single-platform releases of
+// that one platform.
+//
+// Important updates.json rule (verified in KS-Suite/.github/scripts/collect-apps.mjs):
+// buildUpdates() sorts non-draft, non-prerelease releases by highest semver (newerFirst) and does
+// NOT read GitHub's make_latest flag. Flipping make_latest updates GitHub /releases/latest (used
+// as the in-app updater's fallback) immediately; Step 2 aligns updates.json.
+//
 // Node standard library + gh CLI only.
 //
 //   node typescript/tools/bring-back.mjs --app <repo-name> [--dry-run] [--skip-dispatch]
@@ -15,7 +24,9 @@ import { fileURLToPath } from "node:url";
 export const APP_PATTERN = /^[a-z0-9-]+$/;
 export const DEFAULT_OWNER = "kslabs-apps";
 export const DEFAULT_SITE_REPO = "kslabs-apps/kslabs-apps.github.io";
+export const PLATFORM_PREFIXES = ["google-tv", "android", "windows", "chrome", "mac"];
 export const CACHE_NOTE = "updates.json is online in 1-2 min; cached copies may live up to 10 min longer (max-age=600).";
+export const UPDATES_JSON_NOTE = "Note: collect-apps.mjs builds updates.json by highest semver (ignoring make_latest); flipping make_latest updates GitHub /releases/latest immediately.";
 
 export function validateApp(raw) {
   const app = String(raw ?? "").trim();
@@ -23,6 +34,40 @@ export function validateApp(raw) {
     throw new Error(`Invalid app repository name "${app}": must match ${APP_PATTERN}.`);
   }
   return app;
+}
+
+/**
+ * Returns the platform prefix of a single-platform tag (e.g. `android-v1.2.3` -> `"android"`),
+ * or `null` for a multi-platform tag (e.g. `v1.2.3`).
+ */
+export function platformOfTag(tag) {
+  const text = String(tag ?? "").trim();
+  for (const platform of PLATFORM_PREFIXES) {
+    if (text.startsWith(`${platform}-`)) return platform;
+  }
+  return null;
+}
+
+/**
+ * Parses `major.minor.patch` from a tag with optional platform prefix and leading `v`.
+ * Returns `[major, minor, patch]` or `null` when not a plain release semver.
+ */
+export function parseSemver(tag) {
+  let text = String(tag ?? "").trim();
+  const platform = platformOfTag(text);
+  if (platform) text = text.slice(platform.length + 1);
+  if (text.startsWith("v")) text = text.slice(1);
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** Compares two `[major, minor, patch]` tuples. */
+export function compareSemver(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
 }
 
 function isStableRelease(release) {
@@ -37,22 +82,66 @@ function releaseTime(release) {
 
 /**
  * Selects `{ bad, good }` from the repository's current latest release and full release list.
- * Refuses cleanly if there is no current latest release or no previous non-draft, non-prerelease release.
+ * - Strictly lower semver than `latest` (so rolling back twice never brings a higher bad version back).
+ * - Skips drafts, prereleases, and non-semver tags.
+ * - Single-platform tags never become "latest" for all platforms unless the repository has only
+ *   single-platform releases of that one platform.
  */
 export function pickReleases(releases, latest) {
   if (!isStableRelease(latest)) {
-    throw new Error("No current published \"latest\" release exists for this repository.");
+    throw new Error('No current published "latest" release exists for this repository.');
+  }
+  const latestVer = parseSemver(latest.tag_name);
+  if (!latestVer) {
+    throw new Error(`Current "latest" release tag "${latest.tag_name}" is not a valid semver version.`);
   }
   if (!Array.isArray(releases)) {
     throw new Error("Release list could not be read.");
   }
-  const candidates = releases
-    .filter((r) => isStableRelease(r) && r.id !== latest.id && r.tag_name !== latest.tag_name)
-    .sort((a, b) => releaseTime(b) - releaseTime(a));
-  if (!candidates.length) {
-    throw new Error(`No previous non-draft, non-prerelease release exists before ${latest.tag_name}.`);
+
+  const stable = releases.filter((r) => isStableRelease(r) && parseSemver(r.tag_name) !== null);
+  const lower = stable.filter((r) => {
+    if (r.id === latest.id || r.tag_name === latest.tag_name) return false;
+    return compareSemver(parseSemver(r.tag_name), latestVer) < 0;
+  });
+
+  if (!lower.length) {
+    throw new Error(`No previous non-draft, non-prerelease release with a lower version exists before ${latest.tag_name}.`);
   }
-  return { bad: latest, good: candidates[0] };
+
+  const latestPlatform = platformOfTag(latest.tag_name);
+  let eligible;
+  if (latestPlatform !== null) {
+    eligible = lower.filter((r) => platformOfTag(r.tag_name) === latestPlatform);
+  } else {
+    const multiPlatform = lower.filter((r) => platformOfTag(r.tag_name) === null);
+    if (multiPlatform.length > 0) {
+      eligible = multiPlatform;
+    } else {
+      const allPlatforms = new Set(stable.map((r) => platformOfTag(r.tag_name)));
+      const lowerPlatforms = new Set(lower.map((r) => platformOfTag(r.tag_name)));
+      if (lowerPlatforms.size === 1 && !lowerPlatforms.has(null) && allPlatforms.size <= 2) {
+        // Only allow a single-platform fallback when lower releases are strictly one platform
+        // and there are no multi-platform releases mixed in below it.
+        const onlyPlatform = [...lowerPlatforms][0];
+        const hasOtherSinglePlatform = [...allPlatforms].some((p) => p !== null && p !== onlyPlatform);
+        eligible = hasOtherSinglePlatform ? [] : lower;
+      } else {
+        eligible = [];
+      }
+    }
+  }
+
+  if (!eligible.length) {
+    throw new Error(`No eligible previous release exists before ${latest.tag_name} (single-platform releases are not promoted for all platforms).`);
+  }
+
+  eligible.sort((a, b) => {
+    const byVer = compareSemver(parseSemver(b.tag_name), parseSemver(a.tag_name));
+    return byVer !== 0 ? byVer : releaseTime(b) - releaseTime(a);
+  });
+
+  return { bad: latest, good: eligible[0] };
 }
 
 function defaultApi(method, path, body, token) {
@@ -130,17 +219,19 @@ export function bringBack({
   log(`Previous good release: ${good.tag_name} (id ${good.id})`);
 
   if (dryRun) {
-    log(`[dry-run] Would set ${bad.tag_name} make_latest="false" and ${good.tag_name} make_latest="true".`);
+    log(`[dry-run] Would mark ${good.tag_name} make_latest="true" first, then ${bad.tag_name} make_latest="false".`);
     log(`[dry-run] Would dispatch ${siteRepo} (event_type=app-released, repo=${repo}, tag=${good.tag_name}).`);
-    log(`[dry-run] No changes made.`);
+    log("[dry-run] No changes made.");
     log(CACHE_NOTE);
+    log(UPDATES_JSON_NOTE);
     return { repo, bad, good, dryRun: true, dispatched: false };
   }
 
-  api("PATCH", `repos/${repo}/releases/${bad.id}`, { make_latest: "false" });
+  // Flip good -> true FIRST so the repository is never left without a "latest" release.
   api("PATCH", `repos/${repo}/releases/${good.id}`, { make_latest: "true" });
-  log(`Marked ${bad.tag_name} make_latest="false".`);
+  api("PATCH", `repos/${repo}/releases/${bad.id}`, { make_latest: "false" });
   log(`Marked ${good.tag_name} make_latest="true".`);
+  log(`Marked ${bad.tag_name} make_latest="false".`);
 
   let dispatched = false;
   if (!skipDispatch) {
@@ -150,6 +241,7 @@ export function bringBack({
   }
 
   log(CACHE_NOTE);
+  log(UPDATES_JSON_NOTE);
   return { repo, bad, good, dryRun: false, dispatched };
 }
 
