@@ -34,11 +34,16 @@ internal object SingleFileBackend {
         format: ArchiveFormat,
         archiveNameHint: String,
         cancellationToken: CancellationToken?,
+        maxMemoryKb: Int? = null,
     ): ArchiveResult<ArchiveListing> {
         if (cancellationToken?.isCancelled == true) return ArchiveResult.Failure(ArchiveError.Cancelled)
         return try {
-            openStream(source, format).use { stream ->
+            openStream(source, format, maxMemoryKb).use { stream ->
                 val entry = buildSingleEntry(source, format, archiveNameHint, stream)
+                if (format == ArchiveFormat.XZ && maxMemoryKb != null) {
+                    // XZInputStream parses the block header (and checks memory limit) lazily on first read.
+                    stream.read(ByteArray(1))
+                }
                 ArchiveResult.Success(
                     ArchiveListing(
                         format = format,
@@ -50,7 +55,10 @@ internal object SingleFileBackend {
                 )
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Failed reading ${format.id} stream"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Failed reading ${format.id} stream"),
+            )
         }
     }
 
@@ -67,9 +75,11 @@ internal object SingleFileBackend {
             return ArchiveResult.Failure(ArchiveError.IoError(e.message ?: "Invalid destination", destination))
         }
 
+        var currentEntryPath: String? = null
         return try {
-            openStream(source, format).use { stream ->
+            openStream(source, format, options.security.maxMemoryKb).use { stream ->
                 val entry = buildSingleEntry(source, format, archiveNameHint, stream)
+                currentEntryPath = entry.path
                 if (options.entryFilter != null && !options.entryFilter.invoke(entry)) {
                     return ArchiveResult.Success(
                         ExtractReport(
@@ -109,7 +119,10 @@ internal object SingleFileBackend {
                 }
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Corrupt ${format.id} stream"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e, currentEntryPath)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Corrupt ${format.id} stream", currentEntryPath),
+            )
         }
     }
 
@@ -121,9 +134,11 @@ internal object SingleFileBackend {
         cancellationToken: CancellationToken?,
         progressListener: ProgressListener?,
     ): ArchiveResult<TestReport> {
+        var currentEntryPath: String? = null
         return try {
-            openStream(source, format).use { stream ->
+            openStream(source, format, security.maxMemoryKb).use { stream ->
                 val entry = buildSingleEntry(source, format, archiveNameHint, stream)
+                currentEntryPath = entry.path
                 val dummyDest = Path.of(".").toAbsolutePath().normalize()
                 val session = ExtractionSession(
                     format = format,
@@ -151,18 +166,21 @@ internal object SingleFileBackend {
                 )
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Corrupt ${format.id} stream"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e, currentEntryPath)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Corrupt ${format.id} stream", currentEntryPath),
+            )
         }
     }
 
-    private fun openStream(source: ArchiveSource, format: ArchiveFormat): InputStream {
+    private fun openStream(source: ArchiveSource, format: ArchiveFormat, maxMemoryKb: Int? = null): InputStream {
         val channel = ZipSpec.openChannel(source)
         return try {
             val buffered = BufferedInputStream(Channels.newInputStream(channel), 64 * 1024)
             when (format) {
                 ArchiveFormat.GZIP -> CompressorStreams.openGzip(buffered, decompressConcatenated = true)
                 ArchiveFormat.BZIP2 -> CompressorStreams.openBzip2(buffered, decompressConcatenated = true)
-                ArchiveFormat.XZ -> CompressorStreams.openXz(buffered, decompressConcatenated = true)
+                ArchiveFormat.XZ -> CompressorStreams.openXz(buffered, decompressConcatenated = true, memoryLimitInKb = maxMemoryKb)
                 else -> throw IOException("Unsupported single-file format: $format")
             }
         } catch (t: Throwable) {

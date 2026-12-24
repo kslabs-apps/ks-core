@@ -50,10 +50,11 @@ internal object TarBackend {
         source: ArchiveSource,
         format: ArchiveFormat,
         cancellationToken: CancellationToken?,
+        maxMemoryKb: Int? = null,
     ): ArchiveResult<ArchiveListing> {
         if (cancellationToken?.isCancelled == true) return ArchiveResult.Failure(ArchiveError.Cancelled)
         return try {
-            openTarInput(source, format).use { tar ->
+            openTarInput(source, format, maxMemoryKb).use { tar ->
                 val entries = mutableListOf<ArchiveEntry>()
                 while (true) {
                     if (cancellationToken?.isCancelled == true) return ArchiveResult.Failure(ArchiveError.Cancelled)
@@ -72,7 +73,10 @@ internal object TarBackend {
                 )
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Failed reading $format archive"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Failed reading $format archive"),
+            )
         }
     }
 
@@ -84,7 +88,7 @@ internal object TarBackend {
         archiveNameHint: String,
     ): ArchiveResult<ExtractReport> {
         val preListing = if (options.smartExtract || options.progressListener != null) {
-            when (val r = list(source, format, options.cancellationToken)) {
+            when (val r = list(source, format, options.cancellationToken, options.security.maxMemoryKb)) {
                 is ArchiveResult.Failure -> return r
                 is ArchiveResult.Success -> r.value
             }
@@ -114,8 +118,9 @@ internal object TarBackend {
             ?.filter { !it.isDirectory && (options.entryFilter?.invoke(it) ?: true) }
             ?.sumOf { it.uncompressedSize.coerceAtLeast(0L) } ?: -1L
 
+        var currentEntryPath: String? = null
         return try {
-            openTarInput(source, format).use { tar ->
+            openTarInput(source, format, options.security.maxMemoryKb).use { tar ->
                 val session = ExtractionSession(
                     format = format,
                     destinationReal = effectiveDest,
@@ -128,6 +133,7 @@ internal object TarBackend {
                 while (true) {
                     val raw = tar.nextEntry ?: break
                     val entry = toArchiveEntry(raw)
+                    currentEntryPath = entry.path
                     if (options.entryFilter != null && !options.entryFilter.invoke(entry)) {
                         continue
                     }
@@ -143,7 +149,10 @@ internal object TarBackend {
                 ArchiveResult.Success(session.buildReport())
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Corrupt $format stream"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e, currentEntryPath)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Corrupt $format stream", currentEntryPath),
+            )
         }
     }
 
@@ -154,8 +163,9 @@ internal object TarBackend {
         cancellationToken: CancellationToken?,
         progressListener: ProgressListener?,
     ): ArchiveResult<TestReport> {
+        var currentEntryPath: String? = null
         return try {
-            openTarInput(source, format).use { tar ->
+            openTarInput(source, format, security.maxMemoryKb).use { tar ->
                 val dummyDest = Path.of(".").toAbsolutePath().normalize()
                 val session = ExtractionSession(
                     format = format,
@@ -174,6 +184,7 @@ internal object TarBackend {
                 while (true) {
                     val raw = tar.nextEntry ?: break
                     val entry = toArchiveEntry(raw)
+                    currentEntryPath = entry.path
                     session.quota.checkNextEntry()?.let { return ArchiveResult.Failure(it) }
                     if (entry.isDirectory || entry.isSymlink || entry.isSpecialEntry) {
                         session.markDirectoryTested(entry.path)
@@ -194,7 +205,10 @@ internal object TarBackend {
                 )
             }
         } catch (e: IOException) {
-            ArchiveResult.Failure(ArchiveError.CorruptArchive(e.message ?: "Corrupt $format archive"))
+            ArchiveResult.Failure(
+                CompressorStreams.findMemoryLimitError(e, currentEntryPath)
+                    ?: ArchiveError.CorruptArchive(e.message ?: "Corrupt $format archive", currentEntryPath),
+            )
         }
     }
 
@@ -286,7 +300,7 @@ internal object TarBackend {
         }
     }
 
-    private fun openTarInput(source: ArchiveSource, format: ArchiveFormat): TarArchiveInputStream {
+    private fun openTarInput(source: ArchiveSource, format: ArchiveFormat, maxMemoryKb: Int? = null): TarArchiveInputStream {
         val channel = ZipSpec.openChannel(source)
         return try {
             val rawStream = Channels.newInputStream(channel)
@@ -295,7 +309,7 @@ internal object TarBackend {
                 ArchiveFormat.TAR -> buffered
                 ArchiveFormat.TAR_GZ -> CompressorStreams.openGzip(buffered, decompressConcatenated = true)
                 ArchiveFormat.TAR_BZ2 -> CompressorStreams.openBzip2(buffered, decompressConcatenated = true)
-                ArchiveFormat.TAR_XZ -> CompressorStreams.openXz(buffered, decompressConcatenated = true)
+                ArchiveFormat.TAR_XZ -> CompressorStreams.openXz(buffered, decompressConcatenated = true, memoryLimitInKb = maxMemoryKb)
                 else -> throw IOException("Unsupported TAR format: $format")
             }
             TarArchiveInputStream(decompressed, "UTF-8")

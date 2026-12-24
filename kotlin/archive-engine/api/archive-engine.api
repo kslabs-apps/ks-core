@@ -56,7 +56,9 @@ public final class com/ks/utility/archive/ArchiveEngine {
 	public final fun discoverVolumes (Ljava/nio/file/Path;)Ljava/util/List;
 	public final fun extract (Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun extract$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;Ljava/nio/file/Path;Lcom/ks/utility/archive/ExtractOptions;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun list (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Ljava/lang/Integer;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun list (Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun list$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Ljava/lang/Integer;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun list$default (Lcom/ks/utility/archive/ArchiveEngine;Lcom/ks/utility/archive/ArchiveSource;[CLcom/ks/utility/archive/CancellationToken;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun planSmartExtract (Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;Z)Lcom/ks/utility/archive/SmartExtractPlan;
 	public static synthetic fun planSmartExtract$default (Lcom/ks/utility/archive/ArchiveEngine;Ljava/lang/String;Ljava/util/List;Ljava/nio/file/Path;Lcom/ks/utility/archive/SecurityOptions;ZILjava/lang/Object;)Lcom/ks/utility/archive/SmartExtractPlan;
@@ -156,6 +158,23 @@ public final class com/ks/utility/archive/ArchiveError$IoError : com/ks/utility/
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMessage ()Ljava/lang/String;
 	public final fun getPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/archive/ArchiveError$MemoryLimitExceeded : com/ks/utility/archive/ArchiveError {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Integer;
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;)Lcom/ks/utility/archive/ArchiveError$MemoryLimitExceeded;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$MemoryLimitExceeded;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$MemoryLimitExceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getLimitKb ()Ljava/lang/Integer;
+	public final fun getRequiredKb ()Ljava/lang/Integer;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -716,10 +735,11 @@ public final class com/ks/utility/archive/SecurityOptions {
 	public static final field DEFAULT_MAX_TOTAL_BYTES J
 	public static final field DEFAULT_MIN_BYTES_FOR_RATIO_WARNING J
 	public fun <init> ()V
-	public fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)V
-	public synthetic fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Ljava/lang/Integer;)V
+	public synthetic fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()J
 	public final fun component10 ()Lcom/ks/utility/archive/RatioWarningHandler;
+	public final fun component11 ()Ljava/lang/Integer;
 	public final fun component2 ()J
 	public final fun component3 ()I
 	public final fun component4 ()D
@@ -728,13 +748,14 @@ public final class com/ks/utility/archive/SecurityOptions {
 	public final fun component7 ()Lcom/ks/utility/archive/UnsafePathPolicy;
 	public final fun component8 ()Lcom/ks/utility/archive/SymlinkPolicy;
 	public final fun component9 ()Z
-	public final fun copy (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)Lcom/ks/utility/archive/SecurityOptions;
-	public static synthetic fun copy$default (Lcom/ks/utility/archive/SecurityOptions;JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILjava/lang/Object;)Lcom/ks/utility/archive/SecurityOptions;
+	public final fun copy (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Ljava/lang/Integer;)Lcom/ks/utility/archive/SecurityOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/SecurityOptions;JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Ljava/lang/Integer;ILjava/lang/Object;)Lcom/ks/utility/archive/SecurityOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAbsolutePathPolicy ()Lcom/ks/utility/archive/AbsolutePathPolicy;
 	public final fun getMaxCompressionRatio ()D
 	public final fun getMaxEntries ()I
 	public final fun getMaxEntryBytes ()J
+	public final fun getMaxMemoryKb ()Ljava/lang/Integer;
 	public final fun getMaxTotalBytes ()J
 	public final fun getMinBytesForRatioWarning ()J
 	public final fun getRatioWarningHandler ()Lcom/ks/utility/archive/RatioWarningHandler;

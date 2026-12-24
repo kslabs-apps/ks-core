@@ -221,6 +221,7 @@ data class SecurityOptions(
     val symlinkPolicy: SymlinkPolicy = SymlinkPolicy.SKIP_AND_REPORT,
     val sanitizeForWindows: Boolean = SecurityGuards.isWindowsHost(),
     val ratioWarningHandler: RatioWarningHandler? = null,
+    val maxMemoryKb: Int? = null,
 ) {
     companion object {
         const val DEFAULT_MAX_TOTAL_BYTES: Long = 20L * 1024 * 1024 * 1024
@@ -426,6 +427,12 @@ sealed interface ArchiveError {
     data class EntryLimitExceeded(
         val entryCount: Int,
         val limit: Int,
+    ) : ArchiveError
+
+    data class MemoryLimitExceeded(
+        val requiredKb: Int? = null,
+        val limitKb: Int? = null,
+        val entryPath: String? = null,
     ) : ArchiveError
 
     data class TargetExists(val targetPath: Path) : ArchiveError

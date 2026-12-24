@@ -250,7 +250,11 @@ object ArchiveDetector {
                 val compressor: InputStream = when (tarFormat) {
                     ArchiveFormat.TAR_GZ -> CompressorStreams.openGzip(buffered, decompressConcatenated = false)
                     ArchiveFormat.TAR_BZ2 -> CompressorStreams.openBzip2(buffered, decompressConcatenated = false)
-                    ArchiveFormat.TAR_XZ -> CompressorStreams.openXz(buffered, decompressConcatenated = false)
+                    ArchiveFormat.TAR_XZ -> CompressorStreams.openXz(
+                        buffered,
+                        decompressConcatenated = false,
+                        memoryLimitInKb = PEEK_XZ_MEMORY_LIMIT_KB,
+                    )
                     else -> return null
                 }
                 compressor.use { stream ->
@@ -316,6 +320,8 @@ object ArchiveDetector {
         }
         return true
     }
+
+    private const val PEEK_XZ_MEMORY_LIMIT_KB = 64 * 1024 // 64 MiB safety cap during magic-byte peeking
 
     private fun readUpTo(input: InputStream, target: ByteArray): Int {
         var total = 0

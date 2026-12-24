@@ -52,10 +52,11 @@ internal object SevenZBackend {
         source: ArchiveSource,
         password: CharArray?,
         cancellationToken: CancellationToken?,
+        maxMemoryKb: Int? = null,
     ): ArchiveResult<ArchiveListing> {
         if (cancellationToken?.isCancelled == true) return ArchiveResult.Failure(ArchiveError.Cancelled)
         return try {
-            openSevenZ(source, password).use { sevenZ ->
+            openSevenZ(source, password, maxMemoryKb).use { sevenZ ->
                 val rawEntries = sevenZ.entries.toList()
                 var inferredEncrypted = false
                 var inferredCodec: String? = null
@@ -68,7 +69,10 @@ internal object SevenZBackend {
                         inferredCodec = methods.firstOrNull { it.method != SevenZMethod.AES256SHA256 }?.method?.name
                     } catch (_: PasswordRequiredException) {
                         inferredEncrypted = true
-                    } catch (_: IOException) {
+                    } catch (e: IOException) {
+                        CompressorStreams.findMemoryLimitError(e, firstStreamEntry.name)?.let {
+                            return ArchiveResult.Failure(it)
+                        }
                         // Ignore stream probe errors during listing; extraction/test validates streams.
                     }
                 }
@@ -99,7 +103,7 @@ internal object SevenZBackend {
         archiveNameHint: String,
     ): ArchiveResult<ExtractReport> {
         return try {
-            openSevenZ(source, options.password).use { sevenZ ->
+            openSevenZ(source, options.password, options.security.maxMemoryKb).use { sevenZ ->
                 val allEntries = sevenZ.entries.map { toArchiveEntry(it) }
                 val baseDest = DestinationHelper.prepareRealDirectory(destination)
                 val smartPlan: SmartExtractPlan? = if (options.smartExtract) {
@@ -167,7 +171,7 @@ internal object SevenZBackend {
         progressListener: ProgressListener?,
     ): ArchiveResult<TestReport> {
         return try {
-            openSevenZ(source, password).use { sevenZ ->
+            openSevenZ(source, password, security.maxMemoryKb).use { sevenZ ->
                 val allEntries = sevenZ.entries.map { toArchiveEntry(it) }
                 val totalExpected = allEntries.filter { !it.isDirectory }.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
                 val dummyDest = Path.of(".").toAbsolutePath().normalize()
@@ -336,13 +340,14 @@ internal object SevenZBackend {
         }
     }
 
-    private fun openSevenZ(source: ArchiveSource, password: CharArray?): SevenZFile {
+    private fun openSevenZ(source: ArchiveSource, password: CharArray?, maxMemoryKb: Int? = null): SevenZFile {
         val channel: SeekableByteChannel = ZipSpec.openChannel(source)
         return try {
             SevenZFile.builder()
                 .setSeekableByteChannel(channel)
                 .apply {
                     if (password != null) setPassword(password)
+                    if (maxMemoryKb != null) setMaxMemoryLimitKiB(maxMemoryKb)
                 }
                 .get()
         } catch (t: Throwable) {
@@ -386,6 +391,7 @@ internal object SevenZBackend {
     }
 
     private fun mapOpenOrReadError(e: IOException, hasPassword: Boolean, entryPath: String?): ArchiveError {
+        CompressorStreams.findMemoryLimitError(e, entryPath)?.let { return it }
         val msg = e.message.orEmpty()
         val lower = msg.lowercase()
         val wrongPasswordCause = e.cause is BadPaddingException ||
