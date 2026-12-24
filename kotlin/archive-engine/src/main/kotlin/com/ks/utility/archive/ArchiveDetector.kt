@@ -321,7 +321,8 @@ object ArchiveDetector {
         return true
     }
 
-    private const val PEEK_XZ_MEMORY_LIMIT_KB = 64 * 1024 // 64 MiB safety cap during magic-byte peeking
+    // xz -9 (64 MiB dictionary) requires ~65,640 KiB in xz-java; 80 MiB allows -9 tar peeking while capping bombs.
+    private const val PEEK_XZ_MEMORY_LIMIT_KB = 80 * 1024
 
     private fun readUpTo(input: InputStream, target: ByteArray): Int {
         var total = 0
