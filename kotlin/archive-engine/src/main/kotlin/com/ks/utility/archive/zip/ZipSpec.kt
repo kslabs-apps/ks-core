@@ -232,3 +232,34 @@ internal class BoundedChannelInputStream(
         return read
     }
 }
+
+/**
+ * Lock-free read-only input stream over a slice of a [FileChannel] using positional reads,
+ * safe for concurrent decompression of multiple ZIP entries from the same channel.
+ */
+internal class PositionalFileChannelInputStream(
+    private val channel: FileChannel,
+    startOffset: Long,
+    length: Long,
+) : InputStream() {
+    private var offset = startOffset
+    private var remaining = length
+    private val single = ByteArray(1)
+
+    override fun read(): Int {
+        val n = read(single, 0, 1)
+        return if (n < 0) -1 else (single[0].toInt() and 0xFF)
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (remaining <= 0L) return -1
+        val toRead = minOf(len.toLong(), remaining).toInt()
+        val buf = ByteBuffer.wrap(b, off, toRead)
+        val read = channel.read(buf, offset)
+        if (read <= 0) return -1
+        offset += read
+        remaining -= read
+        return read
+    }
+}
