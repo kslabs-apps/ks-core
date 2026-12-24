@@ -116,8 +116,8 @@ class VlcPlayerEngine private constructor(
     /** The chain last given to libVLC; only touched on the libVLC thread. */
     private var appliedEffects: Any? = UNSET
     private var everPlayed = false
-    /** When the current stream must have started ([System.nanoTime]); 0: no limit. libVLC thread only. */
-    private var openDeadline = 0L
+    /** When the current stream must have started ([System.nanoTime]); 0: no limit. Written by libVLC thread and cleared by watchdog. */
+    @Volatile private var openDeadline = 0L
     private val pendingSeek = AtomicLong(-1)
     private val seeks = SeekView()
     /** Whether the current file decodes in hardware ([hardwareOption]); only touched on the libVLC thread. */
@@ -332,7 +332,7 @@ class VlcPlayerEngine private constructor(
         }
         if (!didTimeOut) return
         timedOutGeneration = generation
-        openDeadline = 0
+        if (openGeneration.get() == generation) openDeadline = 0L
         cancelOpenWatchdog()
         // Close only this generation's proxy so a late timeout never closes a newer open's proxy.
         closeProxy(forGeneration = generation)
@@ -809,7 +809,8 @@ class VlcPlayerEngine private constructor(
                     cancelOpenWatchdog()
                 }
                 // libVLC can stay opening for ever, with no error: report it, so the host can retry.
-                if (openDeadline != 0L && status == PlaybackStatus.Opening && System.nanoTime() > openDeadline) {
+                val deadline = openDeadline
+                if (deadline != 0L && status == PlaybackStatus.Opening && System.nanoTime() > deadline) {
                     onOpenTimeout(openGeneration.get())
                     delay(POLL_MS)
                     continue
