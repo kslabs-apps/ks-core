@@ -1,7 +1,8 @@
 // Shared release proof gate tests (Spec 12 §§3a & 3b, Spec 19 §4).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -174,6 +175,34 @@ test("docs-only commit after code commit accepts code commit tree proofs", async
     }),
   });
   assert.equal(res.ok, true);
+});
+
+test("resolveCodeCommit skips top-level CHANGELOG.md and README.md in a real git repo", () => {
+  const repo = mkdtempSync(join(tmpdir(), "ks-proofs-git-"));
+  const gitInRepo = (args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  try {
+    gitInRepo(["init", "-b", "main"]);
+    gitInRepo(["config", "user.name", "Test"]);
+    gitInRepo(["config", "user.email", "test@example.invalid"]);
+    writeFileSync(join(repo, "app.rs"), "fn main() {}\n");
+    gitInRepo(["add", "app.rs"]);
+    gitInRepo(["commit", "-m", "code"]);
+    const codeSha = gitInRepo(["rev-parse", "HEAD"]);
+    const codeTree = gitInRepo(["rev-parse", "HEAD^{tree}"]);
+
+    writeFileSync(join(repo, "CHANGELOG.md"), "## 1.5.0\n");
+    writeFileSync(join(repo, "README.md"), "# App\n");
+    gitInRepo(["add", "CHANGELOG.md", "README.md"]);
+    gitInRepo(["commit", "-m", "docs"]);
+    const targetSha = gitInRepo(["rev-parse", "HEAD"]);
+
+    const resolved = resolveCodeCommit(targetSha, gitInRepo);
+    assert.equal(resolved.codeSha, codeSha);
+    assert.equal(resolved.codeTree, codeTree);
+    assert.notEqual(resolved.targetSha, resolved.codeSha);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test("ci-pass rejects stale tree hash", async () => {

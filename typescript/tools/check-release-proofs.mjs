@@ -59,7 +59,7 @@ function defaultGit(args) {
  */
 export function resolveCodeCommit(targetSha, git = defaultGit) {
   const targetTree = git(["rev-parse", `${targetSha}^{tree}`]).toLowerCase();
-  const codeSha = git(["log", "-n", "1", "--format=%H", targetSha, "--", ".", ":!specs/**", ":!docs/**", ":!**/*.md"]) || targetSha;
+  const codeSha = git(["log", "-n", "1", "--format=%H", targetSha, "--", ".", ":!specs/**", ":!docs/**", ":(exclude,glob)**/*.md"]) || targetSha;
   if (codeSha === targetSha) {
     return { targetSha, targetTree, codeSha, codeTree: targetTree };
   }
