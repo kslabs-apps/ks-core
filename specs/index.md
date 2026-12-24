@@ -42,6 +42,9 @@ okf_version: "0.2"
 * [Utilities](utilities.md) - The utilities KS Utility provides in each language, and what each one is for.
 * [How apps depend on KS Utility](usage.md) - The dependency mechanism for each kind of app, and the steps to move an app to a newer commit.
 * [Media fixtures](media-fixtures.md) - The synthetic fixture corpus and ffprobe baselines the clean-room media engine is tested against, how they are made, where FFmpeg may run, and the guard that keeps it out of build jobs.
+* [Pre-built LGPL FFmpeg archives](prebuilt-ffmpeg.md) - How ks-core builds, hashes, attests, and publishes pinned LGPL FFmpeg archives for Griha Hub and Garuda Downloader.
+* [Log](log.md) - Dated log of changes to ks-utility specifications.
+* [Log archive](archive/log-archive.md) - Earlier specification log entries archived out of `log.md`.
 
 # Plans
 
