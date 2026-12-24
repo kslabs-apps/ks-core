@@ -30,7 +30,7 @@ Wrap heavy Gradle/Rust builds with `../scripts/quiet-build.sh` (16 GB RAM build 
 
 Full policy lives in [`specs/rules.md`](specs/rules.md). Top 5:
 
-1. **Author & zero AI attribution (D60):** Commit as `Kumar Sumit <coding.kumarsumit@gmail.com>` with no `Co-authored-by` or AI attribution lines.
+1. **Author & zero AI attribution (D60):** Commit with the git name that is already set, with no Co-authored-by or AI attribution lines.
 2. **Generic, drop-in, no breaking changes in place:** No app package names, screens, storage schemas, or feature flags. Add new functions rather than changing signatures of functions already in use.
 3. **Standard-library only (named exceptions only):** No new third-party dependency without owner approval. No network or analytics except the approved playback engine and updater exceptions (`specs/dependencies.md`).
 4. **Clean-room media code (`kotlin/media-core`):** Write only from free public specifications recorded in `SOURCES.md`; never open FFmpeg, libav, libVLC, or Media3 extractor source.
