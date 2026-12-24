@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,24 +35,29 @@ test("the list of secrets is the workflows' own, and well formed", () => {
     assert.ok(s.kinds.length && s.kinds.every((k: string) => ["kotlin", "tauri", "rust-native", "ks-utility"].includes(k)), s.name);
     assert.equal(typeof s.required, "boolean", s.name);
     assert.equal(s.required, s.when === undefined, `${s.name}: an optional one says when it is needed`);
-    assert.ok(s.environment === "production" || s.environment === "", s.name);
+    assert.ok(s.environment === "production" || s.environment === "organization" || s.environment === "", s.name);
     assert.match(s.description, /^\S[^\n]+\.$/, s.name);
   }
   const used = new Set(names.flatMap((n) => [...code(workflow(n)).matchAll(/secrets\.([A-Z]\w+)/g)].map((m) => m[1])));
   // The Mac certificates are read by a Tauri app's own build job.
   assert.deepEqual([...used].sort(), listed.filter((n: string) => !/^(APPLE|KS_MAC_CERT)_/.test(n)).sort());
-  // Ordinary: the DEV keys and what a build reads. Everything else is a production secret.
-  for (const s of list.secrets) assert.equal(s.environment, /^(DEV_|TMDB_)/.test(s.name) ? "" : "production", s.name);
-  const spec = readFileSync(new URL("../../specs/release-workflow.md", import.meta.url), "utf8");
+  // Ordinary: the DEV keys and what a build reads. KS_SITE_DISPATCH_TOKEN is an organization secret. Everything else is production.
   for (const s of list.secrets) {
-    const row = `| \`${s.name}\` | ${s.kinds.join(", ")} | ${s.required ? "required" : `when ${s.when}`} | ${s.environment ? "`production`" : "none (the repository)"} | `;
+    const expected = s.name === "KS_SITE_DISPATCH_TOKEN" ? "organization" : /^(DEV_|TMDB_)/.test(s.name) ? "" : "production";
+    assert.equal(s.environment, expected, s.name);
+  }
+  const spec = readFileSync(new URL("../../specs/release-workflow.md", import.meta.url), "utf8");
+  const envCell = (env: string) => env === "organization" ? "`organization` (public repositories)" : env ? `\`${env}\`` : "none (the repository)";
+  for (const s of list.secrets) {
+    const row = `| \`${s.name}\` | ${s.kinds.join(", ")} | ${s.required ? "required" : `when ${s.when}`} | ${envCell(s.environment)} | `;
     assert.ok(spec.includes(`\n${row}`), `the table of specs/release-workflow.md has: ${row}`);
   }
-  // Every app kind may use these two: KS-Suite's templates read the token in an app's own jobs.
+  // Every app kind may use these: KS-Suite's templates read the token in an app's own jobs.
   const kinds = (name: string) => list.secrets.find((s: { name: string }) => s.name === name).kinds;
   assert.deepEqual(kinds("KS_UPDATE_KEY"), ["kotlin", "tauri", "rust-native"]);
   for (const name of ["KS_MAC_CERT_P12_BASE64", "KS_MAC_CERT_PASSWORD"]) assert.deepEqual(kinds(name), ["tauri", "rust-native"], name);
   assert.deepEqual(kinds("KS_APPS_DISPATCH_TOKEN"), ["ks-utility", "kotlin", "tauri", "rust-native"]);
+  assert.deepEqual(kinds("KS_SITE_DISPATCH_TOKEN"), ["kotlin", "tauri", "rust-native"]);
 });
 
 test("only a job in the environment production reads a production secret, and a DEV build never enters it", () => {
@@ -195,7 +200,7 @@ test("suite-check: a production secret outside the environment, and pull_request
   for (const environment of ["staging", "production-old", "${{ inputs.where }}", "\n      name: test\n      url: https://production"]) assert.equal(one(job(`    environment: ${environment}\n${reads}`)).length, 1, environment);
   for (const s of list.secrets) {
     const read = reads.replace("KS_MAC_CERT_PASSWORD", s.name);
-    assert.equal(one(job(read)).length, s.environment ? 1 : 0, `${s.name} outside the environment`);
+    assert.equal(one(job(read)).length, s.environment === "production" ? 1 : 0, `${s.name} outside the environment`);
     assert.deepEqual(one(job(`    environment: production\n${read}`)), [], s.name);
   }
   assert.equal(one(job("    environment: production\n    steps: []\n  other:\n" + reads)).length, 1, "each job on its own");
@@ -281,7 +286,7 @@ test("a production run without a reviewer passes only as a hands-free release wi
   assert.doesNotMatch(every.out, /is the gate/, "said only by a run that goes on");
 });
 
-test("publish tells the site last, for a release only, and nothing there can fail the release", shell, () => {
+test("publish tells the site last with KS_SITE_DISPATCH_TOKEN, checks updates.json (D95), and never fails the release", shell, () => {
   const steps = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
     const text = workflow(name);
     assert.equal(text.match(/kslabs-apps\.github\.io/g)!.length, 1, `${name}: the address is one line`);
@@ -290,28 +295,84 @@ test("publish tells the site last, for a release only, and nothing there can fai
     assert.match(job, /\n    environment: production\n/, name);
     assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.release == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
     const last = job.split(/\n(?=      - )/).at(-1)!;
-    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_APPS_DISPATCH_TOKEN \}\}\n        run: /, name);
-    assert.equal(code(text).match(/secrets\.KS_APPS_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
+    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_SITE_DISPATCH_TOKEN \}\}\n        run: /, name);
+    assert.equal(code(text).match(/secrets\.KS_SITE_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
     return script(text, "site");
   });
   assert.equal(steps[0], steps[1], "both sides do the same");
-  const tell = (token: string, status = 0) => {
+  const tell = (opts: { token: string; ghStatus?: number; repo?: string; tag?: string; responses?: (string | null)[]; waitSecs?: number; pollSecs?: number }) => {
     const dir = temp();
-    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/log"\nexit ${status}\n`);
-    chmodSync(join(dir, "gh"), 0o755);
-    writeFileSync(join(dir, "log"), "");
-    const r = run(steps[0], { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: token, KS_SITE_REPO: "o/site", KS_REPO: "o/app", KS_TAG: "mac-v1.2.3" });
-    return { ...r, log: readFileSync(join(dir, "log"), "utf8").trim() };
+    const responses = opts.responses ?? [];
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/gh.log"\nexit ${opts.ghStatus ?? 0}\n`);
+    writeFileSync(join(dir, "count"), "0");
+    responses.forEach((body, idx) => {
+      if (body !== null) writeFileSync(join(dir, `resp${idx}`), body);
+    });
+    writeFileSync(join(dir, "curl"), `#!/bin/sh
+echo "$*" >> "${dir}/curl.log"
+n=$(cat "${dir}/count")
+echo $((n + 1)) > "${dir}/count"
+if [ -f "${dir}/resp\${n}" ]; then cat "${dir}/resp\${n}"; exit 0; fi
+exit 22
+`);
+    writeFileSync(join(dir, "sleep"), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\n`);
+    for (const f of ["gh", "curl", "sleep"]) chmodSync(join(dir, f), 0o755);
+    writeFileSync(join(dir, "gh.log"), "");
+    writeFileSync(join(dir, "curl.log"), "");
+    const r = run(steps[0], {
+      PATH: `${dir}:${process.env.PATH}`,
+      GH_TOKEN: opts.token,
+      KS_SITE_REPO: "o/site",
+      KS_REPO: opts.repo ?? "o/app",
+      KS_TAG: opts.tag ?? "mac-v1.2.3",
+      KS_UPDATES_URL: "https://example.invalid/updates.json",
+      KS_SITE_WAIT_SECONDS: String(opts.waitSecs ?? 30),
+      KS_SITE_POLL_INTERVAL: String(opts.pollSecs ?? 15),
+    });
+    return {
+      ...r,
+      ghLog: readFileSync(join(dir, "gh.log"), "utf8").trim(),
+      curlLog: readFileSync(join(dir, "curl.log"), "utf8").trim(),
+      summary: existsSync(join(r.dir, "summary")) ? readFileSync(join(r.dir, "summary"), "utf8") : "",
+    };
   };
-  const told = tell("t");
-  assert.deepEqual([told.status, told.log], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
-  assert.doesNotMatch(told.out, /::/);
-  const without = tell("");
-  assert.deepEqual([without.status, without.log], [0, ""]);
-  assert.match(without.out, /::notice::KS_APPS_DISPATCH_TOKEN is not set/);
-  const failed = tell("t", 1);
-  assert.equal(failed.status, 0);
-  assert.match(failed.out, /::notice::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
+
+  // 1. Missing token: warning + summary + exit 0, no gh or curl call.
+  const without = tell({ token: "" });
+  assert.deepEqual([without.status, without.ghLog, without.curlLog], [0, "", ""]);
+  assert.match(without.out, /::warning::KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
+  assert.match(without.summary, /KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
+
+  // 2. Dispatch failure: warning + summary + exit 0, no curl call.
+  const failed = tell({ token: "t", ghStatus: 1 });
+  assert.deepEqual([failed.status, failed.curlLog], [0, ""]);
+  assert.match(failed.out, /::warning::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
+  assert.match(failed.summary, /o\/site could not be told/);
+
+  // 3. Stale then matching on platform-prefixed mac-v1.2.3.
+  const stale = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.2" }, windows: { tag: "windows-v1.2.2" } } } } });
+  const freshMac = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.3" }, windows: { tag: "windows-v1.2.2" } } } } });
+  const okMac = tell({ token: "t", responses: [stale, freshMac] });
+  assert.deepEqual([okMac.status, okMac.ghLog], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
+  assert.match(okMac.out, /Verified https:\/\/example\.invalid\/updates\.json shows app mac-v1\.2\.3\./);
+  assert.doesNotMatch(okMac.out, /::warning::/);
+
+  // 4. Multi-component griha-hub (client.* / server.*) with v* tag.
+  const freshHub = JSON.stringify({ schema: 1, apps: { "griha-hub": { client: { android: { tag: "v1.14.0" } }, server: { macos: { tag: "v1.14.0" } } } } });
+  const okHub = tell({ token: "t", repo: "o/griha-hub", tag: "v1.14.0", responses: [freshHub] });
+  assert.equal(okHub.status, 0);
+  assert.match(okHub.out, /Verified https:\/\/example\.invalid\/updates\.json shows griha-hub v1\.14\.0\./);
+
+  // 5. Stale until timeout: clear warning + summary + exit 0 (never fails release).
+  const timedOut = tell({ token: "t", responses: [stale, stale, stale], waitSecs: 30, pollSecs: 15 });
+  assert.equal(timedOut.status, 0);
+  assert.match(timedOut.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 30s \(last seen: app\.macos=mac-v1\.2\.2,app\.windows=windows-v1\.2\.2\)/);
+  assert.match(timedOut.summary, /did not show app mac-v1\.2\.3 within 30s/);
+
+  // 6. Fetch failure until timeout: clear warning + summary + exit 0.
+  const fetchFail = tell({ token: "t", responses: [null, null], waitSecs: 15, pollSecs: 15 });
+  assert.equal(fetchFail.status, 0);
+  assert.match(fetchFail.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 15s \(last seen: fetch-failed\)/);
 });
 
 // issue: KU-077

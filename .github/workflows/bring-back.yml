@@ -28,7 +28,7 @@ on:
         default: "release"
         type: string
     secrets:
-      KS_APPS_DISPATCH_TOKEN:
+      KS_SITE_DISPATCH_TOKEN:
         required: false
 
 permissions: {}
@@ -75,24 +75,23 @@ jobs:
           fi
           node ks-core/typescript/tools/bring-back.mjs --app "$KS_APP" --owner "$OWNER" --skip-dispatch
 
-  # KS_APPS_DISPATCH_TOKEN is read only inside environment: production and passed ONLY to this step.
+  # KS_SITE_DISPATCH_TOKEN (organization secret scoped to the site repo) is passed ONLY to this step.
   dispatch-site:
     name: Rebuild site updates.json
     needs: bring-back
     if: ${{ !inputs.dry-run && needs.bring-back.outputs.good_tag != '' }}
     runs-on: ubuntu-24.04
-    environment: production
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Dispatch site rebuild
         env:
-          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
           KS_REPO: ${{ needs.bring-back.outputs.repo }}
           KS_GOOD_TAG: ${{ needs.bring-back.outputs.good_tag }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $KS_SITE_REPO updates on its next scheduled run."
+            echo "::warning::KS_SITE_DISPATCH_TOKEN is not set (organisation secret for public repositories): $KS_SITE_REPO updates on its next scheduled run."
             exit 0
           fi
           gh api "repos/$KS_SITE_REPO/dispatches" \
