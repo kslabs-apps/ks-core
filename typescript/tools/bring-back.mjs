@@ -84,8 +84,9 @@ function releaseTime(release) {
  * Selects `{ bad, good }` from the repository's current latest release and full release list.
  * - Strictly lower semver than `latest` (so rolling back twice never brings a higher bad version back).
  * - Skips drafts, prereleases, and non-semver tags.
- * - Single-platform tags never become "latest" for all platforms unless the repository has only
- *   single-platform releases of that one platform.
+ * - A plain tag (`vX.Y.Z`) ONLY rolls back to a strictly lower plain tag; a single-platform tag
+ *   (`android-v*`, `mac-v*`, `windows-v*`, `chrome-v*`, `google-tv-v*`) rolls back only within its
+ *   own platform.
  */
 export function pickReleases(releases, latest) {
   if (!isStableRelease(latest)) {
@@ -110,27 +111,7 @@ export function pickReleases(releases, latest) {
   }
 
   const latestPlatform = platformOfTag(latest.tag_name);
-  let eligible;
-  if (latestPlatform !== null) {
-    eligible = lower.filter((r) => platformOfTag(r.tag_name) === latestPlatform);
-  } else {
-    const multiPlatform = lower.filter((r) => platformOfTag(r.tag_name) === null);
-    if (multiPlatform.length > 0) {
-      eligible = multiPlatform;
-    } else {
-      const allPlatforms = new Set(stable.map((r) => platformOfTag(r.tag_name)));
-      const lowerPlatforms = new Set(lower.map((r) => platformOfTag(r.tag_name)));
-      if (lowerPlatforms.size === 1 && !lowerPlatforms.has(null) && allPlatforms.size <= 2) {
-        // Only allow a single-platform fallback when lower releases are strictly one platform
-        // and there are no multi-platform releases mixed in below it.
-        const onlyPlatform = [...lowerPlatforms][0];
-        const hasOtherSinglePlatform = [...allPlatforms].some((p) => p !== null && p !== onlyPlatform);
-        eligible = hasOtherSinglePlatform ? [] : lower;
-      } else {
-        eligible = [];
-      }
-    }
-  }
+  const eligible = lower.filter((r) => platformOfTag(r.tag_name) === latestPlatform);
 
   if (!eligible.length) {
     throw new Error(`No eligible previous release exists before ${latest.tag_name} (single-platform releases are not promoted for all platforms).`);

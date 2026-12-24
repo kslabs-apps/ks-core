@@ -110,6 +110,14 @@ test("single-platform tags never become latest for all platforms unless only tha
     /single-platform releases are not promoted/,
   );
 
+  // Plain v1.0.0 with ONLY android-v0.9.0 below it -> MUST refuse (never promote single-platform tag for all platforms)
+  const v100: Release = { id: 100, tag_name: "v1.0.0", draft: false, prerelease: false, published_at: "2026-12-24T10:00:00Z" };
+  const android090: Release = { id: 90, tag_name: "android-v0.9.0", draft: false, prerelease: false, published_at: "2026-12-20T10:00:00Z" };
+  assert.throws(
+    () => pickReleases([v100, android090], v100),
+    /single-platform releases are not promoted/,
+  );
+
   // Single-platform latest rolls back within its own platform only
   const android140: Release = { id: 41, tag_name: "android-v1.4.0", draft: false, prerelease: false, published_at: "2026-12-24T11:00:00Z" };
   const singlePicked = pickReleases([android140, mac139, android139], android140);
