@@ -4,6 +4,38 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-24
+
+### Added
+
+- **Shared release cycle, proofs, and test-round runner (Spec 12, Spec 19):** added `release-proofs.yml`, `check-release-proofs.mjs`, `record-device-round.mjs` (programmatic verified results only), `test-round.mjs` (D80 20 min / 30 min budgets, per-commit result folders, `state=failure` reporting, D86 cleanup of released results), `solo-mode-switch.mjs`, and `KS_RELEASE_MODE=solo` verification in `environment-check.mjs` (active tag ruleset covering every release tag pattern, deletion and update protection).
+- **Bring-back workflow (Spec 12):** added `bring-back.yml` (`workflow_call`) and `bring-back.mjs` to roll back `latest` to an earlier lower-semver release (never rolling back a plain tag to a single-platform release).
+- **Capacity retry for dropped hosted jobs (Spec 12 §3f):** added `retry-dropped.yml`, `retry-dropped-jobs.mjs`, and `shared/retry-dropped-caller.yml` to restart cancelled zero-step jobs up to 6 times only when the runner capacity annotation is present on a release tag.
+- **Organization `KS_SITE_DISPATCH_TOKEN` and `updates.json` verification (D95):** switched site dispatch in both `kotlin-app-release.yml` and `tauri-app-release-publish.yml` (and `bring-back.yml`) to `KS_SITE_DISPATCH_TOKEN`, polling `updates.json` for up to 5 minutes (`::warning::` + summary + exit `0` on missing token, failed dispatch, or timeout).
+- **Pre-built LGPL FFmpeg workflow and manifest (ARC-011 / D79):** added the pre-built LGPL FFmpeg build workflow, spec, `shared/ffmpeg-profiles.json`, `shared/ffmpeg-profile-flags.mjs`, and `--latest=false`.
+- **`actionlint` and workflow guards:** removed `runner.temp` from job-level `env` and added `actionlint` to CI; updated `suite-check.mjs` to reject the legacy `ks-utility` repository name in workflow `uses:` and to check `pull_request_target` only inside `on:`.
+
+### Fixed
+
+- **Off-thread open-timeout watchdog in `VlcPlayerEngine`:** added a dedicated watchdog in `kotlin/playback-engine` (`VlcPlayerEngine.kt` + `VlcEngineLifecycleTest.kt`) so stalled opens time out reliably.
+- **Runner cache isolation and install guards:** isolated release runner caches, removed self-hosted runner switches in `kotlin-app-release.yml`, and added pre-install / pre-launch guards in `release-verify.mjs`.
+- **Single-platform `latest` release check:** updated `publishedProblems` in `release-verify.mjs` to accept a single-platform release as `latest` when a repository has no plain or other-platform releases.
+
+### Notes
+
+- Joined `origin/main` (`1d199c6`) and `origin/release` (`9e764c0c`) onto one line, keeping `ea89e47` (`FrameStats` idle wait) and all `main` playback, archive, and check updates intact. The Kotlin single-approval rewrite of `f726ea0` stays out (release workflows use `KS_RELEASE_MODE=solo` and the shared 3-job cycle).
+
+## [0.35.0] - 2026-12-23
+
+### Added
+
+- **D78 hybrid release runner docs and toggle:** added `windows-runner` input, `pull_request` / `pull_request_target` guards, and `specs/self-hosted-runners.md` (later superseded in `v0.36.0` by isolated hosted runner defaults).
+
+### Fixed
+
+- **`FrameStats` idle wait (`playback-engine`):** `FrameStats.watch` returns early when disabled and uses 25 ms interrupt-aware polling (`FrameStats.kt`, `FrameStatsTest.kt`).
+- **Platform-only `latest` check:** initial handling for platform-prefixed release tags when no published plain `v*` release exists.
+
 ## [0.34.3] - 2026-12-22
 
 ### Fixed
