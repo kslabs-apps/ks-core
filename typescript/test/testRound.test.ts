@@ -295,3 +295,63 @@ test("cleanupReleasedResults deletes exact version folder and refuses outside ro
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("runs for the same version on two commits keep separate reports and logs, and cleanup deletes both", async () => {
+  const repo = makeTemp("per-commit");
+  const resultsRoot = makeTemp("per-commit-out");
+  const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const treeA = "cccccccccccccccccccccccccccccccccccccccc";
+  const treeB = "dddddddddddddddddddddddddddddddddddddddd";
+  try {
+    writeScript(repo, "scripts/ok.sh");
+    writeSuite(repo, { app: "demo", devices: ["mac"] }, [
+      { file: "001.json", data: { id: "001", title: "Core", devices: ["mac"], run: "scripts/ok.sh", expect: "ok", seconds: 10, level: "core", paths: [], from: "init" } },
+    ]);
+
+    const gitFor = (sha: string, tree: string) => (_r: string, args: string[]) => {
+      if (args[0] === "status") return "";
+      if (args[1] === "HEAD") return sha;
+      if (args[1] === "HEAD^{tree}") return tree;
+      return "";
+    };
+
+    const runA = await runTestRound({
+      repoDir: repo,
+      version: "1.5.0",
+      resultsRoot,
+      git: gitFor(shaA, treeA),
+      executeCase: async (tc: { id: string; level: string }, _dev: string, _repo: string, logFile: string) => {
+        fs.writeFileSync(logFile, "log from commit A\n");
+        return { id: tc.id, title: tc.id, level: tc.level, status: "fail", durationMs: 5, exitCode: 1, error: "exit 1", logFile };
+      },
+      recorder: () => ({ posted: false, description: "" }),
+    });
+    const runB = await runTestRound({
+      repoDir: repo,
+      version: "1.5.0",
+      resultsRoot,
+      git: gitFor(shaB, treeB),
+      executeCase: async (tc: { id: string; level: string }, _dev: string, _repo: string, logFile: string) => {
+        fs.writeFileSync(logFile, "log from commit B\n");
+        return { id: tc.id, title: tc.id, level: tc.level, status: "pass", durationMs: 5, exitCode: 0, error: null, logFile };
+      },
+      recorder: () => ({ posted: true, description: `tree=${treeB} mac=pass` }),
+    });
+
+    assert.equal(runA.resultsDir, path.join(resultsRoot, "demo", "1.5.0", shaA));
+    assert.equal(runB.resultsDir, path.join(resultsRoot, "demo", "1.5.0", shaB));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(runA.resultsDir, "report.json"), "utf8")).sha, shaA);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(runB.resultsDir, "report.json"), "utf8")).sha, shaB);
+    assert.equal(fs.readFileSync(path.join(runA.resultsDir, "logs", "mac", "001.log"), "utf8"), "log from commit A\n");
+    assert.equal(fs.readFileSync(path.join(runB.resultsDir, "logs", "mac", "001.log"), "utf8"), "log from commit B\n");
+    assert.throws(() => resolveResultsDir(repo, resultsRoot, "demo", "1.5.0", "../escape"), /unsafe sha segment/);
+
+    const cleaned = cleanupReleasedResults("demo", "1.5.0", { resultsRoot, allowedRoot: resultsRoot });
+    assert.equal(cleaned.removed, true);
+    assert.equal(fs.existsSync(path.join(resultsRoot, "demo", "1.5.0")), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(resultsRoot, { recursive: true, force: true });
+  }
+});
