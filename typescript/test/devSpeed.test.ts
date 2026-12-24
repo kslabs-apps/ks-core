@@ -21,6 +21,17 @@ test("production builds reuse no compiled output and only verified downloads; DE
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && \(inputs\.native-cache-paths != '' \|\| inputs\.native-cache-env != ''\)/g), 3);
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && inputs\.native-cache-env != ''/g), 3, "the variable too is for DEV builds only");
   assert.equal(count(/if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/main' && steps\.native\.outcome == 'success'/g), 3);
+  // Release jobs clear shared compiler/native caches (D45, ARC-007).
+  // Job-level env: must never reference the runner context (GitHub Actions rejects it as a workflow file issue).
+  assert.equal(count(/GRADLE_USER_HOME: \$\{\{ runner\.temp \}\}/g), 0);
+  const jobEnvBlocks = [...text.matchAll(/^  [a-zA-Z0-9_-]+:\n(?:    .*\n)*?    env:\n((?:      .*\n)+)/gm)].map((m) => m[1]);
+  assert.ok(jobEnvBlocks.length >= 4, "expected job-level env blocks");
+  for (const block of jobEnvBlocks) {
+    assert.doesNotMatch(block, /\brunner\./, `job-level env block must not reference runner context:\n${block}`);
+  }
+  assert.equal(count(/RUSTC_WRAPPER: ""/g), 4);
+  assert.equal(count(/SCCACHE_DIR: ""/g), 4);
+  assert.equal(count(/STREAMFLIX_FFMPEG_CACHE: ""/g), 4);
   // Every Gradle call: strict dependency verification; a production one: no build cache at all.
   assert.equal(count(/echo "org\.gradle\.dependency\.verification=strict" >> "\$d\/gradle\.properties"/g), 3);
   assert.equal(count(/\[ "\$PROD" != true \] \|\| echo "org\.gradle\.caching=false" >> "\$d\/gradle\.properties"/g), 3);
@@ -33,7 +44,7 @@ test("production builds reuse no compiled output and only verified downloads; DE
     assert.doesNotMatch(r.replace(/key:[^\n]*/g, ""), /wrapper|transforms|build-cache/);
   }
   // Saved only by a DEV build of main (a tag reads its default branch's caches), never by a tag.
-  assert.equal(count(/name: Check Gradle dependency downloads cache \(DEV\)\n\s+id: gradle-deps\n\s+if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/main'/g), 3);
+  assert.equal(count(/name: Check Gradle dependency downloads cache \(DEV\)\n\s+id: gradle-deps\n\s+if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/main' && !inputs\.write-verification-metadata/g), 3);
   assert.equal(count(/name: Save Gradle dependency downloads \(for PROD read-only restore\)\n\s+if: needs\.version\.outputs\.prod != 'true' && github\.ref == 'refs\/heads\/main' && steps\.gradle-deps\.outcome == 'success'[^\n]*\n\s+uses: actions\/cache\/save@/g), 3);
   // No cache is saved by a production run, and none under a tag: nor from a feature branch: every save is gated on main.
   for (const save of text.split(/uses: actions\/cache\/save@/).slice(0, -1)) {

@@ -1,23 +1,28 @@
 #!/usr/bin/env node
-// Automatically retries GitHub Actions jobs that were cancelled by runner capacity before step 1
-// (Spec 12 §3b, e.g. Karya 1.4.0 package-mac). Node's standard library and gh CLI only.
+// Shared release safety tool (Spec 12 §3b & §3f): inspects a failed workflow run and reruns ONLY
+// when GitHub cancelled job(s) before step 1 due to hosted runner capacity on a release tag.
 //
-// Usage:
-//   node typescript/tools/retry-dropped-jobs.mjs --repo <owner/repo> --run-id <id> --app <name> --version <ver> [--dry-run]
-//
-// Rules:
-// - Retries ONLY when at least one job has conclusion === "cancelled" and zero started/completed steps.
-// - Never reruns jobs that executed any step or failed with a real error.
-// - Retries at most twice (run_attempt <= 2 -> max 3 total attempts).
-// - After 2 dropped retries, emits: "GitHub has no free <runner>, <app> <version> waits" with the run URL.
+// Guardrails:
+// - Belongs to a release tag (`v*`, or `<platform>-v*`). Never reruns branch/PR runs.
+// - Every non-success job must be either `skipped`, or `cancelled` with 0 started/completed steps
+//   AND the exact capacity annotation below.
+// - Never reruns real failures, timed-out jobs, or jobs cancelled after starting a step.
+// - Retries at most 6 times (`run_attempt < 7` -> max 7 total attempts).
+// - After 6 retries, emits: "GitHub has no free <runner>, <app> <version> waits" with the run URL.
 
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const MAX_RETRIES = 2;
+export const MAX_RETRIES = 6;
 
-export const CAPACITY_ANNOTATION = "not acquired by Runner";
+export const CAPACITY_ANNOTATION = "The job was not acquired by Runner of type hosted even after multiple attempts";
+
+export const RELEASE_TAG_RE = /^(?:(?:android|google-tv|mac|windows|chrome)-)?v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+export function isReleaseTag(headBranch) {
+  return typeof headBranch === "string" && RELEASE_TAG_RE.test(headBranch.trim());
+}
 
 export function isDroppedBeforeStart(job) {
   if (!job || job.conclusion !== "cancelled") return false;
@@ -57,16 +62,22 @@ export function formatGiveUpMessage({ app, version, runnerLabel = "Mac", runUrl 
  * Returns `{ action: "none" | "rerun" | "give-up", dropped: [...], message }`.
  */
 export function evaluateDroppedRetry({ run, jobs, app, version, dryRun = false, getAnnotations = () => [], rerun = () => {} }) {
-  const dropped = findDroppedJobs(jobs, getAnnotations);
+  if (run?.head_branch !== undefined && !isReleaseTag(run.head_branch)) {
+    return { action: "none", dropped: [], message: `Refusing auto-retry: run ref "${run.head_branch}" is not a release tag.` };
+  }
+  const allJobs = Array.isArray(jobs) ? jobs : [];
+  const dropped = findDroppedJobs(allJobs, getAnnotations);
   if (!dropped.length) {
     return { action: "none", dropped: [], message: "No capacity-dropped jobs before step 1." };
   }
   const droppedIds = new Set(dropped.map((j) => j.id));
-  const hasRealFailure = (Array.isArray(jobs) ? jobs : []).some(
-    (j) => j?.conclusion === "failure" || (j?.conclusion === "cancelled" && !droppedIds.has(j.id)),
-  );
-  if (hasRealFailure) {
-    return { action: "none", dropped, message: "Refusing auto-retry: another job ran steps or failed." };
+  const hasBadJob = allJobs.some((j) => {
+    const c = j?.conclusion;
+    if (c === "success" || c === "skipped" || c === "neutral") return false;
+    return !(c === "cancelled" && droppedIds.has(j.id));
+  });
+  if (hasBadJob) {
+    return { action: "none", dropped, message: "Refusing auto-retry: another job failed or did not stop due to runner capacity." };
   }
   const attempt = Number(run?.run_attempt ?? 1);
   const runUrl = run?.html_url || "";

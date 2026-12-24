@@ -93,6 +93,10 @@ on:
         description: "The runner label of the macOS job (Apple silicon)."
         type: string
         default: "macos-15"
+      windows-runner:
+        description: "The runner label of the Windows verify job."
+        type: string
+        default: "windows-2025"
       renamed-from:
         description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release (Chrome extension, or installers not checked with verify-installer). Bundle ID and UpgradeCode still never change. Empty: none."
         type: string
@@ -103,6 +107,9 @@ on:
       # (specs/release-workflow.md, "Update signature").
       KS_UPDATE_KEY:
         required: false
+      # Organization secret used to dispatch the site rebuild after publishing a release.
+      KS_SITE_DISPATCH_TOKEN:
+        required: false
 
 env:
   # The shared repository the tools and tags come from: the one line here to edit when it moves to
@@ -110,6 +117,10 @@ env:
   KS_UTILITY_REPO: kslabs-apps/ks-core
   # The site that is told about a release.
   KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
+  # Never inherit shared compiler or native caches from a self-hosted runner's .env (D45).
+  RUSTC_WRAPPER: ""
+  SCCACHE_DIR: ""
+  STREAMFLIX_FFMPEG_CACHE: ""
 
 permissions:
   contents: read
@@ -416,7 +427,7 @@ jobs:
   verify-mac:
     name: Verify macOS ${{ matrix.arch }}
     needs: draft
-    if: (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
     strategy:
       fail-fast: false
       matrix:
@@ -503,8 +514,8 @@ jobs:
   verify-windows:
     name: Verify Windows
     needs: draft
-    if: (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
-    runs-on: windows-2025
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
+    runs-on: ${{ inputs.windows-runner || 'windows-2025' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -614,7 +625,7 @@ jobs:
     # The owner's approval: with the environment "production" set up in the app's repository
     # (the owner as required reviewer), a verified release waits here for that click.
     environment: production
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
     env:
@@ -694,16 +705,72 @@ jobs:
       - name: Tell the site
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
         run: |
           # site script: begin
           later="the site shows $KS_TAG after its next scheduled run."
-          [ -n "$GH_TOKEN" ] || { echo "::notice::KS_APPS_DISPATCH_TOKEN is not set in the environment production: $later"; exit 0; }
-          if gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
-            echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
-          else
-            echo "::notice::$KS_SITE_REPO could not be told: $later"
+          warn() {
+            echo "::warning::$1"
+            [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf 'Warning: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY" || true
+          }
+          if [ -z "$GH_TOKEN" ]; then
+            warn "KS_SITE_DISPATCH_TOKEN is not set (organisation secret for public repositories): $later"
+            exit 0
           fi
+          if ! gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
+            warn "$KS_SITE_REPO could not be told: $later"
+            exit 0
+          fi
+          echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
+          updates_url="${KS_UPDATES_URL:-https://${KS_SITE_REPO#*/}/updates.json}"
+          app_key="${KS_REPO#*/}"
+          wait_secs="${KS_SITE_WAIT_SECONDS:-300}"
+          poll_secs="${KS_SITE_POLL_INTERVAL:-15}"
+          elapsed=0
+          seen="not fetched"
+          while :; do
+            sep="?"
+            case "$updates_url" in *\?*) sep="&" ;; esac
+            body="$(curl -fsSL -H "Cache-Control: no-cache" "${updates_url}${sep}t=$(date +%s)" 2>/dev/null || true)"
+            if [ -n "$body" ]; then
+              check="$(KS_BODY="$body" KS_APP_KEY="$app_key" KS_CHECK_TAG="$KS_TAG" node -e '
+                const prefixes = { "android-v": "android", "google-tv-v": "google-tv", "mac-v": "macos", "windows-v": "windows", "chrome-v": "chrome" };
+                const tag = process.env.KS_CHECK_TAG || "";
+                const wantedPlat = Object.entries(prefixes).find(([p]) => tag.startsWith(p))?.[1] || null;
+                let data;
+                try { data = JSON.parse(process.env.KS_BODY || ""); } catch { console.log("MISS:invalid-json"); process.exit(0); }
+                const entry = (data && typeof data === "object" ? (data.apps || data) : {})[process.env.KS_APP_KEY || ""];
+                if (!entry || typeof entry !== "object") { console.log("MISS:app-absent"); process.exit(0); }
+                const found = [];
+                let matched = false;
+                for (const [ck, cv] of Object.entries(entry)) {
+                  if (!cv || typeof cv !== "object" || Array.isArray(cv)) continue;
+                  for (const [pk, pv] of Object.entries(cv)) {
+                    if (!pv || typeof pv !== "object" || typeof pv.tag !== "string") continue;
+                    found.push(`${ck}.${pk}=${pv.tag}`);
+                    if (pv.tag === tag && (!wantedPlat || pk === wantedPlat)) matched = true;
+                  }
+                }
+                console.log(matched ? "OK" : `MISS:${found.join(",") || "no-tags"}`);
+              ')"
+              if [ "$check" = "OK" ]; then
+                echo "Verified $updates_url shows $app_key $KS_TAG."
+                exit 0
+              fi
+              seen="${check#MISS:}"
+            else
+              seen="fetch-failed"
+            fi
+            remaining=$((wait_secs - elapsed))
+            if [ "$remaining" -le 0 ]; then
+              warn "$updates_url did not show $app_key $KS_TAG within ${wait_secs}s (last seen: $seen): $later"
+              exit 0
+            fi
+            step="$poll_secs"
+            [ "$step" -gt "$remaining" ] && step="$remaining"
+            sleep "$step"
+            elapsed=$((elapsed + step))
+          done
           # site script: end
 
   discard:

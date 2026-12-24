@@ -1,0 +1,539 @@
+name: Build pre-built LGPL FFmpeg
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Optional Release tag (e.g. ffmpeg-9.1-r1). Leave empty to build and upload artifacts only."
+        required: false
+        type: string
+        default: ""
+      target:
+        description: "Which app FFmpeg builds to produce"
+        required: false
+        type: choice
+        options:
+          - all
+          - griha
+          - garuda
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ffmpeg-${{ inputs.target }}-${{ inputs.publish_tag || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  ffmpeg-source:
+    name: Verify LGPL source tarballs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate and load FFmpeg manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs check
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+
+      - name: Download and verify FFmpeg source tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source-out
+          curl -fsSL -o "source-out/ffmpeg-${FFMPEG_VERSION}.tar.xz" "${FFMPEG_URL}"
+          echo "${FFMPEG_SHA256}  source-out/ffmpeg-${FFMPEG_VERSION}.tar.xz" | sha256sum -c -
+          if [[ "${{ inputs.target }}" == "all" || "${{ inputs.target }}" == "garuda" ]]; then
+            curl -fsSL -o "source-out/zlib-${ZLIB_VERSION}.tar.xz" "${ZLIB_URL}"
+            echo "${ZLIB_SHA256}  source-out/zlib-${ZLIB_VERSION}.tar.xz" | sha256sum -c -
+          fi
+          ls -lh source-out
+
+      - name: Upload verified source tarballs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-source
+          path: source-out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  griha-macos-arm64:
+    name: Griha Hub FFmpeg (macos-arm64)
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == 'griha')
+    needs: [ffmpeg-source]
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags griha-macos-arm64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+      - name: Download verified source tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
+          path: src-tar
+
+      - name: Build LGPL shared FFmpeg for Griha Hub (macos-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL="src-tar/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          echo "${FFMPEG_SHA256}  ${TARBALL}" | shasum -a 256 -c -
+
+          WORK="$(pwd)/work"
+          OUT="${WORK}/out"
+          PKG="${WORK}/pkg"
+          rm -rf "${WORK}"
+          mkdir -p "${WORK}" "${OUT}" "${PKG}"
+
+          tar -xf "${TARBALL}" -C "${WORK}"
+          cd "${WORK}/ffmpeg-${FFMPEG_VERSION}"
+
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+          ./configure --prefix="${OUT}" "${FLAGS[@]}"
+
+          for flag in GPL NONFREE; do
+            grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
+          done
+
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+
+          for bin in ffmpeg ffprobe; do
+            cp "${OUT}/bin/${bin}" "${PKG}/${bin}"
+            chmod +x "${PKG}/${bin}"
+          done
+          for lib in "${OUT}"/lib/lib*.dylib; do
+            base="$(basename "${lib}")"
+            if [[ "${base}" =~ ^lib[a-z]+\.[0-9]+\.dylib$ ]]; then
+              cp -L "${lib}" "${PKG}/${base}"
+            fi
+          done
+
+          cp "COPYING.LGPLv2.1" "${PKG}/LICENSE.txt"
+          cat > "${PKG}/SOURCE.txt" <<EOF
+          FFmpeg ${FFMPEG_VERSION}, built by Griha Hub from FFmpeg's own source under the LGPL 2.1 or later
+          (LICENSE.txt). It contains no GPL or non-free parts.
+          Source: ${FFMPEG_URL}
+          SHA-256: ${FFMPEG_SHA256}
+          Configured with: ${FLAGS[*]}
+          FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+          EOF
+
+          "${PKG}/ffmpeg" -hide_banner -version | head -n 1
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          tar -czf "${GITHUB_WORKSPACE}/dist/griha-ffmpeg-macos-arm64.tar.gz" -C "${PKG}" .
+          ls -lh "${GITHUB_WORKSPACE}/dist/griha-ffmpeg-macos-arm64.tar.gz"
+
+      - name: Upload griha-ffmpeg-macos-arm64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: griha-ffmpeg-macos-arm64
+          path: dist/griha-ffmpeg-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  griha-windows-x64:
+    name: Griha Hub FFmpeg (windows-x64)
+    if: inputs.target == 'all' || inputs.target == 'griha'
+    needs: [ffmpeg-source]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags griha-windows-x64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+      - name: Download verified source tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
+          path: src-tar
+
+      - name: Build LGPL shared FFmpeg for Griha Hub (windows-x64)
+        shell: C:\msys64\usr\bin\bash.exe -eo pipefail {0}
+        env:
+          MSYSTEM: MINGW64
+          CHERE_INVOKING: "1"
+        run: |
+          pacman -Sy --needed --noconfirm --quiet \
+            make diffutils pkgconf nasm \
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib \
+            mingw-w64-x86_64-ffnvcodec-headers mingw-w64-x86_64-amf-headers
+
+          TARBALL="src-tar/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          echo "${FFMPEG_SHA256}  ${TARBALL}" | sha256sum -c -
+
+          WORK="$(pwd)/work"
+          OUT="${WORK}/out"
+          PKG="${WORK}/pkg"
+          rm -rf "${WORK}"
+          mkdir -p "${WORK}" "${OUT}" "${PKG}"
+
+          tar -xf "${TARBALL}" -C "${WORK}"
+          cd "${WORK}/ffmpeg-${FFMPEG_VERSION}"
+
+          FLAGS_FILE="$(cygpath -u "${RUNNER_TEMP}")/ffmpeg-flags.txt"
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            line="${line%$'\r'}"
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${FLAGS_FILE}"
+
+          ./configure --prefix="${OUT}" "${FLAGS[@]}"
+
+          for flag in GPL NONFREE; do
+            grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
+          done
+
+          make -j"$(nproc)"
+          make install
+
+          for bin in ffmpeg.exe ffprobe.exe; do
+            cp "${OUT}/bin/${bin}" "${PKG}/${bin}"
+          done
+          cp "${OUT}"/bin/*.dll "${PKG}/"
+
+          # Bundle MinGW runtime DLLs (e.g. libwinpthread, zlib) resolved via ldd.
+          ldd "${PKG}/ffmpeg.exe" "${PKG}/ffprobe.exe" "${PKG}"/*.dll \
+            | sed -n 's/.*=> \(\/mingw64\/bin\/[^ ]*\.dll\).*/\1/p' \
+            | sort -u \
+            | while read -r dll; do
+                cp -f "${dll}" "${PKG}/$(basename "${dll}")"
+              done
+
+          cp "COPYING.LGPLv2.1" "${PKG}/LICENSE.txt"
+          cat > "${PKG}/SOURCE.txt" <<EOF
+          FFmpeg ${FFMPEG_VERSION}, built by Griha Hub from FFmpeg's own source under the LGPL 2.1 or later
+          (LICENSE.txt). It contains no GPL or non-free parts.
+          Source: ${FFMPEG_URL}
+          SHA-256: ${FFMPEG_SHA256}
+          Configured with: ${FLAGS[*]}
+          FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+          EOF
+
+          "${PKG}/ffmpeg.exe" -hide_banner -version | head -n 1
+          mkdir -p "${WORK}/../dist"
+          tar -czf "${WORK}/../dist/griha-ffmpeg-windows-x64.tar.gz" -C "${PKG}" .
+          ls -lh "${WORK}/../dist/griha-ffmpeg-windows-x64.tar.gz"
+
+      - name: Upload griha-ffmpeg-windows-x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: griha-ffmpeg-windows-x64
+          path: dist/griha-ffmpeg-windows-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  garuda-macos-arm64:
+    name: Garuda Downloader FFmpeg (macos-arm64)
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == 'garuda')
+    needs: [ffmpeg-source]
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags garuda-macos-arm64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+      - name: Download verified source tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
+          path: src-tar
+
+      - name: Build LGPL static FFmpeg for Garuda Downloader (macos-arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL="src-tar/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          echo "${FFMPEG_SHA256}  ${TARBALL}" | shasum -a 256 -c -
+
+          WORK="$(pwd)/work"
+          SRC="${WORK}/src"
+          PKG="${WORK}/pkg"
+          rm -rf "${WORK}"
+          mkdir -p "${SRC}" "${PKG}"
+
+          tar -xf "${TARBALL}" -C "${SRC}" --strip-components 1
+          cd "${SRC}"
+
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+          ./configure "${FLAGS[@]}"
+
+          for flag in GPL NONFREE; do
+            grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
+          done
+
+          make -j"$(sysctl -n hw.ncpu)" ffmpeg ffprobe
+          cp ffmpeg ffprobe "${PKG}/"
+          strip -x "${PKG}/ffmpeg" "${PKG}/ffprobe"
+          cp COPYING.LGPLv2.1 LICENSE.md "${PKG}/"
+          cp COPYING.LGPLv2.1 "${PKG}/LICENSE.txt"
+          cat > "${PKG}/SOURCE.txt" <<EOF
+          FFmpeg ${FFMPEG_VERSION}, built by Garuda Downloader from FFmpeg's own source under the LGPL 2.1 or later
+          (COPYING.LGPLv2.1 / LICENSE.txt). It contains no GPL or non-free parts.
+          Source: ${FFMPEG_URL}
+          SHA-256: ${FFMPEG_SHA256}
+          FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+          EOF
+
+          "${PKG}/ffmpeg" -hide_banner -version | head -n 1
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          tar -czf "${GITHUB_WORKSPACE}/dist/garuda-ffmpeg-macos-arm64.tar.gz" -C "${PKG}" .
+          ls -lh "${GITHUB_WORKSPACE}/dist/garuda-ffmpeg-macos-arm64.tar.gz"
+
+      - name: Upload garuda-ffmpeg-macos-arm64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garuda-ffmpeg-macos-arm64
+          path: dist/garuda-ffmpeg-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  garuda-windows-x64:
+    name: Garuda Downloader FFmpeg (windows-x64 cross-build)
+    if: inputs.target == 'all' || inputs.target == 'garuda'
+    needs: [ffmpeg-source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest and profile flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+          node shared/ffmpeg-profile-flags.mjs flags garuda-windows-x64 > "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+      - name: Download verified source tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
+          path: src-tar
+
+      - name: Install mingw-w64 and nasm
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends mingw-w64 nasm
+
+      - name: Cross-build LGPL static FFmpeg for Garuda Downloader (windows-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL="src-tar/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          ZTAR="src-tar/zlib-${ZLIB_VERSION}.tar.xz"
+          echo "${FFMPEG_SHA256}  ${TARBALL}" | sha256sum -c -
+          echo "${ZLIB_SHA256}  ${ZTAR}" | sha256sum -c -
+
+          CROSS="x86_64-w64-mingw32-"
+          CC="${CROSS}gcc-win32"
+
+          WORK="$(pwd)/work"
+          ZDIR="${WORK}/zlib-windows-x86_64"
+          SRC="${WORK}/src"
+          PKG="${WORK}/pkg"
+          rm -rf "${WORK}"
+          mkdir -p "${ZDIR}" "${SRC}" "${PKG}"
+
+          tar -xf "${ZTAR}" -C "${ZDIR}" --strip-components 1
+          make -C "${ZDIR}" -f win32/Makefile.gcc PREFIX="${CROSS}" CC="${CC}" libz.a
+
+          tar -xf "${TARBALL}" -C "${SRC}" --strip-components 1
+          cd "${SRC}"
+
+          FLAGS=()
+          while IFS= read -r line || [[ -n "${line}" ]]; do
+            [[ -n "${line}" ]] && FLAGS+=("${line}")
+          done < "${RUNNER_TEMP}/ffmpeg-flags.txt"
+
+          ./configure "${FLAGS[@]}" \
+            --extra-cflags="-I${ZDIR}" \
+            --extra-ldflags="-L${ZDIR} -static -static-libgcc"
+
+          for flag in GPL NONFREE; do
+            grep -q "^#define CONFIG_${flag} 0$" config.h || { echo "CONFIG_${flag} is not 0" >&2; exit 1; }
+          done
+
+          make -j"$(nproc)" ffmpeg.exe ffprobe.exe
+          cp ffmpeg.exe ffprobe.exe "${PKG}/"
+          "${CROSS}strip" "${PKG}/ffmpeg.exe" "${PKG}/ffprobe.exe"
+          cp COPYING.LGPLv2.1 LICENSE.md "${PKG}/"
+          cp COPYING.LGPLv2.1 "${PKG}/LICENSE.txt"
+          cp "${ZDIR}/LICENSE" "${PKG}/zlib-LICENSE.txt"
+          cp /usr/share/doc/mingw-w64-x86-64-dev/copyright "${PKG}/mingw-w64-runtime-COPYING.txt"
+
+          # Verify only Windows system DLLs are imported (no toolchain DLLs).
+          DLLS="$(${CROSS}objdump -p "${PKG}/ffmpeg.exe" "${PKG}/ffprobe.exe" | sed -n 's/^\s*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u)"
+          echo "${DLLS}" | sed 's/^/imports: /'
+          if echo "${DLLS}" | grep -Eq 'libgcc|libwinpthread|libstdc|libz|zlib'; then
+            echo "a toolchain DLL is needed at run time" >&2
+            exit 1
+          fi
+
+          {
+            echo "Windows build: cross-compiled on $(. /etc/os-release && echo "${PRETTY_NAME}") with"
+            echo "$("${CC}" --version | head -n 1), $(nasm -v), zlib ${ZLIB_VERSION} (${ZLIB_URL}, SHA-256 ${ZLIB_SHA256})."
+            echo "Source: ${FFMPEG_URL} (SHA-256 ${FFMPEG_SHA256})."
+          } > "${PKG}/BUILD.txt"
+          cat > "${PKG}/SOURCE.txt" <<EOF
+          FFmpeg ${FFMPEG_VERSION}, built by Garuda Downloader from FFmpeg's own source under the LGPL 2.1 or later
+          (COPYING.LGPLv2.1 / LICENSE.txt). It contains no GPL or non-free parts.
+          Source: ${FFMPEG_URL}
+          SHA-256: ${FFMPEG_SHA256}
+          zlib source: ${ZLIB_URL}
+          zlib SHA-256: ${ZLIB_SHA256}
+          FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+          EOF
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          tar -czf "${GITHUB_WORKSPACE}/dist/garuda-ffmpeg-windows-x64.tar.gz" -C "${PKG}" .
+          ls -lh "${GITHUB_WORKSPACE}/dist/garuda-ffmpeg-windows-x64.tar.gz"
+
+      - name: Upload garuda-ffmpeg-windows-x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garuda-ffmpeg-windows-x64
+          path: dist/garuda-ffmpeg-windows-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Attest and publish pre-built FFmpeg release
+    needs:
+      - ffmpeg-source
+      - griha-macos-arm64
+      - griha-windows-x64
+      - garuda-macos-arm64
+      - garuda-windows-x64
+    if: >-
+      always() &&
+      inputs.publish_tag != '' &&
+      needs.ffmpeg-source.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository (read-only) to inspect tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load FFmpeg manifest env
+        shell: bash
+        run: |
+          set -euo pipefail
+          node shared/ffmpeg-profile-flags.mjs env >> "${GITHUB_ENV}"
+
+      - name: Refuse to overwrite an existing tag or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^ffmpeg-[0-9]+\.[0-9]+([.-][a-zA-Z0-9]+)*$ ]]; then
+            echo "Invalid publish_tag format: ${TAG} (expected ffmpeg-<version>-r<N>)" >&2
+            exit 1
+          fi
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
+            echo "Tag ${TAG} already exists on origin; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+
+      - name: Download all built artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-raw
+
+      - name: Stage release files and generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find release-raw -type f -exec cp -v {} release/ \;
+          cd release
+          rm -f SHA256SUMS
+          sha256sum * | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Generate GitHub build provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Pre-built LGPL-2.1+ FFmpeg ${FFMPEG_VERSION} archives built on GitHub-hosted runners by \`.github/workflows/build-ffmpeg.yml\`.
+
+          - FFmpeg source: \`${FFMPEG_URL}\` (SHA-256 \`${FFMPEG_SHA256}\`)
+          - zlib source (Garuda Windows): \`${ZLIB_URL}\` (SHA-256 \`${ZLIB_SHA256}\`)
+          - Integrity: verify against \`SHA256SUMS\` and GitHub build provenance attestations (\`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`).
+          EOF
+          gh release create "${TAG}" \
+            --latest=false \
+            --target "${GITHUB_SHA}" \
+            --title "Pre-built LGPL FFmpeg ${TAG}" \
+            --notes-file notes.md \
+            release/*

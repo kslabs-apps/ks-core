@@ -207,7 +207,7 @@ test("rejects invalid app names and parses semver/platform tags strictly", () =>
   assert.equal(platformOfTag("chrome-v1.4.0"), "chrome");
 });
 
-test("bring-back.yml is a reusable workflow_call with KS_APPS_DISPATCH_TOKEN scoped only to dispatch-site", () => {
+test("bring-back.yml is a reusable workflow_call with KS_SITE_DISPATCH_TOKEN scoped only to dispatch-site", () => {
   const yaml = readFileSync(new URL("../../.github/workflows/bring-back.yml", import.meta.url), "utf8");
   assert.match(yaml, /workflow_call:/);
   assert.doesNotMatch(yaml, /on:\s*\n\s*workflow_dispatch:/);
@@ -217,6 +217,6 @@ test("bring-back.yml is a reusable workflow_call with KS_APPS_DISPATCH_TOKEN sco
   assert.match(yaml, /\^\[a-z0-9-\]\+\$/);
   assert.match(yaml, /max-age=600/);
   assert.match(yaml, /collect-apps\.mjs/);
-  const envRefs = yaml.match(/secrets\.KS_APPS_DISPATCH_TOKEN/g) ?? [];
-  assert.equal(envRefs.length, 1, "KS_APPS_DISPATCH_TOKEN must be passed only to the dispatch step");
+  const envRefs = yaml.match(/secrets\.KS_SITE_DISPATCH_TOKEN/g) ?? [];
+  assert.equal(envRefs.length, 1, "KS_SITE_DISPATCH_TOKEN must be passed only to the dispatch step");
 });

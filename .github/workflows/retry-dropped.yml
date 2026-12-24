@@ -1,7 +1,9 @@
 name: Retry dropped release jobs
 
-# Reusable workflow (Spec 12 §3b): retries a release run when GitHub cancels a job due to runner
-# capacity before step 1 (at most twice). Never retries real failures or jobs that started steps.
+# Reusable workflow (Spec 12 §3b & §3f): retries a release tag run when GitHub cancels a job due
+# to hosted runner capacity before step 1 (at most 6 times, i.e. run_attempt < 7).
+# Never retries real failures, manual cancels, non-tag runs, or jobs that started steps.
+# No secrets; never checks out the caller app repository.
 on:
   workflow_call:
     inputs:
@@ -25,6 +27,7 @@ on:
 
 permissions:
   actions: write
+  checks: read
   contents: read
 
 jobs:

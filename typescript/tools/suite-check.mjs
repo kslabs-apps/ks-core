@@ -259,7 +259,15 @@ export const PRODUCTION_SECRETS = JSON.parse(readFileSync(new URL("../../shared/
 export function workflowSecretProblems(name, text) {
   const problems = [];
   const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
-  if (code.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
+  // Refuse pull_request_target triggers in `on:` (defensive `!= 'pull_request_target'` job guards are allowed).
+  const onStart = code.findIndex((l) => /^["']?on["']?:\s*(\S|$)/.test(l));
+  let onLines = [];
+  if (onStart >= 0) {
+    let onEnd = onStart + 1;
+    while (onEnd < code.length && !/^\S/.test(code[onEnd])) onEnd++;
+    onLines = code.slice(onStart, onEnd);
+  }
+  if (onLines.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
   // Each job's own lines, and as "" what is before and between them.
   const start = code.findIndex((l) => /^jobs:\s*$/.test(l));
   const indent = /^\s*/.exec(code.slice(start + 1).find((l) => l.trim()) ?? "")[0];
@@ -285,10 +293,25 @@ export function workflowSecretProblems(name, text) {
   return problems;
 }
 
+/** Workflows must call kslabs-apps/ks-core, never the old ks-utility repository name. */
+export function workflowOldRepoProblems(name, text) {
+  const problems = [];
+  const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
+  for (const line of code) {
+    const m = /^\s*(?:-\s*)?uses:\s*["']?((?:kslabs-apps|kumasumit)\/ks-utility(?:\/[^\s"']*)?)/.exec(line);
+    if (m) problems.push(`${name}: uses ${m[1]} (the old ks-utility repository name); use kslabs-apps/ks-core instead`);
+  }
+  return problems;
+}
+
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
   if (isUtility(root)) {
-    const workflows = files(root).filter(isWorkflow).flatMap((f) => workflowSecretProblems(relative(root, f), read(f)));
+    const workflows = files(root).filter(isWorkflow).flatMap((f) => {
+      const name = relative(root, f);
+      const text = read(f);
+      return [...workflowSecretProblems(name, text), ...workflowOldRepoProblems(name, text)];
+    });
     const kotlin = files(root).map((f) => relative(root, f).replaceAll("\\", "/")).filter((f) => f.startsWith("kotlin/"));
     return [...utilityProblems(root), ...workflows, ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
   }
@@ -460,6 +483,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @release${allowDev || pilot ? " (@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main)" : ""}`);
     }
     problems.push(...workflowSecretProblems(rel(f), text));
+    problems.push(...workflowOldRepoProblems(rel(f), text));
   }
   return [...new Set(problems)];
 }

@@ -54,10 +54,11 @@ function macJobs(): [string, string, string][] {
 // issue: KU-069
 test("no push and no pull request waits for a hosted Mac: this repository's Mac jobs run by hand only (D62)", () => {
   const own = macJobs().filter(([f]) => !/on:\n  workflow_call:/.test(read(f)));
-  assert.deepEqual(own.map(([f, job]) => `${f} ${job}`).sort(), ["archive-engine.yml macos", "ci.yml rust", "file-engine.yml macos", "playback-engine.yml macos"]);
+  assert.deepEqual(own.map(([f, job]) => `${f} ${job}`).sort(), ["archive-engine.yml macos", "build-ffmpeg.yml garuda-macos-arm64", "build-ffmpeg.yml griha-macos-arm64", "ci.yml rust", "file-engine.yml macos", "playback-engine.yml macos"]);
   for (const [f, job, text] of own) {
     assert.match(read(f), /\n  workflow_dispatch:\n/, f);
-    if (f !== "ci.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch'\n/, `${f} ${job}`);
+    if (f === "build-ffmpeg.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch' && /, `${f} ${job}`);
+    else if (f !== "ci.yml") assert.match(text, /\n    if: github\.event_name == 'workflow_dispatch'\n/, `${f} ${job}`);
     else {
       const [, hand, routine] = /os: \$\{\{ fromJSON\(github\.event_name == 'workflow_dispatch' && '([^']*)' \|\| '([^']*)'\) \}\}/.exec(text)!;
       assert.deepEqual(JSON.parse(hand), ["ubuntu-24.04", "windows-2025", "macos-15"]);
@@ -87,7 +88,7 @@ test("a Kotlin release uses one Mac job, which builds the dmg and then verifies 
 
 test("a Kotlin release uses one Windows job, which builds the msi and then verifies it", () => {
   const all = jobs("kotlin-app-release.yml");
-  assert.deepEqual([...all].filter(([, t]) => /runs-on: windows-/.test(t)).map(([n]) => n), ["windows"]);
+  assert.deepEqual([...all].filter(([, t]) => /runs-on: .*windows-/.test(t)).map(([n]) => n), ["windows"]);
   const win = all.get("windows")!;
   const steps = win.split("\n      - ");
   const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
@@ -123,7 +124,16 @@ test("every Mac job of the shared release workflows takes the label `mac-runner`
   assert.deepEqual(shared.map(([f, job]) => `${f} ${job}`).sort(), ["kotlin-app-release.yml mac", "tauri-app-release-publish.yml verify-mac"]);
   for (const [f, , text] of shared) {
     assert.match(text, /\n    runs-on: \$\{\{ inputs\.mac-runner \|\| 'macos-15' \}\}\n/, f);
+    assert.doesNotMatch(text, /KS_RELEASE_RUNNERS|self-hosted/i, f);
+    assert.match(text, /github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target'/, f);
     assert.match(read(f), /\n      mac-runner:\n        description: .*\n        type: string\n        default: "macos-15"\n/, f);
+  }
+  for (const [f, winJob] of [["kotlin-app-release.yml", "windows"], ["tauri-app-release-publish.yml", "verify-windows"]]) {
+    const winText = jobs(f).get(winJob)!;
+    assert.match(winText, /\n    runs-on: \$\{\{ inputs\.windows-runner \|\| 'windows-2025' \}\}\n/, f);
+    assert.doesNotMatch(winText, /KS_RELEASE_RUNNERS|self-hosted/i, f);
+    assert.match(winText, /github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target'/, f);
+    assert.match(read(f), /\n      windows-runner:\n        description: .*\n        type: string\n        default: "windows-2025"\n/, f);
   }
 });
 
