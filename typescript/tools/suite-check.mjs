@@ -285,10 +285,25 @@ export function workflowSecretProblems(name, text) {
   return problems;
 }
 
+/** Workflows must call kslabs-apps/ks-core, never the old ks-utility repository name. */
+export function workflowOldRepoProblems(name, text) {
+  const problems = [];
+  const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
+  for (const line of code) {
+    const m = /^\s*(?:-\s*)?uses:\s*["']?((?:kslabs-apps|kumasumit)\/ks-utility(?:\/[^\s"']*)?)/.exec(line);
+    if (m) problems.push(`${name}: uses ${m[1]} (the old ks-utility repository name); use kslabs-apps/ks-core instead`);
+  }
+  return problems;
+}
+
 /** The problems of the app at `root`. `newest`: ks-utility's newest tag and commit, or null. */
 export function suiteCheck(root, { newest = null, langTool = null, allowDev = false, devCommit = null, requireSubmodule = false } = {}) {
   if (isUtility(root)) {
-    const workflows = files(root).filter(isWorkflow).flatMap((f) => workflowSecretProblems(relative(root, f), read(f)));
+    const workflows = files(root).filter(isWorkflow).flatMap((f) => {
+      const name = relative(root, f);
+      const text = read(f);
+      return [...workflowSecretProblems(name, text), ...workflowOldRepoProblems(name, text)];
+    });
     const kotlin = files(root).map((f) => relative(root, f).replaceAll("\\", "/")).filter((f) => f.startsWith("kotlin/"));
     return [...utilityProblems(root), ...workflows, ...utilityCapabilityProblems(kotlin, (f) => read(join(root, f))), ...issueLedgerProblems(root)];
   }
@@ -460,6 +475,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @release${allowDev || pilot ? " (@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main)" : ""}`);
     }
     problems.push(...workflowSecretProblems(rel(f), text));
+    problems.push(...workflowOldRepoProblems(rel(f), text));
   }
   return [...new Set(problems)];
 }
