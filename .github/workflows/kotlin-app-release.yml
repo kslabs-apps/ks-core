@@ -686,6 +686,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KS_HANDS_FREE_RELEASE: ${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable
+          KS_RELEASE_MODE: ${{ vars.KS_RELEASE_MODE }} # optional repo variable ("solo" removes manual reviewer gate when ci-pass + tag rules hold)
         run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # D44/D45: a production build verifies every dependency by its SHA-256 against the app's

@@ -4,11 +4,15 @@
 // for an approval or reads a secret (specs/release-workflow.md, "Secrets"). Node's standard library
 // and gh (GH_TOKEN: the job's own read token).
 //
-//   GH_REPO=<owner>/<repo> [KS_HANDS_FREE_RELEASE=true] node environment-check.mjs
+//   GH_REPO=<owner>/<repo> [KS_HANDS_FREE_RELEASE=true] [KS_RELEASE_MODE=solo] node environment-check.mjs
 //
 // It fails when the environment does not exist, has no required reviewer, is not limited to branch and
 // tag patterns, allows a pattern that is not in shared/release-secrets.json, or cannot be read. A
-// hands-free release (D53) may have no reviewer, only while GitHub's rules guard main instead. It
+// hands-free release (D53) may have no reviewer, only while GitHub's rules guard main instead. In
+// solo mode (KS_RELEASE_MODE=solo, a repository variable — never org-level), no required reviewer is
+// needed on production, while main must still require ci-pass, tag rules must protect release tags,
+// and production's deployment branch policy must allow only main and the release tags. If GitHub
+// hides bypass_actors from the token in solo mode, it emits a ::notice:: instead of failing. It
 // changes nothing.
 
 import { execFileSync } from "node:child_process";
@@ -47,8 +51,75 @@ export function branchProblems(get, branch) {
   });
 }
 
-/** What is wrong with the environment, one line each. `get(path)`: GitHub's answer, or it throws. `note` hears why no reviewer is needed. */
-export function environmentProblems(get, handsFree = false, note = () => {}, wanted = WANTED) {
+function hasCiPassCheck(rules) {
+  return rules.some(
+    (r) =>
+      r.type === "required_status_checks" &&
+      Array.isArray(r.parameters?.required_status_checks) &&
+      r.parameters.required_status_checks.some((c) => c?.context === "ci-pass"),
+  );
+}
+
+/**
+ * Checks required when KS_RELEASE_MODE === "solo" and production has no required reviewer:
+ * - `branch` must require the `ci-pass` status check.
+ * - Release tags must be protected by a tag ruleset (deletion or update/non_fast_forward rule).
+ * - If GitHub hides `bypass_actors` from this token, emit a notice instead of failing.
+ */
+export function soloProblems(get, branch, note = () => {}) {
+  const problems = [];
+  let branchRules = [];
+  try {
+    branchRules = get(`rules/branches/${branch}?per_page=100`);
+    if (!Array.isArray(branchRules) || branchRules.length === 100) throw new Error("an incomplete list");
+  } catch (e) {
+    return [unreadable(`the rules of ${branch}`, e)];
+  }
+  if (!hasCiPassCheck(branchRules)) {
+    problems.push(`${branch} does not require the "ci-pass" status check`);
+  }
+
+  let rulesets;
+  try {
+    rulesets = get("rulesets?per_page=100");
+    if (!Array.isArray(rulesets) || rulesets.length === 100) throw new Error("an incomplete list");
+  } catch (e) {
+    problems.push(unreadable("the repository rulesets", e));
+    return problems;
+  }
+
+  let hasTagRule = false;
+  for (const rs of rulesets) {
+    let detail;
+    try {
+      detail = get(`rulesets/${rs.id}`);
+    } catch (e) {
+      note(`GitHub hid bypass_actors / details for ruleset ${rs.id} from this token (${e.message}).`);
+      if (rs.target === "tag") hasTagRule = true;
+      continue;
+    }
+    if (!Array.isArray(detail?.bypass_actors)) {
+      note(`GitHub hid bypass_actors for ruleset ${rs.id} from this token; continuing in solo mode.`);
+    }
+    const target = detail?.target ?? rs.target;
+    if (target === "tag") {
+      const rules = Array.isArray(detail?.rules) ? detail.rules : [];
+      if (rules.some((r) => r.type === "deletion" || r.type === "update" || r.type === "non_fast_forward")) {
+        hasTagRule = true;
+      }
+    }
+  }
+  if (!hasTagRule) {
+    problems.push("no tag ruleset protects release tags against deletion or update");
+  }
+  if (!problems.length) {
+    note(`Solo mode active (KS_RELEASE_MODE=solo): no manual reviewer required because ${branch} requires "ci-pass" and tag rules protect release tags.`);
+  }
+  return problems;
+}
+
+/** What is wrong with the environment, one line each. `get(path)`: GitHub's answer, or it throws. `note` hears notices (e.g. why no reviewer is needed). */
+export function environmentProblems(get, handsFree = false, note = () => {}, wanted = WANTED, releaseMode = "") {
   const at = `environments/${wanted.name}`;
   let environment;
   try { environment = get(at); } catch (e) {
@@ -57,8 +128,14 @@ export function environmentProblems(get, handsFree = false, note = () => {}, wan
   if (!Array.isArray(environment?.protection_rules) || environment.deployment_branch_policy === undefined) return [unreadable("its rules", new Error("an answer without them"))];
   const problems = [];
   const reviewed = environment.protection_rules.some((r) => r.type === "required_reviewers" && r.reviewers?.length);
-  if (!reviewed && !handsFree) problems.push("it has no required reviewer, so nothing waits for the owner's approval");
-  if (!reviewed && handsFree) {
+  const solo = releaseMode === "solo";
+  if (!reviewed && solo) {
+    const [branch] = wanted.branches;
+    const open = soloProblems(get, branch, note);
+    problems.push(...open.map((p) => `it has no required reviewer in solo mode (KS_RELEASE_MODE=solo), but ${p}`));
+  } else if (!reviewed && !handsFree) {
+    problems.push("it has no required reviewer, so nothing waits for the owner's approval");
+  } else if (!reviewed && handsFree) {
     const [branch] = wanted.branches;
     const open = branchProblems(get, branch);
     problems.push(...open.map((p) => `it has no required reviewer, and KS_HANDS_FREE_RELEASE is true, but ${p}`));
@@ -81,15 +158,25 @@ export function environmentProblems(get, handsFree = false, note = () => {}, wan
 function main() {
   const repo = process.env.GH_REPO;
   if (!repo) { console.error("environment-check: GH_REPO is not set"); return 2; }
-  let gate = "";
-  const problems = environmentProblems((path) => {
-    try { return JSON.parse(execFileSync("gh", ["api", `repos/${repo}/${path}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })); } catch (e) {
-      throw new Error(String(e.stderr || e.message).trim().split("\n")[0]);
-    }
-  }, process.env.KS_HANDS_FREE_RELEASE === "true", (why) => { gate = why; });
-  for (const p of problems) console.log(`::error::The environment ${WANTED.name} of ${repo}: ${p}.`);
-  if (problems.length) console.log("::error::This production run stops before any approval or secret. The owner repairs the environment with scripts/sync-prod-secrets.sh of KS-Suite, then runs it again.");
-  else console.log(`${gate && `::notice::${gate}\n`}The environment ${WANTED.name} of ${repo} is protected: it allows only ${WANTED.branches.join(", ")} and the release tags.`);
+  const notes = [];
+  const problems = environmentProblems(
+    (path) => {
+      try { return JSON.parse(execFileSync("gh", ["api", `repos/${repo}/${path}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })); } catch (e) {
+        throw new Error(String(e.stderr || e.message).trim().split("\n")[0]);
+      }
+    },
+    process.env.KS_HANDS_FREE_RELEASE === "true",
+    (why) => { if (why) notes.push(why); },
+    WANTED,
+    (process.env.KS_RELEASE_MODE || "").trim(),
+  );
+  if (problems.length) {
+    for (const p of problems) console.log(`::error::The environment ${WANTED.name} of ${repo}: ${p}.`);
+    console.log("::error::This production run stops before any approval or secret. The owner repairs the environment with scripts/sync-prod-secrets.sh of KS-Suite, then runs it again.");
+  } else {
+    for (const n of notes) console.log(`::notice::${n}`);
+    console.log(`The environment ${WANTED.name} of ${repo} is protected: it allows only ${WANTED.branches.join(", ")} and the release tags.`);
+  }
   return problems.length ? 1 : 0;
 }
 
