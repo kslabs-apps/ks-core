@@ -34,13 +34,16 @@ test("isDroppedBeforeStart matches only cancelled jobs with zero started/complet
   assert.equal(isDroppedBeforeStart({ ...droppedMac, conclusion: "success" }), false);
 });
 
-test("reruns dropped job on attempts 1 and 2, never on attempt 3+", () => {
+const capacityAnnotations = () => [{ message: "The job was not acquired by Runner of type hosted even after multiple attempts." }];
+
+test("reruns capacity-dropped job on attempts 1 and 2, never on attempt 3+", () => {
   const reruns: number[] = [];
   const r1 = evaluateDroppedRetry({
     run: { id: 99, run_attempt: 1, html_url: "https://example.invalid/run/99" },
     jobs: [droppedMac],
     app: "Karya Code",
     version: "1.4.0",
+    getAnnotations: capacityAnnotations,
     rerun: (id: number) => { reruns.push(id); },
   });
   assert.equal(r1.action, "rerun");
@@ -51,6 +54,7 @@ test("reruns dropped job on attempts 1 and 2, never on attempt 3+", () => {
     jobs: [droppedMac],
     app: "Karya Code",
     version: "1.4.0",
+    getAnnotations: capacityAnnotations,
     rerun: (id: number) => { reruns.push(id); },
   });
   assert.equal(r2.action, "rerun");
@@ -61,11 +65,26 @@ test("reruns dropped job on attempts 1 and 2, never on attempt 3+", () => {
     jobs: [droppedMac],
     app: "Karya Code",
     version: "1.4.0",
+    getAnnotations: capacityAnnotations,
     rerun: (id: number) => { reruns.push(id); },
   });
   assert.equal(r3.action, "give-up");
   assert.equal(r3.message, "GitHub has no free Mac, Karya Code 1.4.0 waits (https://example.invalid/run/99)");
   assert.deepEqual(reruns, [99, 99]);
+});
+
+test("does NOT rerun manual cancel with zero steps and no capacity annotation", () => {
+  const reruns: number[] = [];
+  const res = evaluateDroppedRetry({
+    run: { id: 77, run_attempt: 1 },
+    jobs: [droppedMac],
+    app: "Karya Code",
+    version: "1.4.0",
+    getAnnotations: () => [],
+    rerun: (id: number) => { reruns.push(id); },
+  });
+  assert.equal(res.action, "none");
+  assert.deepEqual(reruns, []);
 });
 
 test("never reruns when a job failed or was cancelled after starting a step", () => {
@@ -75,6 +94,7 @@ test("never reruns when a job failed or was cancelled after starting a step", ()
     jobs: [droppedMac, failedBuild],
     app: "Karya Code",
     version: "1.4.0",
+    getAnnotations: capacityAnnotations,
     rerun: (id: number) => { reruns.push(id); },
   });
   assert.equal(withFailure.action, "none");
@@ -85,6 +105,7 @@ test("never reruns when a job failed or was cancelled after starting a step", ()
     jobs: [cancelledAfterStart],
     app: "Karya Code",
     version: "1.4.0",
+    getAnnotations: capacityAnnotations,
     rerun: (id: number) => { reruns.push(id); },
   });
   assert.equal(afterStart.action, "none");

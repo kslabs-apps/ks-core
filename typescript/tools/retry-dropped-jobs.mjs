@@ -17,14 +17,24 @@ import { fileURLToPath } from "node:url";
 
 export const MAX_RETRIES = 2;
 
+export const CAPACITY_ANNOTATION = "not acquired by Runner";
+
 export function isDroppedBeforeStart(job) {
   if (!job || job.conclusion !== "cancelled") return false;
   const steps = Array.isArray(job.steps) ? job.steps : [];
   return steps.every((s) => !s?.started_at && !s?.completed_at);
 }
 
-export function findDroppedJobs(jobs) {
-  return (Array.isArray(jobs) ? jobs : []).filter(isDroppedBeforeStart);
+export function hasCapacityAnnotation(annotations) {
+  return (Array.isArray(annotations) ? annotations : []).some(
+    (a) => typeof a?.message === "string" && a.message.includes(CAPACITY_ANNOTATION),
+  );
+}
+
+export function findDroppedJobs(jobs, getAnnotations = () => []) {
+  return (Array.isArray(jobs) ? jobs : []).filter(
+    (job) => isDroppedBeforeStart(job) && hasCapacityAnnotation(getAnnotations(job.id)),
+  );
 }
 
 export function inferRunnerLabel(job) {
@@ -46,13 +56,14 @@ export function formatGiveUpMessage({ app, version, runnerLabel = "Mac", runUrl 
  * Pure evaluator for unit testing and CLI execution.
  * Returns `{ action: "none" | "rerun" | "give-up", dropped: [...], message }`.
  */
-export function evaluateDroppedRetry({ run, jobs, app, version, dryRun = false, rerun = () => {} }) {
-  const dropped = findDroppedJobs(jobs);
+export function evaluateDroppedRetry({ run, jobs, app, version, dryRun = false, getAnnotations = () => [], rerun = () => {} }) {
+  const dropped = findDroppedJobs(jobs, getAnnotations);
   if (!dropped.length) {
-    return { action: "none", dropped: [], message: "No jobs dropped before step 1." };
+    return { action: "none", dropped: [], message: "No capacity-dropped jobs before step 1." };
   }
+  const droppedIds = new Set(dropped.map((j) => j.id));
   const hasRealFailure = (Array.isArray(jobs) ? jobs : []).some(
-    (j) => j?.conclusion === "failure" || (j?.conclusion === "cancelled" && !isDroppedBeforeStart(j)),
+    (j) => j?.conclusion === "failure" || (j?.conclusion === "cancelled" && !droppedIds.has(j.id)),
   );
   if (hasRealFailure) {
     return { action: "none", dropped, message: "Refusing auto-retry: another job ran steps or failed." };
@@ -99,6 +110,13 @@ function main() {
     app: opts.app,
     version: opts.version,
     dryRun: opts.dryRun,
+    getAnnotations: (jobId) => {
+      try {
+        return JSON.parse(execFileSync("gh", ["api", `repos/${opts.repo}/check-runs/${jobId}/annotations`], { encoding: "utf8" }));
+      } catch {
+        return [];
+      }
+    },
     rerun: (id) => execFileSync("gh", ["run", "rerun", String(id), "--failed", "-R", opts.repo], { stdio: "inherit" }),
   });
   console.log(res.message);
