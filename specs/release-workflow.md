@@ -744,3 +744,10 @@ The owner plans to move the repositories to an organisation. From `v0.32.0`: the
 
 ## Later
 - Developer ID signing and notarisation for macOS, Authenticode for Windows, once the owner has the certificates.
+
+## Automatic retry for capacity-dropped release jobs (Spec 12 §3f)
+When GitHub cancels a release job before step 1 with `"The job was not acquired by Runner of type hosted even after multiple attempts"`, `retry-dropped.yml` reruns only the failed/dropped jobs (`gh run rerun <id> --failed`), keeping finished packages. Because GitHub triggers `workflow_run` only from a workflow on an app repository's default branch, each app copies `shared/retry-dropped-caller.yml` to `.github/workflows/retry-dropped.yml`. Guardrails enforced by `typescript/tools/retry-dropped-jobs.mjs`:
+- Release tags only (`v*` or `<platform>-v*`); branches and PRs are never retried.
+- Every non-success job must be `skipped`, `neutral`, or `cancelled` with 0 started/completed steps and the exact capacity annotation; real failures, timeouts, manual cancels, and post-step-1 cancels are left alone.
+- At most 6 retries (`run_attempt < 7`). After 6 retries, logs `::warning::GitHub has no free <runner>, <app> <version> waits (<url>)`.
+- Permissions: `actions: write`, `checks: read`, `contents: read`; no secrets; never checks out the caller app repository.

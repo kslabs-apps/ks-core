@@ -259,7 +259,15 @@ export const PRODUCTION_SECRETS = JSON.parse(readFileSync(new URL("../../shared/
 export function workflowSecretProblems(name, text) {
   const problems = [];
   const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
-  if (code.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
+  // Refuse pull_request_target triggers in `on:` (defensive `!= 'pull_request_target'` job guards are allowed).
+  const onStart = code.findIndex((l) => /^["']?on["']?:\s*(\S|$)/.test(l));
+  let onLines = [];
+  if (onStart >= 0) {
+    let onEnd = onStart + 1;
+    while (onEnd < code.length && !/^\S/.test(code[onEnd])) onEnd++;
+    onLines = code.slice(onStart, onEnd);
+  }
+  if (onLines.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
   // Each job's own lines, and as "" what is before and between them.
   const start = code.findIndex((l) => /^jobs:\s*$/.test(l));
   const indent = /^\s*/.exec(code.slice(start + 1).find((l) => l.trim()) ?? "")[0];

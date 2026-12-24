@@ -93,6 +93,10 @@ on:
         description: "The runner label of the macOS job (Apple silicon)."
         type: string
         default: "macos-15"
+      windows-runner:
+        description: "The runner label of the Windows verify job."
+        type: string
+        default: "windows-2025"
       renamed-from:
         description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release (Chrome extension, or installers not checked with verify-installer). Bundle ID and UpgradeCode still never change. Empty: none."
         type: string
@@ -423,7 +427,7 @@ jobs:
   verify-mac:
     name: Verify macOS ${{ matrix.arch }}
     needs: draft
-    if: (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
     strategy:
       fail-fast: false
       matrix:

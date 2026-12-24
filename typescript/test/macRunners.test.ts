@@ -88,7 +88,7 @@ test("a Kotlin release uses one Mac job, which builds the dmg and then verifies 
 
 test("a Kotlin release uses one Windows job, which builds the msi and then verifies it", () => {
   const all = jobs("kotlin-app-release.yml");
-  assert.deepEqual([...all].filter(([, t]) => /runs-on: windows-/.test(t)).map(([n]) => n), ["windows"]);
+  assert.deepEqual([...all].filter(([, t]) => /runs-on: .*windows-/.test(t)).map(([n]) => n), ["windows"]);
   const win = all.get("windows")!;
   const steps = win.split("\n      - ");
   const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
