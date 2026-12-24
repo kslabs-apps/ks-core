@@ -407,17 +407,25 @@ export function cleanupReleasedResults(
   return { removed: true, path: versionDir, reason: "deleted" };
 }
 
-/** Resolves and validates the external output directory (`<resultsRoot>/<app>/<version>`). */
-export function resolveResultsDir(repoDir, resultsRoot, app, version) {
+/** Resolves and validates the external output directory (`<resultsRoot>/<app>/<version>` or `<...>/<sha>`). */
+export function resolveResultsDir(repoDir, resultsRoot, app, version, sha = null) {
   if (!SAFE_SEGMENT.test(app) || !SAFE_SEGMENT.test(version)) {
     throw new Error(`unsafe app/version segment for results directory: ${app}/${version}`);
   }
   const appDir = path.resolve(resultsRoot, app);
   const versionDir = path.resolve(appDir, version);
-  if (isInside(versionDir, repoDir)) {
-    throw new Error(`refusing to write test-round results inside repository: ${versionDir}`);
+  let runDir = versionDir;
+  if (sha !== null && sha !== undefined && String(sha).trim() !== "") {
+    const cleanSha = String(sha).trim();
+    if (!SAFE_SEGMENT.test(cleanSha) || cleanSha === "." || cleanSha === "..") {
+      throw new Error(`unsafe sha segment for results directory: ${cleanSha}`);
+    }
+    runDir = path.resolve(versionDir, cleanSha);
   }
-  return { appDir, versionDir };
+  if (isInside(runDir, repoDir)) {
+    throw new Error(`refusing to write test-round results inside repository: ${runDir}`);
+  }
+  return { appDir, versionDir, runDir };
 }
 
 function defaultRunCase(testCase, device, repoDir, logFile) {
@@ -596,14 +604,14 @@ export async function runTestRound({
     return { ok: false, phase: "dirty", errors: [safety.error], budgets };
   }
 
-  const { versionDir } = resolveResultsDir(repoDir, resultsRoot, suite.app, version);
-  fs.mkdirSync(path.join(versionDir, "logs"), { recursive: true });
+  const { runDir } = resolveResultsDir(repoDir, resultsRoot, suite.app, version, safety.sha || null);
+  fs.mkdirSync(path.join(runDir, "logs"), { recursive: true });
 
   // Run all active devices in parallel; each device runs its cases sequentially.
   const deviceResults = {};
   await Promise.all(
     activeDevices.map(async (device) => {
-      const devLogDir = path.join(versionDir, "logs", device);
+      const devLogDir = path.join(runDir, "logs", device);
       fs.mkdirSync(devLogDir, { recursive: true });
       const devSelected = selected.filter((c) => c.devices.includes(device));
       const allCoreForDevice = cases.filter((c) => c.level === "core" && c.devices.includes(device));
@@ -702,11 +710,11 @@ export async function runTestRound({
     })),
   };
 
-  fs.writeFileSync(path.join(versionDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-  fs.writeFileSync(path.join(versionDir, "report.md"), renderMarkdownReport(report));
+  fs.writeFileSync(path.join(runDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  fs.writeFileSync(path.join(runDir, "report.md"), renderMarkdownReport(report));
 
   const ok = dryRun || !Object.values(deviceResults).some((r) => r.status === "fail");
-  return { ok, phase: dryRun ? "dry-run" : "done", report, resultsDir: versionDir };
+  return { ok, phase: dryRun ? "dry-run" : "done", report, resultsDir: runDir };
 }
 
 function parseCliArgs(argv) {
