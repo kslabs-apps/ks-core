@@ -15,6 +15,11 @@ name: Tauri app release, approve (shared)
 # the same environment at the same time, and one click releases both. (A production rehearsal builds
 # without the Mac signing secrets: its files are ordinary artifacts.) Every other build job has
 # `needs: [check, approve]`. In a DEV build this job waits for nobody and holds no secret.
+# DEPRECATED for new callers: for single post-build approval (1 click instead of 2), drop this
+# job, build unsigned without `environment: production` on build jobs, and pass `mac-sign` (plus
+# optional `unsigned-digests` and `mac-sign-mode`) to `tauri-app-release-publish.yml`.
+#
+# Kept 100% backward compatible for callers that still invoke it.
 # See specs/release-workflow.md, "Secrets".
 
 on:
@@ -57,4 +62,6 @@ jobs:
         run: echo "A DEV build needs no approval."
       - name: Approved
         if: inputs.variant == 'prod'
-        run: echo "The production build is approved."
+        run: |
+          echo "::notice::Single post-build approval is available: drop tauri-app-release-approve.yml, build unsigned without environment: production, and pass mac-sign to tauri-app-release-publish.yml (see specs/release-workflow.md)."
+          echo "The production build is approved."

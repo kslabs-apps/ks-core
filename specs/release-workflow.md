@@ -268,7 +268,10 @@ A tag is `vX.Y.Z` (every platform) or `<platform>-vX.Y.Z`; it must be higher tha
 | `signing` | From `v0.19.0`: one line per platform on how it is signed, added to the notes (default: macOS and Windows not code-signed) |
 | `verified` | What the app's build jobs verified themselves ([One job per system in a Tauri release](#one-job-per-system-in-a-tauri-release)); empty: this workflow verifies every installer on its own runners |
 | `require-self-test` | `true`: nothing is drafted unless `verified` shows the DEV build's self-test passed on every desktop system in `files` ([Self-test gate](#self-test-gate)). Default `false` |
-| `mac-runner` | The runner label of `verify-mac`, for an app without `verified`. Default `macos-15` |
+| `mac-runner` | The runner label of `verify-mac` (for an app without `verified`) and of `publish` when `mac-sign` runs. Default `macos-15` |
+| `mac-sign` | Optional shell command run in the app's checkout inside the single `environment: production` job `publish` to sign macOS `.app`/`.dmg` (and optional extension archives) after verifying unsigned artifacts. When set for `all`/`mac`, `publish` runs on `mac-runner` (default `macos-15`) and signs, removes any signing keychain (`scripts/mac/remove-keychain.sh` if present), recomputes `SHA256SUMS`, attests newly signed files, uploads with `--clobber`, and re-verifies the draft before signing `SHA256SUMS.sig` and publishing — **1 approval click total**. Empty: legacy path on `ubuntu-24.04` |
+| `unsigned-digests` | Optional newline-, semicolon-, or space-separated `<sha256> <filename>` entries verified inside `publish` against downloaded unsigned artifacts before `mac-sign` runs |
+| `mac-sign-mode` | Optional signing mode hint (`ks-cert`, `apple`, or empty), passed as `KS_MAC_SIGN_MODE` to `mac-sign`; when non-empty, `publish` fails fast if that mode's secrets are missing |
 
 From `v0.20.0` it releases in the steps of [Draft, verify, publish](#draft-verify-publish). The notes command runs before the draft is created, and the checkout it runs in gets no other change. A rehearsal attests, drafts and publishes nothing and keeps the files and notes as artifacts. Verify a file with `gh attestation verify <file> -R kslabs-apps/<slug> --signer-workflow kslabs-apps/ks-utility/.github/workflows/tauri-app-release-publish.yml`. The caller grants the publish job `contents: write`, `id-token: write` and `attestations: write`, and passes `secrets: inherit`.
 
@@ -397,14 +400,14 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 | `KEY_ALIAS` | kotlin | required | `production` | `publish` of `kotlin-app-release.yml` (post-build, after approval) |
 | `KEY_PASSWORD` | kotlin | required | `production` | `publish` of `kotlin-app-release.yml` (post-build, after approval) |
 | `KS_UPDATE_KEY` | kotlin, tauri, rust-native | when the app has a macOS or Windows release, or an updater on Android (`signed-updates`); it is required then, and the release stops without it | `production` | Kotlin: `publish` of `kotlin-app-release.yml`. Tauri: `publish` of `tauri-app-release-publish.yml` |
-| `KS_MAC_CERT_P12_BASE64` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
-| `KS_MAC_CERT_PASSWORD` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
-| `APPLE_CERTIFICATE` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `APPLE_CERTIFICATE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `APPLE_SIGNING_IDENTITY` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `APPLE_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `APPLE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
-| `APPLE_TEAM_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
+| `KS_MAC_CERT_P12_BASE64` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `KS_MAC_CERT_PASSWORD` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_CERTIFICATE` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_CERTIFICATE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_SIGNING_IDENTITY` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
+| `APPLE_TEAM_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | `publish` of `tauri-app-release-publish.yml` (via `mac-sign`, single post-build approval), or the app's own Mac build job (legacy callers) |
 | `KS_APPS_DISPATCH_TOKEN` | ks-utility, kotlin, tauri, rust-native | when hands-free tagging is on, or the site should refresh at once after a release | `production` | In ks-utility: `notify` of `notify-apps.yml`, so the apps move to a new tag at once and not on their daily run. In an app: `push-tags` of `merge-to-prod.yml` (KS-Suite's template) |
 | `KS_SITE_DISPATCH_TOKEN` | kotlin, tauri, rust-native | when the site should refresh at once after a release | `organization` (public repositories) | In an app: `publish` of `kotlin-app-release.yml` and of `tauri-app-release-publish.yml`, to tell the site (`Contents: Read and write` on `kslabs-apps/kslabs-apps.github.io` only) |
 | `DEV_KEYSTORE_BASE64` | kotlin | required | none (the repository) | `android` (a DEV build). In a production rehearsal also `android`, `draft`, `verify-release` and `verify-android`, for the key that encrypts the files between them |
@@ -417,7 +420,40 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 - **The caller passes `secrets: inherit`,** and names no production secret. GitHub lets only a job inside the called workflow declare the environment, not the job that calls; the environment is the one of the caller's repository, and its secret reaches the called job only when the caller passes secrets on. `inherit` works because the apps and ks-utility are in one organization.
 - **Only a production run enters the environment.** A job that a DEV build also runs has `environment: ${{ <production run> && 'production' || '' }}`; with the empty name it waits for no approval and sees no production secret.
 - **A missing secret stops a production run by name,** before anything is drafted, signed, or published (Kotlin: at the start of `publish`, checking `KEYSTORE_*` and `KS_UPDATE_KEY`; Tauri: at the start of `publish`, checking `KS_UPDATE_KEY`). It is never replaced by a DEV key or left out.
-- **Tauri single post-build approval migration:** `tauri-app-release-approve.yml` keeps `environment: production` for compatibility with current callers that still call it before building. To get the same single post-build approval as Kotlin apps, a Tauri caller should build unsigned (no `environment: production` on build jobs), drop the call to `tauri-app-release-approve.yml`, and rely solely on `publish` in `tauri-app-release-publish.yml` (`environment: production`), which verifies `KS_UPDATE_KEY` before drafting/publishing.
+- **Single post-build approval for Kotlin and Tauri/Rust-native apps (zero extra `publish` environment):**
+  - **Kotlin (`kotlin-app-release.yml`):** already has **1** `environment: production` job (`publish`) and zero pre-build `approve` job. Build, test, self-test, and size checks run without production signing secrets.
+  - **Tauri / Rust-native (`tauri-app-release-publish.yml`):** `tauri-app-release-approve.yml` keeps `environment: production` (with a `::notice::` migration message) for backward compatibility with callers that still invoke it. To switch to **1 post-build approval click**, drop the call to `tauri-app-release-approve.yml`, build unsigned with no `environment: production` on build jobs, and pass `mac-sign` (plus optional `unsigned-digests` and `mac-sign-mode`) to `tauri-app-release-publish.yml`. Inside `publish` (`environment: production`, on `mac-runner` or `macos-15` for `all`/`mac`), the workflow checks `unsigned-digests`, runs `mac-sign` in the app's checkout (`working-directory: app`, with `KS_RELEASE_DIR` and `KS_FILES_DIR` pointing at the downloaded release files and with no `GH_TOKEN` or `KS_UPDATE_KEY`), cleans up `scripts/mac/remove-keychain.sh` (`if: always()`), recomputes `SHA256SUMS`, attests newly signed files, uploads with `--clobber`, re-verifies the draft, signs `SHA256SUMS.sig` with `KS_UPDATE_KEY`, publishes, verifies the published API, records the download baseline, and notifies the site.
+  - **No extra `publish` environment is needed** — every signing secret (`KEYSTORE_*`, `KS_UPDATE_KEY`, `KS_MAC_CERT_*`, `APPLE_*`) remains solely in `environment: production`.
+  - **Rollout note:** callers pinning `@release` do not receive these changes until `origin/release` advances (requires separate owner approval).
+
+```yaml
+  # Tauri / Rust-native caller example (1 post-build approval click):
+  mac:
+    needs: version
+    if: needs.version.outputs.platform == 'all' || needs.version.outputs.platform == 'mac'
+    # No environment: production here — builds unsigned and emits its SHA-256 digest.
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    # ... uploads unsigned .dmg as an artifact
+
+  publish:
+    needs: [version, mac, windows]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    permissions: { contents: write, id-token: write, attestations: write }
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-publish.yml@release
+    secrets: inherit
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      version: ${{ needs.version.outputs.version }}
+      platform: ${{ needs.version.outputs.platform }}
+      rehearsal: ${{ needs.version.outputs.rehearsal }}
+      files: ...
+      title: ...
+      notes: ...
+      mac-sign: sh scripts/mac/sign-release.sh "$KS_FILES_DIR"
+      mac-sign-mode: ks-cert # or "apple", or ""
+      unsigned-digests: ${{ needs.mac.outputs.sha256 }}
+```
 - **Nothing is handed on.** Build jobs emit only SHA-256 digests of their outputs; `publish` verifies the downloaded bytes match those digests exactly before signing or publishing.
 - **An unprotected environment stops every production run,** a release and a rehearsal, Kotlin and Tauri, before anything waits for an approval or reads a secret (`typescript/tools/environment-check.mjs`, in the first job). `production` must exist, have a required reviewer, and be limited to chosen branches and tags, each of them one of `main` and the release tag patterns above; "all branches" and "protected branches only" both fail, and so do rules that cannot be read. The error says what is wrong. `scripts/sync-prod-secrets.sh` of KS-Suite repairs it. The check reads with the job's own token; on a public repository anyone may read these rules. Not yet run on GitHub with a workflow's token.
 - **A hands-free release (D53) is off.** A production run may pass without a required reviewer only when both hold; with a reviewer nothing here is read.

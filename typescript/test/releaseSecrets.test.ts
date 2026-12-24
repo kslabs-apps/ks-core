@@ -40,8 +40,8 @@ test("the list of secrets is the workflows' own, and well formed", () => {
     assert.match(s.description, /^\S[^\n]+\.$/, s.name);
   }
   const used = new Set(names.flatMap((n) => [...code(workflow(n)).matchAll(/secrets\.([A-Z]\w+)/g)].map((m) => m[1])));
-  // The Mac certificates are read by a Tauri app's own build job.
-  assert.deepEqual([...used].sort(), listed.filter((n: string) => !/^(APPLE|KS_MAC_CERT)_/.test(n)).sort());
+  // All listed secrets (including Mac signing secrets used by Tauri publish's mac-sign path) are referenced.
+  assert.deepEqual([...used].sort(), listed.sort());
   // Ordinary: DEV keys and build inputs. Org: site dispatch token. Everything else (including KS_UPDATE_KEY): production.
   const expectedEnv = (name: string) =>
     /^(DEV_|TMDB_)/.test(name) ? "" : name === "KS_SITE_DISPATCH_TOKEN" ? "organization" : "production";
@@ -471,4 +471,145 @@ test("1c: ks-tools digest is computed in version/draft and verified before runni
   spawnSync("cp", ["-R", bundleDir, missDir]);
   spawnSync("rm", [join(missDir, "sub/b.txt")]);
   assert.equal(check(missDir, digest).status, 1, "missing file fails");
+});
+
+test("w2b: Kotlin and Tauri publish support single post-build approval with mac-sign inside environment: production", () => {
+  // Kotlin: already 1 environment: production job (publish), 0 approve jobs.
+  const kotlin = jobs("kotlin-app-release.yml");
+  assert.deepEqual([...kotlin].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id), ["publish"]);
+  assert.equal(kotlin.has("approve"), false);
+
+  // Tauri publish: 1 environment: production job (publish), backward-compatible optional mac-sign inputs.
+  const tRaw = workflow("tauri-app-release-publish.yml");
+  const tJobs = jobs("tauri-app-release-publish.yml");
+  assert.deepEqual([...tJobs].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id), ["publish"]);
+  assert.deepEqual(workflowSecretProblems("tauri-app-release-publish.yml", tRaw), []);
+
+  for (const input of ["mac-sign", "unsigned-digests", "mac-sign-mode"]) {
+    assert.match(tRaw, new RegExp(`\\n      ${input}:\\n[\\s\\S]{0,400}?type: string\\n        default: ""\\n`), input);
+  }
+  const macSecrets = [
+    "KS_MAC_CERT_P12_BASE64",
+    "KS_MAC_CERT_PASSWORD",
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+  ];
+  for (const s of macSecrets) {
+    assert.match(tRaw, new RegExp(`\\n      ${s}:\\n        required: false\\n`), `workflow_call.secrets declares ${s}`);
+  }
+
+  const pub = tJobs.get("publish")!;
+  assert.match(
+    pub,
+    /\n    runs-on: \$\{\{ \(inputs\.mac-sign != '' && inputs\.platform != 'windows' && inputs\.platform != 'chrome'\) && \(inputs\.mac-runner \|\| 'macos-15'\) \|\| 'ubuntu-24\.04' \}\}\n/,
+  );
+  assert.match(pub, /\n    environment: production\n/);
+  assert.match(pub, /permissions:\n      contents: write\n      id-token: write\n      attestations: write\n/);
+
+  // Every Mac signing secret and KS_UPDATE_KEY is read ONLY inside publish (environment: production).
+  for (const [id, text] of tJobs) {
+    if (id === "publish") continue;
+    for (const s of [...macSecrets, "KS_UPDATE_KEY"]) {
+      assert.doesNotMatch(text, new RegExp(`secrets\\.${s}\\b`), `${id} must not read ${s}`);
+    }
+  }
+
+  // Ordering & isolation inside publish.
+  const idx = (s: string) => pub.indexOf(s);
+  const iCheck = idx("- name: Check required production secrets");
+  const iMacCheck = idx("- name: Check macOS signing secrets");
+  const iUnchanged = idx("- name: The draft still holds the verified files");
+  const iVerifyUnsigned = idx("- name: Verify unsigned artifact digests");
+  const iMacSign = idx("- name: Sign macOS artifacts");
+  const iRemoveKeychain = idx("- name: Remove macOS signing keychain");
+  const iRehash = idx("- name: Recompute SHA256SUMS after macOS signing");
+  const iAttest = idx("- name: Build provenance for newly signed files");
+  const iUpload = idx("- name: Upload signed assets to the draft release");
+  const iVerifySigned = idx("- name: Verify draft holds newly signed files");
+  const iSignSums = idx("- name: Sign SHA256SUMS");
+  assert.ok(iCheck > 0 && iMacCheck > iCheck && iUnchanged > iMacCheck);
+  assert.ok(iVerifyUnsigned > iUnchanged && iMacSign > iVerifyUnsigned);
+  assert.ok(iRemoveKeychain > iMacSign && iRehash > iRemoveKeychain);
+  assert.ok(iAttest > iRehash && iUpload > iAttest && iVerifySigned > iUpload && iSignSums > iVerifySigned);
+
+  // mac-sign step holds no GH_TOKEN or KS_UPDATE_KEY; keychain cleanup is always() and checks scripts/mac/remove-keychain.sh.
+  const macSignStep = pub.slice(iMacSign, iRemoveKeychain);
+  for (const s of macSecrets) assert.match(macSignStep, new RegExp(`${s}: \\$\\{\\{ secrets\\.${s} \\}\\}`), s);
+  assert.doesNotMatch(macSignStep, /GH_TOKEN|github\.token|KS_UPDATE_KEY/);
+
+  const removeStep = pub.slice(iRemoveKeychain, iRehash);
+  assert.match(removeStep, /if: always\(\)/);
+  assert.match(removeStep, /scripts\/mac\/remove-keychain\.sh/);
+
+  // Checkout uses persist-credentials: false and production-commit ref.
+  assert.match(pub, /uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n[\s\S]{0,200}?ref: \$\{\{ inputs\.production-commit \}\}\n[\s\S]{0,120}?persist-credentials: false\n/);
+  // Upload uses --clobber.
+  assert.match(pub.slice(iUpload, iVerifySigned), /--clobber/);
+  // macOS shasum fallback in unsigned-digests and mac-rehash.
+  assert.match(pub.slice(iVerifyUnsigned, iMacSign), /shasum -a 256/);
+  assert.match(pub.slice(iRehash, iAttest), /shasum -a 256/);
+
+  // Backward-compatible approve workflow keeps environment: production and emits migration notice.
+  const approve = workflow("tauri-app-release-approve.yml");
+  assert.deepEqual([...jobs("tauri-app-release-approve.yml")].filter(([, j]) => /\n    environment:/.test(j)).map(([id]) => id), ["approve"]);
+  assert.match(approve, /::notice::.*mac-sign.*tauri-app-release-publish\.yml/);
+});
+
+test("w2b: unsigned-digests and mac-rehash scripts verify digests and detect tampered/changed files", shell, () => {
+  const tRaw = workflow("tauri-app-release-publish.yml");
+  const digestScript = script(tRaw, "unsigned-digests");
+  const rehashScript = script(tRaw, "mac-rehash");
+  assert.ok(digestScript.length > 0, "unsigned-digests script markers present");
+  assert.ok(rehashScript.length > 0, "mac-rehash script markers present");
+
+  const dir = temp();
+  const filesDir = join(dir, "release/files");
+  const metaDir = join(dir, "release/meta");
+  spawnSync("mkdir", ["-p", filesDir, metaDir]);
+  writeFileSync(join(filesDir, "app-v1.0.0-macos-arm64.dmg"), "unsigned-dmg");
+  writeFileSync(join(filesDir, "app-v1.0.0-windows-x64-setup.exe"), "unsigned-exe");
+
+  const hasher = spawnSync("bash", ["-c", "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi", "--", join(filesDir, "app-v1.0.0-macos-arm64.dmg")], { encoding: "utf8" });
+  const dmgSha = hasher.stdout.trim().split(/\s+/)[0];
+  const exeHasher = spawnSync("bash", ["-c", "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi", "--", join(filesDir, "app-v1.0.0-windows-x64-setup.exe")], { encoding: "utf8" });
+  const exeSha = exeHasher.stdout.trim().split(/\s+/)[0];
+  writeFileSync(join(metaDir, "SHA256SUMS"), `${dmgSha}  app-v1.0.0-macos-arm64.dmg\n${exeSha}  app-v1.0.0-windows-x64-setup.exe\n`);
+
+  const runIn = (body: string, extraEnv: Record<string, string>) => {
+    const out = join(dir, "out");
+    writeFileSync(out, "");
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", body], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_OUTPUT: out, ...extraEnv } });
+    return { status: r.status, out: r.stdout + r.stderr, ghOut: readFileSync(out, "utf8") };
+  };
+
+  // Valid newline, semicolon, and space-separated entries.
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha}  app-v1.0.0-macos-arm64.dmg\n${exeSha}  app-v1.0.0-windows-x64-setup.exe\n` }).status, 0);
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha} app-v1.0.0-macos-arm64.dmg;${exeSha} app-v1.0.0-windows-x64-setup.exe` }).status, 0);
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha} app-v1.0.0-macos-arm64.dmg ${exeSha} app-v1.0.0-windows-x64-setup.exe` }).status, 0);
+
+  // Invalid cases.
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: "" }).status, 1, "empty fails");
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha}` }).status, 1, "odd token count fails");
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${"0".repeat(64)}  app-v1.0.0-macos-arm64.dmg` }).status, 1, "wrong digest fails");
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha}  ../escape.dmg` }).status, 1, "path traversal fails");
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha}  missing.dmg` }).status, 1, "missing file fails");
+  assert.equal(runIn(digestScript, { KS_UNSIGNED_DIGESTS: `${dmgSha}  app-v1.0.0-macos-arm64.dmg\n${dmgSha}  app-v1.0.0-macos-arm64.dmg` }).status, 1, "duplicate file fails");
+
+  // Rehash detects 0 changed when untouched, 1 changed when dmg signed, and rejects unexpected file.
+  const none = runIn(rehashScript, {});
+  assert.equal(none.status, 0, none.out);
+  assert.match(none.ghOut, /^changed=0$/m);
+
+  writeFileSync(join(filesDir, "app-v1.0.0-macos-arm64.dmg"), "signed-dmg");
+  const one = runIn(rehashScript, {});
+  assert.equal(one.status, 0, one.out);
+  assert.match(one.ghOut, /^changed=1$/m);
+  assert.equal(readFileSync(join(dir, "signed-files/app-v1.0.0-macos-arm64.dmg"), "utf8"), "signed-dmg");
+
+  writeFileSync(join(filesDir, "extra.dmg"), "sneaky");
+  assert.equal(runIn(rehashScript, {}).status, 1, "unexpected extra file rejected");
 });

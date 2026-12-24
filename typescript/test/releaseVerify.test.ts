@@ -371,8 +371,8 @@ test("both release workflows: zero publish env, production signing/update secret
   const tauri = jobs("tauri-app-release-publish.yml");
   assert.match(tauri.get("draft")!, /gh release create .*--draft /);
   assert.match(tauri.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
-  assert.match(tauri.get("publish")!, /release-meta/, "tauri publish downloads only tiny release-meta");
-  assert.doesNotMatch(tauri.get("publish")!, /release-files/, "tauri publish never downloads full release-files");
+  assert.match(tauri.get("publish")!, /if: inputs\.mac-sign == '' \|\| inputs\.platform == 'windows' \|\| inputs\.platform == 'chrome'\n\s+with:\n\s+name: [^\n]*release-meta/, "legacy tauri publish downloads only tiny release-meta");
+  assert.match(tauri.get("publish")!, /if: inputs\.mac-sign != '' && inputs\.platform != 'windows' && inputs\.platform != 'chrome'\n\s+with:\n\s+name: [^\n]*release-files/, "mac-sign tauri publish downloads release-files only when signing macOS in publish");
   assert.equal(tauri.has("baseline"), false, "baseline is folded into publish (no separate runner)");
 });
 
