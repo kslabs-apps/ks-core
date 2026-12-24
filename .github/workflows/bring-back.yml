@@ -1,0 +1,84 @@
+name: Bring back the last good version
+
+# Manual rollback workflow (Spec 12 §3a.4 step 1).
+# Finds the current "latest" published release (bad) and the previous non-draft, non-prerelease
+# release (last good) for kslabs-apps/<app>, flips make_latest, and dispatches a site rebuild so
+# updates.json serves the last good version again.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Repository name under kslabs-apps (lowercase letters, digits, hyphens)."
+        required: true
+        type: string
+      dry-run:
+        description: "Show what would change without modifying releases or rebuilding the site."
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+env:
+  KS_OWNER: kslabs-apps
+  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
+
+jobs:
+  bring-back:
+    name: Bring back previous good release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      repo: ${{ steps.flip.outputs.repo }}
+      good_tag: ${{ steps.flip.outputs.good_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Flip make_latest to the previous good release
+        id: flip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KS_APP: ${{ inputs.app }}
+          KS_DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if ! printf '%s' "$KS_APP" | grep -Eq '^[a-z0-9-]+$'; then
+            echo "::error::Invalid app repository name '$KS_APP': must match ^[a-z0-9-]+$."
+            exit 1
+          fi
+          node typescript/tools/bring-back.mjs --app "$KS_APP" --skip-dispatch
+
+  # KS_APPS_DISPATCH_TOKEN is read only inside environment: production and passed ONLY to this step.
+  dispatch-site:
+    name: Rebuild site updates.json
+    needs: bring-back
+    if: ${{ !inputs.dry-run && needs.bring-back.outputs.good_tag != '' }}
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Dispatch site rebuild
+        env:
+          GH_TOKEN: ${{ secrets.KS_APPS_DISPATCH_TOKEN }}
+          KS_REPO: ${{ needs.bring-back.outputs.repo }}
+          KS_GOOD_TAG: ${{ needs.bring-back.outputs.good_tag }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::KS_APPS_DISPATCH_TOKEN is not set: $KS_SITE_REPO updates on its next scheduled run."
+            exit 0
+          fi
+          gh api "repos/$KS_SITE_REPO/dispatches" \
+            -f event_type=app-released \
+            -f "client_payload[repo]=$KS_REPO" \
+            -f "client_payload[tag]=$KS_GOOD_TAG" > /dev/null
+          echo "Dispatched site rebuild for $KS_REPO $KS_GOOD_TAG."
+          echo "updates.json is online in 1-2 min; cached copies may live up to 10 min longer (max-age=600)."

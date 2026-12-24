@@ -58,7 +58,7 @@ test("the list of secrets is the workflows' own, and well formed", () => {
 test("only a job in the environment production reads a production secret, and a DEV build never enters it", () => {
   for (const name of names) {
     assert.deepEqual(workflowSecretProblems(name, workflow(name)), [], name);
-    if (name === "notify-apps.yml") continue; // a tag of this repository, or a run by hand; never a DEV build
+    if (name === "notify-apps.yml" || name === "bring-back.yml") continue; // a tag of this repository, or a run by hand; never a DEV build
     for (const [id, job] of jobs(name)) {
       const environment = /\n    environment: (.*)/.exec(job)?.[1];
       if (!environment) continue;
