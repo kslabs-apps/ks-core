@@ -18,8 +18,15 @@ internal class ExtractionSession(
     private val totalEntriesHint: Int,
     private val totalExpectedBytesHint: Long,
     coroutineContext: CoroutineContext,
+    checkDiskSpace: Boolean = false,
 ) {
-    val quota = QuotaTracker(options.security, options.cancellationToken, coroutineContext)
+    val quota = QuotaTracker(
+        security = options.security,
+        cancellationToken = options.cancellationToken,
+        coroutineContext = coroutineContext,
+        diskSpaceTarget = if (checkDiskSpace) destinationReal else null,
+        expectedTotalBytes = totalExpectedBytesHint,
+    )
     val extractedFiles = mutableListOf<Path>()
     val createdDirectories = mutableListOf<Path>()
     val skippedConflicts = mutableListOf<String>()
@@ -35,6 +42,7 @@ internal class ExtractionSession(
 
     suspend fun prepareEntry(entry: ArchiveEntry): PrepareOutcome {
         quota.checkNextEntry()?.let { return PrepareOutcome.Abort(it) }
+        quota.checkPreFlightDiskSpace()?.let { return PrepareOutcome.Abort(it) }
 
         if (entry.isSymlink || entry.isSpecialEntry) {
             val reason = if (entry.isSymlink) UnsafeEntryReason.SYMLINK else UnsafeEntryReason.SPECIAL_ENTRY
