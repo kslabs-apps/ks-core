@@ -196,6 +196,29 @@ test("after publishing: published, no pre-release, and latest only for a plain t
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "mac-v1.3.0"), []);
   assert.match(publishedProblems({ draft: true, prerelease: true }, { tag_name: "v1.1.0" }, "v1.2.0").join(), /still a draft.*pre-release.*latest release is v1\.1\.0/);
   assert.match(publishedProblems(ok, { tag_name: "mac-v1.3.0" }, "mac-v1.3.0").join(), /marked latest/);
+  // Single-platform repository (e.g. Kavach Vault android-v* only): latest is expected.
+  assert.deepEqual(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "android-v1.3.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]),
+    [],
+  );
+  // Plain or other-platform release exists: single-platform tag marked latest must still fail.
+  assert.match(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "v1.2.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]).join(),
+    /marked latest/,
+  );
+  assert.match(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "mac-v1.2.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]).join(),
+    /marked latest/,
+  );
 });
 
 test("Windows evidence is written as a table", () => {
