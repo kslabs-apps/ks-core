@@ -433,7 +433,14 @@ test("the baseline command attaches the record once", { skip: process.platform =
 test("no shared workflow downloads a release's own files, and only production runs fetch earlier ones", () => {
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
     const text = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
-    assert.doesNotMatch(text, /gh release download/, name);
+    const steps = text.split("\n      - name: ");
+    const downloadSteps = steps.filter((s) => /gh release download/.test(s));
+    if (name === "tauri-app-release-publish.yml") {
+      assert.equal(downloadSteps.length, 1, `${name}: only the build-place=own draft download step may call gh release download`);
+      assert.match(downloadSteps[0], /^Download pre-uploaded draft release \(own build\)\n        if: inputs\.build-place == 'own'\n/, name);
+    } else {
+      assert.equal(downloadSteps.length, 0, name);
+    }
     for (const step of text.split("\n      - name: ").filter((s) => /verify previous /.test(s))) {
       assert.match(step, /outputs\.prod == 'true'|inputs\.production-commit != ''|\[ -n "\$KS_MODE" \] \|\|/, `${name}: ${step.split("\n")[0]}`);
     }

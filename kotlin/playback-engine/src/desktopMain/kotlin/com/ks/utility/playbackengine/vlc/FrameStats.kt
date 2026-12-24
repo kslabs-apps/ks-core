@@ -56,17 +56,27 @@ object FrameStats {
      * With JAIPLAYER_PERF=1 and a platform video output ([NativeVideoOutput]): the same lines from
      * its counters, drawn being the frames handed to the screen (skipped ones not counted).
      */
-    fun watch(output: NativeVideoOutput) = Thread({
-        // The first frame is watched closely for the start-up time, then once a second.
-        while (output.frameCounts()[1] == 0L) Thread.sleep(5)
-        val started = ProcessHandle.current().info().startInstant().orElse(null)
-        if (started != null) System.err.println("jaiplayer-startup firstFrameMs=${java.time.Duration.between(started, java.time.Instant.now()).toMillis()}")
-        var last = output.frameCounts()
-        while (true) {
-            Thread.sleep(1000)
-            val now = output.frameCounts()
-            System.err.println("jaiplayer-perf decoded=${now[0] - last[0]} drawn=${now[1] - last[1]} skipped=${now[2] - last[2]}")
-            last = now
-        }
-    }, "frame-stats").apply { isDaemon = true }.start()
+    fun watch(output: NativeVideoOutput) {
+        if (!enabled) return
+        Thread({
+            try {
+                // The first frame is watched closely for the start-up time, then once a second.
+                while (!Thread.currentThread().isInterrupted && output.frameCounts()[1] == 0L) {
+                    Thread.sleep(25)
+                }
+                if (Thread.currentThread().isInterrupted) return@Thread
+                val started = ProcessHandle.current().info().startInstant().orElse(null)
+                if (started != null) System.err.println("jaiplayer-startup firstFrameMs=${java.time.Duration.between(started, java.time.Instant.now()).toMillis()}")
+                var last = output.frameCounts()
+                while (!Thread.currentThread().isInterrupted) {
+                    Thread.sleep(1000)
+                    val now = output.frameCounts()
+                    System.err.println("jaiplayer-perf decoded=${now[0] - last[0]} drawn=${now[1] - last[1]} skipped=${now[2] - last[2]}")
+                    last = now
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }, "frame-stats").apply { isDaemon = true }.start()
+    }
 }

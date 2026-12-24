@@ -101,6 +101,14 @@ on:
         description: "Prior production product name(s), comma-separated (e.g. KS Download Manager), so a renamed app passes the identity check against its previous release (Chrome extension, or installers not checked with verify-installer). Bundle ID and UpgradeCode still never change. Empty: none."
         type: string
         default: ""
+      build-place:
+        description: "Where desktop files are built: github (default, identical to before) or own (pre-uploaded draft release built on the owner's own computers, Spec 23 §4a)."
+        type: string
+        default: "github"
+      files-sha256:
+        description: "Optional expected SHA-256 of SHA256SUMS when build-place is own."
+        type: string
+        default: ""
     # The caller passes `secrets: inherit` (see tauri-app-release-approve.yml).
     secrets:
       # The private key of in-app updates: a secret of the environment "production" only
@@ -182,10 +190,52 @@ jobs:
           path: ${{ runner.temp }}/ks-tools-bundle/
           if-no-files-found: error
           retention-days: 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Validate build-place
+        env:
+          KS_BUILD_PLACE: ${{ inputs.build-place }}
+        run: |
+          case "$KS_BUILD_PLACE" in
+            github|own) ;;
+            *) echo "::error::build-place must be 'github' or 'own', got '$KS_BUILD_PLACE'"; exit 1 ;;
+          esac
+      - if: inputs.build-place != 'own'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
+      - name: Download pre-uploaded draft release (own build)
+        if: inputs.build-place == 'own'
+        env:
+          KS_FILES: ${{ inputs.files }}
+          KS_FILES_SHA256: ${{ inputs.files-sha256 }}
+        run: |
+          state=$(gh release view "$KS_TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          [ -n "$state" ] || { echo "::error::build-place=own requires a pre-uploaded draft release for $KS_TAG."; exit 1; }
+          [ "$state" = "true" ] || { echo "::error::$KS_TAG is already published; it is never changed."; exit 1; }
+          mkdir -p release/files release/meta
+          gh release download "$KS_TAG" --repo "$GH_REPO" --dir release/files --clobber
+          [ -f release/files/SHA256SUMS ] || { echo "::error::draft release $KS_TAG is missing SHA256SUMS."; exit 1; }
+          mv release/files/SHA256SUMS release/meta/SHA256SUMS
+          if [ -f release/files/files-sha256 ]; then
+            mv release/files/files-sha256 release/meta/files-sha256
+          fi
+          if [ -n "$KS_FILES_SHA256" ]; then
+            got=$(sha256sum release/meta/SHA256SUMS | awk '{print $1}')
+            want=$(printf '%s' "$KS_FILES_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]')
+            [ "$got" = "$want" ] || { echo "::error::SHA256SUMS digest mismatch: got $got, expected $want"; exit 1; }
+            if [ -f release/meta/files-sha256 ]; then
+              draft_digest=$(tr -d '[:space:]' < release/meta/files-sha256 | tr 'A-F' 'a-f')
+              [ "$draft_digest" = "$want" ] || { echo "::error::draft files-sha256 ($draft_digest) disagrees with input files-sha256 ($want)"; exit 1; }
+            fi
+          fi
+          for f in $KS_FILES; do
+            case "$f" in */*|.*|"") echo "::error::not a file name: $f"; exit 1 ;; esac
+            [ -f "release/files/$f" ] || { echo "::error::draft release $KS_TAG is missing expected file: $f"; exit 1; }
+          done
+          id="$(gh release view "$KS_TAG" --json databaseId --jq .databaseId)"
+          gh api "repos/$GH_REPO/releases/$id" > release/meta/release.json
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
       - name: Collect exactly the release files
+        if: inputs.build-place != 'own'
         env:
           KS_FILES: ${{ inputs.files }}
           KS_VERSION: ${{ inputs.version }}
@@ -227,7 +277,7 @@ jobs:
       # What the app's build jobs verified is, byte for byte, what is about to be drafted; nothing
       # is attested or drafted otherwise.
       - name: The installers verified by their build jobs
-        if: inputs.verified != '' || inputs.require-self-test
+        if: inputs.build-place != 'own' && (inputs.verified != '' || inputs.require-self-test)
         env:
           KS_VERIFIED: ${{ inputs.verified }}
           KS_SELF_TEST: ${{ inputs.require-self-test }}
@@ -264,7 +314,7 @@ jobs:
           SYSTEMS
           # verified-files script: end
       - name: Build provenance for every file
-        if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
+        if: inputs.build-place != 'own' && (inputs.rehearsal != 'true' || inputs.production-commit != '')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/files/*
@@ -277,6 +327,7 @@ jobs:
           KS_UTILITY: ${{ inputs.ks-utility }}
           KS_SIGNING: ${{ inputs.signing }}
           KS_BETA: ${{ inputs.beta-platforms }}
+          KS_BUILD_PLACE: ${{ inputs.build-place }}
         run: |
           for p in $KS_BETA; do
             case "$p" in mac|windows|chrome) ;; *) echo "::error::beta-platforms: unknown platform '$p' (mac, windows, chrome)."; exit 1 ;; esac
@@ -289,7 +340,12 @@ jobs:
             echo "---"
             echo "Built on ks-utility ${KS_UTILITY:-unknown}."
             printf '%s\n' "$KS_SIGNING" | sed 's/^/- /'
-            echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
+            if [ "$KS_BUILD_PLACE" = "own" ]; then
+              echo "- Mac and Windows files were built on the owner's own computers."
+              echo "- SHA256SUMS lists the SHA-256 of every file."
+            else
+              echo "- SHA256SUMS lists the SHA-256 of every file; each file also has a build-provenance attestation."
+            fi
             # release-beta script: begin
             for p in $KS_BETA; do
               [[ "$KS_PLATFORM" == all || "$KS_PLATFORM" == "$p" ]] || continue
@@ -307,8 +363,14 @@ jobs:
           path: notes.md
           if-no-files-found: error
           retention-days: 14
+      - name: Update draft release notes (own build)
+        if: inputs.build-place == 'own' && inputs.rehearsal != 'true'
+        env:
+          KS_TITLE: ${{ inputs.title }}
+        run: |
+          gh release edit "$KS_TAG" --title "$KS_TITLE" --notes-file notes.md
       - name: Create the draft release
-        if: (inputs.rehearsal != 'true' || inputs.production-commit != '')
+        if: inputs.build-place != 'own' && (inputs.rehearsal != 'true' || inputs.production-commit != '')
         env:
           KS_TITLE: ${{ inputs.title }}
           KS_COMMIT: ${{ inputs.production-commit }}
@@ -387,11 +449,13 @@ jobs:
           [ -f "$tools/typescript/tools/release-verify.mjs" ] || { echo "::error::ks-utility has no release verification."; exit 1; }
       - name: Files and SHA256SUMS
         if: ${{ !cancelled() }}
+        env:
+          KS_FILES_SHA256: ${{ inputs.files-sha256 }}
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE; }
-          verify files
+          verify files ${KS_FILES_SHA256:+--files-sha256 "$KS_FILES_SHA256"}
       - name: Attestation of every file
-        if: ${{ !cancelled() && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
+        if: ${{ !cancelled() && inputs.build-place != 'own' && (inputs.rehearsal != 'true' || inputs.production-commit != '') }}
         env:
           # The repository this workflow runs from, which is what signed.
           SIGNER: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
@@ -427,7 +491,7 @@ jobs:
   verify-mac:
     name: Verify macOS ${{ matrix.arch }}
     needs: draft
-    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && inputs.build-place != 'own' && (inputs.platform == 'all' || inputs.platform == 'mac') && !contains(inputs.verified, '.dmg;')
     strategy:
       fail-fast: false
       matrix:
@@ -514,7 +578,7 @@ jobs:
   verify-windows:
     name: Verify Windows
     needs: draft
-    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && inputs.build-place != 'own' && (inputs.platform == 'all' || inputs.platform == 'windows') && !contains(inputs.verified, '.exe;') && !contains(inputs.verified, '.msi;')
     runs-on: ${{ inputs.windows-runner || 'windows-2025' }}
     timeout-minutes: 20
     permissions:
@@ -619,8 +683,8 @@ jobs:
       github.event_name == 'push' && github.ref_type == 'tag' && inputs.rehearsal != 'true' &&
       needs.draft.result == 'success' &&
       needs.verify-release.result == 'success' &&
-      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'mac') || contains(inputs.verified, '.dmg;')))) &&
-      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && ((inputs.platform != 'all' && inputs.platform != 'windows') || contains(inputs.verified, '.exe;') || contains(inputs.verified, '.msi;'))))
+      (needs.verify-mac.result == 'success' || (needs.verify-mac.result == 'skipped' && (inputs.build-place == 'own' || (inputs.platform != 'all' && inputs.platform != 'mac') || contains(inputs.verified, '.dmg;')))) &&
+      (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && (inputs.build-place == 'own' || (inputs.platform != 'all' && inputs.platform != 'windows') || contains(inputs.verified, '.exe;') || contains(inputs.verified, '.msi;'))))
     runs-on: ubuntu-24.04
     # The owner's approval: with the environment "production" set up in the app's repository
     # (the owner as required reviewer), a verified release waits here for that click.

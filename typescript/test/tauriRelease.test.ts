@@ -251,10 +251,10 @@ test("what the build jobs verified must be the drafted bytes, for every installe
 });
 
 test("a verified installer gets no second runner, an unverified one still does, and publish waits for either", () => {
-  assert.match(publish, /if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target' && \(inputs\.platform == 'all' \|\| inputs\.platform == 'mac'\) && !contains\(inputs\.verified, '\.dmg;'\)/);
-  assert.match(publish, /if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target' && \(inputs\.platform == 'all' \|\| inputs\.platform == 'windows'\) && !contains\(inputs\.verified, '\.exe;'\) && !contains\(inputs\.verified, '\.msi;'\)/);
+  assert.match(publish, /if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target' && inputs\.build-place != 'own' && \(inputs\.platform == 'all' \|\| inputs\.platform == 'mac'\) && !contains\(inputs\.verified, '\.dmg;'\)/);
+  assert.match(publish, /if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_target' && inputs\.build-place != 'own' && \(inputs\.platform == 'all' \|\| inputs\.platform == 'windows'\) && !contains\(inputs\.verified, '\.exe;'\) && !contains\(inputs\.verified, '\.msi;'\)/);
   const gate = publish.slice(publish.indexOf("\n  publish:\n"));
-  assert.match(gate, /needs\.verify-mac\.result == 'success' \|\| \(needs\.verify-mac\.result == 'skipped' && \(\(inputs\.platform != 'all' && inputs\.platform != 'mac'\) \|\| contains\(inputs\.verified, '\.dmg;'\)\)\)/);
+  assert.match(gate, /needs\.verify-mac\.result == 'success' \|\| \(needs\.verify-mac\.result == 'skipped' && \(inputs\.build-place == 'own' \|\| \(inputs\.platform != 'all' && inputs\.platform != 'mac'\) \|\| contains\(inputs\.verified, '\.dmg;'\)\)\)/);
   // Checked before anything is attested or drafted; a caller without the new inputs is as before.
   assert.ok(publish.indexOf("# verified-files script: begin") < publish.indexOf("actions/attest-build-provenance@"));
   assert.match(publish, /\n      verified:\n[\s\S]{0,500}?default: ""\n/);
