@@ -11,10 +11,12 @@ import {
   buildStatusDescription,
   checkBudgets,
   cleanupReleasedResults,
+  defaultRecorder,
   loadAndValidateSuite,
   resolveResultsDir,
   runTestRound,
   selectCases,
+  statusStateFor,
   validateCase,
   validateSuite,
 } from "../tools/test-round.mjs";
@@ -222,8 +224,9 @@ test("incomplete core does not mark device passed; passing core records tree=<40
     // Unrun large case appears as "not run", never as pass!
     const largeEntry = partial.report.devices.mac.cases.find((c: { id: string }) => c.id === "003");
     assert.equal(largeEntry.status, "not run");
-    // Recorded status contains full 40-char tree and ONLY mac=pass (NOT windows=pass).
-    assert.equal(recordedDesc, `tree=${SAMPLE_TREE} mac=pass`);
+    // Recorded status contains full 40-char tree, mac=pass, and windows=fail (never drops failures).
+    assert.equal(recordedDesc, `tree=${SAMPLE_TREE} mac=pass windows=fail`);
+    assert.equal(statusStateFor(recordedDesc, partial.report.devices), "failure");
 
     // Zero writes inside repo directory.
     assert.deepEqual(fs.readdirSync(repo).sort(), ["scripts", "test-suite"]);
@@ -294,4 +297,44 @@ test("cleanupReleasedResults deletes exact version folder and refuses outside ro
     fs.rmSync(resultsRoot, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test("defaultRecorder posts state=success only when all ran devices pass, and state=failure with =fail when any fails", () => {
+  const calls: Array<{ cmd: string; args: string[] }> = [];
+  const exec = (cmd: string, args: string[]) => { calls.push({ cmd, args }); return ""; };
+
+  const allPass = {
+    mac: { status: "pass", coreComplete: true },
+    windows: { status: "pass", coreComplete: true },
+  };
+  const r1 = defaultRecorder({ repo: "kslabs-apps/demo", sha: SAMPLE_SHA, tree: SAMPLE_TREE, results: allPass, dryRun: false, exec });
+  assert.deepEqual(r1, { posted: true, state: "success", description: `tree=${SAMPLE_TREE} mac=pass windows=pass` });
+  assert.deepEqual(calls.at(-1), {
+    cmd: "gh",
+    args: ["api", `repos/kslabs-apps/demo/statuses/${SAMPLE_SHA}`, "-f", "state=success", "-f", "context=device-round", "-f", `description=tree=${SAMPLE_TREE} mac=pass windows=pass`],
+  });
+
+  const partial = {
+    mac: { status: "pass", coreComplete: true },
+    windows: { status: "fail", coreComplete: false },
+  };
+  const r2 = defaultRecorder({ repo: "kslabs-apps/demo", sha: SAMPLE_SHA, tree: SAMPLE_TREE, results: partial, dryRun: false, exec });
+  assert.deepEqual(r2, { posted: true, state: "failure", description: `tree=${SAMPLE_TREE} mac=pass windows=fail` });
+  assert.deepEqual(calls.at(-1), {
+    cmd: "gh",
+    args: ["api", `repos/kslabs-apps/demo/statuses/${SAMPLE_SHA}`, "-f", "state=failure", "-f", "context=device-round", "-f", `description=tree=${SAMPLE_TREE} mac=pass windows=fail`],
+  });
+
+  const allFail = {
+    mac: { status: "fail", coreComplete: false },
+    windows: { status: "fail", coreComplete: false },
+  };
+  const r3 = defaultRecorder({ repo: "kslabs-apps/demo", sha: SAMPLE_SHA, tree: SAMPLE_TREE, results: allFail, dryRun: false, exec });
+  assert.deepEqual(r3, { posted: true, state: "failure", description: `tree=${SAMPLE_TREE} mac=fail windows=fail` });
+  assert.deepEqual(calls.at(-1), {
+    cmd: "gh",
+    args: ["api", `repos/kslabs-apps/demo/statuses/${SAMPLE_SHA}`, "-f", "state=failure", "-f", "context=device-round", "-f", `description=tree=${SAMPLE_TREE} mac=fail windows=fail`],
+  });
+
+  assert.equal(calls.length, 3);
 });
