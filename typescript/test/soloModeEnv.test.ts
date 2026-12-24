@@ -168,7 +168,7 @@ test("solo mode emits notice (not error) when GitHub hides bypass_actors from to
           target: "tag",
           enforcement: "active",
           conditions: { ref_name: { include: ["refs/tags/v*"] } },
-          rules: [{ type: "deletion" }],
+          rules: [{ type: "deletion" }, { type: "update" }],
         },
       },
     }),
@@ -179,6 +179,81 @@ test("solo mode emits notice (not error) when GitHub hides bypass_actors from to
   );
   assert.deepEqual(problems, []);
   assert.ok(notes.some((n) => n.includes("bypass_actors")));
+});
+
+test("solo mode FAILS when only some release tag patterns are covered", () => {
+  const multiWanted = { name: "production", branches: ["main"], tags: ["v*.*.*", "android-v*.*.*"] };
+  const problems = environmentProblems(
+    makeApi({
+      policies: {
+        total_count: 3,
+        branch_policies: [
+          { name: "main", type: "branch" },
+          { name: "v*.*.*", type: "tag" },
+          { name: "android-v*.*.*", type: "tag" },
+        ],
+      },
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: {
+          target: "tag",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["refs/tags/v*"] } },
+          rules: [{ type: "deletion" }, { type: "update" }],
+          bypass_actors: [],
+        },
+      },
+    }),
+    false,
+    () => {},
+    multiWanted,
+    "solo",
+  );
+  assert.ok(problems.some((p) => p.includes("active tag ruleset")));
+});
+
+test("solo mode FAILS when tag ruleset has deletion without update", () => {
+  const problems = environmentProblems(
+    makeApi({
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: {
+          target: "tag",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["refs/tags/v*"] } },
+          rules: [{ type: "deletion" }],
+          bypass_actors: [],
+        },
+      },
+    }),
+    false,
+    () => {},
+    WANTED,
+    "solo",
+  );
+  assert.ok(problems.some((p) => p.includes("active tag ruleset")));
+});
+
+test("solo mode FAILS when tag ruleset uses ~ALL but excludes release tags", () => {
+  const problems = environmentProblems(
+    makeApi({
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: {
+          target: "tag",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/tags/v*"] } },
+          rules: [{ type: "deletion" }, { type: "update" }],
+          bypass_actors: [],
+        },
+      },
+    }),
+    false,
+    () => {},
+    WANTED,
+    "solo",
+  );
+  assert.ok(problems.some((p) => p.includes("active tag ruleset")));
 });
 
 test("solo mode FAILS when deployment branch policy allows an unexpected branch", () => {

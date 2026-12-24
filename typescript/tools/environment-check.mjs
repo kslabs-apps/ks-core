@@ -68,10 +68,16 @@ function patternCovers(rulePattern, wantedTag) {
   return re.test(sample);
 }
 
-function coversReleaseTags(include, wantedTags) {
+function coversReleaseTags(refName, wantedTags) {
+  const include = refName?.include;
+  const exclude = Array.isArray(refName?.exclude) ? refName.exclude : [];
   if (!Array.isArray(include) || !include.length) return false;
   const targets = Array.isArray(wantedTags) && wantedTags.length ? wantedTags : ["v*.*.*"];
-  return targets.some((tag) => include.some((pat) => patternCovers(pat, tag)));
+  return targets.every((tag) => {
+    const included = include.some((pat) => patternCovers(pat, tag));
+    const excluded = exclude.some((pat) => patternCovers(pat, tag));
+    return included && !excluded;
+  });
 }
 
 /**
@@ -131,8 +137,8 @@ export function soloProblems(get, branch, note = () => {}, wantedTags = WANTED.t
       unreadableRulesets.push(`tag ruleset ${rs.id} is missing conditions.ref_name.include or rules`);
       continue;
     }
-    const protectsTags = rules.some((r) => r.type === "deletion" || r.type === "update" || r.type === "non_fast_forward");
-    if (protectsTags && coversReleaseTags(include, wantedTags)) {
+    const protectsTags = rules.some((r) => r.type === "deletion") && rules.some((r) => r.type === "update");
+    if (protectsTags && coversReleaseTags(detail.conditions?.ref_name, wantedTags)) {
       hasTagRule = true;
     }
   }
