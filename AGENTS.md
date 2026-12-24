@@ -35,6 +35,6 @@ Full policy lives in [`specs/rules.md`](specs/rules.md). Top 5:
 3. **Standard-library only (named exceptions only):** No new third-party dependency without owner approval. No network or analytics except the approved playback engine and updater exceptions (`specs/dependencies.md`).
 4. **Clean-room media code (`kotlin/media-core`):** Write only from free public specifications recorded in `SOURCES.md`; never open FFmpeg, libav, libVLC, or Media3 extractor source.
 5. **Tags & release branch:** Merge to `main` by PR (D53: no `dev`). Never tag while tests fail, never move a pushed tag, and only cut tags with explicit owner approval (`scripts/cut-release.mjs` moves `release`).
-6. **Testing & round limit (D80):** Every bug found in real use or testing gets a small, fast test that shows it, then the fix. The test stays in the suite for good. If it can't be automated, add a short check to the device round. A test round, and the whole suite, takes 20 minutes at most.
+6. **Testing & round limit (D80):** Every bug gets a test that stays, automatic or on a real device, see section 5 of the main KS-Suite `AGENTS.md` (D80). The full suite, both together, ends within 30 minutes; one device round within 20.
 
 Never read generated files: `build/`, `.gradle/`, `target/`, `node_modules/`, `graphify-out/graph.json`.
