@@ -61,7 +61,6 @@
   "common.appUpdate.openedWindows": "इंस्टॉलर शुरू हो रहा है। ऐप अब बंद होगा ताकि उसे बदला जा सके।",
   "common.appUpdate.installing": "अपडेट इंस्टॉल हो रहा है। {app} बंद होकर फिर खुलेगा। यदि macOS कहे कि वह ऐप की जांच नहीं कर सकता, तो “Done” चुनें (“Move to Trash” नहीं), फिर System Settings → Privacy & Security में “Open Anyway” पर क्लिक करें।",
   "common.appUpdate.refused": "इस अपडेट की जांच पूरी नहीं हुई, इसलिए कुछ भी इंस्टॉल नहीं किया गया।",
-  "common.appUpdate.unsigned": "यह अपडेट साइन नहीं किया गया है, इसलिए कुछ भी इंस्टॉल नहीं किया गया।",
   "common.appUpdate.openedAndroid": "सिस्टम का इंस्टॉलर खुल गया है। ऐप अपडेट करने के लिए उसके स्टेप पूरे करें।",
   "common.appUpdate.allowInstall": "अपडेट इंस्टॉल करने के लिए सिस्टम सेटिंग्स में इस ऐप को अनजान ऐप इंस्टॉल करने की इजाज़त दें, फिर से कोशिश करें।",
   "common.appUpdate.allowInstallButton": "सिस्टम सेटिंग्स खोलें",

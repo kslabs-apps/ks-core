@@ -61,7 +61,6 @@
   "common.appUpdate.openedWindows": "The installer is starting. The app now closes so it can be replaced.",
   "common.appUpdate.installing": "Installing the update. {app} will close and open again. If macOS says it cannot check the app, choose Done (not Move to Trash), then click Open Anyway in System Settings → Privacy & Security.",
   "common.appUpdate.refused": "This update could not be verified, so nothing was installed.",
-  "common.appUpdate.unsigned": "This update is not signed, so nothing was installed.",
   "common.appUpdate.openedAndroid": "The system installer is open. Follow its steps to update the app.",
   "common.appUpdate.allowInstall": "To install the update, allow this app to install unknown apps in the system settings, then try again.",
   "common.appUpdate.allowInstallButton": "Open system settings",
