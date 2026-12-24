@@ -45,7 +45,6 @@ okf_version: "0.2"
 * [Pre-built LGPL FFmpeg archives](prebuilt-ffmpeg.md) - How ks-core builds, hashes, attests, and publishes pinned LGPL FFmpeg archives for Griha Hub and Garuda Downloader.
 * [Log](log.md) - Dated log of changes to ks-utility specifications.
 * [Log archive](archive/log-archive.md) - Earlier specification log entries archived out of `log.md`.
-* [Issues archive](archive/issues-archive.md) - Earlier issues archived out of `issues.md`.
 
 # Plans
 
