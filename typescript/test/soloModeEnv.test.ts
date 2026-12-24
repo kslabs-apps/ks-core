@@ -17,8 +17,14 @@ function makeApi({
   branchRules = [{ type: "required_status_checks", ruleset_id: 10, parameters: { required_status_checks: [{ context: "ci-pass" }] } }],
   rulesets = [{ id: 10, target: "branch" }, { id: 20, target: "tag" }],
   rulesetDetails = {
-    10: { target: "branch", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
-    20: { target: "tag", rules: [{ type: "deletion" }, { type: "update" }], bypass_actors: [] },
+    10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+    20: {
+      target: "tag",
+      enforcement: "active",
+      conditions: { ref_name: { include: ["refs/tags/v*"] } },
+      rules: [{ type: "deletion" }, { type: "update" }],
+      bypass_actors: [],
+    },
   },
 } = {}) {
   return (path: string) => {
@@ -47,7 +53,7 @@ function makeApi({
 
 const WANTED = { name: "production", branches: ["main"], tags: ["v*.*.*"] };
 
-test("solo mode PASSES with no reviewer when ci-pass, tag rules, and branch/tag policies are valid", () => {
+test("solo mode PASSES with no reviewer when ci-pass, active matching tag ruleset, and policies are valid", () => {
   const notes: string[] = [];
   const problems = environmentProblems(makeApi(), false, (n) => notes.push(n), WANTED, "solo");
   assert.deepEqual(problems, []);
@@ -73,16 +79,97 @@ test("solo mode FAILS when no tag ruleset protects release tags", () => {
     WANTED,
     "solo",
   );
-  assert.ok(problems.some((p) => p.includes("tag ruleset")));
+  assert.ok(problems.some((p) => p.includes("active tag ruleset")));
 });
 
-test("solo mode emits notice (not error) when GitHub hides bypass_actors from token", () => {
+test("solo mode FAILS when tag ruleset is disabled or evaluate", () => {
+  for (const enforcement of ["disabled", "evaluate"]) {
+    const problems = environmentProblems(
+      makeApi({
+        rulesetDetails: {
+          10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+          20: {
+            target: "tag",
+            enforcement,
+            conditions: { ref_name: { include: ["refs/tags/v*"] } },
+            rules: [{ type: "deletion" }, { type: "update" }],
+            bypass_actors: [],
+          },
+        },
+      }),
+      false,
+      () => {},
+      WANTED,
+      "solo",
+    );
+    assert.ok(problems.some((p) => p.includes("active tag ruleset")), `expected failure for ${enforcement}`);
+  }
+});
+
+test("solo mode FAILS when tag ruleset does not cover release tag patterns", () => {
+  const problems = environmentProblems(
+    makeApi({
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: {
+          target: "tag",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["refs/tags/unrelated-*"] } },
+          rules: [{ type: "deletion" }, { type: "update" }],
+          bypass_actors: [],
+        },
+      },
+    }),
+    false,
+    () => {},
+    WANTED,
+    "solo",
+  );
+  assert.ok(problems.some((p) => p.includes("active tag ruleset")));
+});
+
+test("solo mode FAILS when tag ruleset details are unreadable or missing fields", () => {
+  const httpErr = environmentProblems(
+    makeApi({
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: new Error("HTTP 403"),
+      },
+    }),
+    false,
+    () => {},
+    WANTED,
+    "solo",
+  );
+  assert.ok(httpErr.some((p) => p.includes("cannot be read")));
+
+  const missingFields = environmentProblems(
+    makeApi({
+      rulesetDetails: {
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }], bypass_actors: [] },
+        20: { target: "tag", enforcement: "active" },
+      },
+    }),
+    false,
+    () => {},
+    WANTED,
+    "solo",
+  );
+  assert.ok(missingFields.some((p) => p.includes("missing conditions.ref_name.include")));
+});
+
+test("solo mode emits notice (not error) when GitHub hides bypass_actors from token on active matching tag ruleset", () => {
   const notes: string[] = [];
   const problems = environmentProblems(
     makeApi({
       rulesetDetails: {
-        10: { target: "branch", rules: [{ type: "required_status_checks" }] }, // no bypass_actors
-        20: { target: "tag", rules: [{ type: "deletion" }] }, // no bypass_actors
+        10: { target: "branch", enforcement: "active", rules: [{ type: "required_status_checks" }] },
+        20: {
+          target: "tag",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["refs/tags/v*"] } },
+          rules: [{ type: "deletion" }],
+        },
       },
     }),
     false,

@@ -60,13 +60,29 @@ function hasCiPassCheck(rules) {
   );
 }
 
+function patternCovers(rulePattern, wantedTag) {
+  const pat = String(rulePattern).replace(/^refs\/tags\//, "");
+  if (pat === "~ALL" || pat === "*" || pat === wantedTag) return true;
+  const sample = wantedTag.replace(/\*/g, "1");
+  const re = new RegExp("^" + pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+  return re.test(sample);
+}
+
+function coversReleaseTags(include, wantedTags) {
+  if (!Array.isArray(include) || !include.length) return false;
+  const targets = Array.isArray(wantedTags) && wantedTags.length ? wantedTags : ["v*.*.*"];
+  return targets.some((tag) => include.some((pat) => patternCovers(pat, tag)));
+}
+
 /**
  * Checks required when KS_RELEASE_MODE === "solo" and production has no required reviewer:
  * - `branch` must require the `ci-pass` status check.
- * - Release tags must be protected by a tag ruleset (deletion or update/non_fast_forward rule).
- * - If GitHub hides `bypass_actors` from this token, emit a notice instead of failing.
+ * - Release tags must be protected by an active tag ruleset (`enforcement === "active"`) whose
+ *   `conditions.ref_name.include` covers the release tag pattern(s) and includes deletion or update.
+ * - Unreadable ruleset details (HTTP error or missing fields) are treated as not proven (FAIL).
+ * - If GitHub hides `bypass_actors` from this token on a readable ruleset, emit a notice instead of failing.
  */
-export function soloProblems(get, branch, note = () => {}) {
+export function soloProblems(get, branch, note = () => {}, wantedTags = WANTED.tags) {
   const problems = [];
   let branchRules = [];
   try {
@@ -89,31 +105,43 @@ export function soloProblems(get, branch, note = () => {}) {
   }
 
   let hasTagRule = false;
+  const unreadableRulesets = [];
   for (const rs of rulesets) {
     let detail;
     try {
       detail = get(`rulesets/${rs.id}`);
     } catch (e) {
-      note(`GitHub hid bypass_actors / details for ruleset ${rs.id} from this token (${e.message}).`);
-      if (rs.target === "tag") hasTagRule = true;
+      if (rs.target === "tag") unreadableRulesets.push(unreadable(`tag ruleset ${rs.id}`, e));
+      else note(`GitHub hid details for non-tag ruleset ${rs.id} from this token (${e.message}).`);
       continue;
     }
-    if (!Array.isArray(detail?.bypass_actors)) {
+    if (!detail || typeof detail !== "object") {
+      if (rs.target === "tag") unreadableRulesets.push(`tag ruleset ${rs.id} details are missing or unreadable`);
+      continue;
+    }
+    if (!Array.isArray(detail.bypass_actors)) {
       note(`GitHub hid bypass_actors for ruleset ${rs.id} from this token; continuing in solo mode.`);
     }
-    const target = detail?.target ?? rs.target;
-    if (target === "tag") {
-      const rules = Array.isArray(detail?.rules) ? detail.rules : [];
-      if (rules.some((r) => r.type === "deletion" || r.type === "update" || r.type === "non_fast_forward")) {
-        hasTagRule = true;
-      }
+    const target = detail.target ?? rs.target;
+    if (target !== "tag") continue;
+    if (detail.enforcement !== "active") continue;
+    const include = detail.conditions?.ref_name?.include;
+    const rules = detail.rules;
+    if (!Array.isArray(include) || !Array.isArray(rules)) {
+      unreadableRulesets.push(`tag ruleset ${rs.id} is missing conditions.ref_name.include or rules`);
+      continue;
+    }
+    const protectsTags = rules.some((r) => r.type === "deletion" || r.type === "update" || r.type === "non_fast_forward");
+    if (protectsTags && coversReleaseTags(include, wantedTags)) {
+      hasTagRule = true;
     }
   }
   if (!hasTagRule) {
-    problems.push("no tag ruleset protects release tags against deletion or update");
+    if (unreadableRulesets.length) problems.push(...unreadableRulesets);
+    else problems.push("no active tag ruleset covers release tags against deletion or update");
   }
   if (!problems.length) {
-    note(`Solo mode active (KS_RELEASE_MODE=solo): no manual reviewer required because ${branch} requires "ci-pass" and tag rules protect release tags.`);
+    note(`Solo mode active (KS_RELEASE_MODE=solo): no manual reviewer required because ${branch} requires "ci-pass" and active tag rules protect release tags.`);
   }
   return problems;
 }
@@ -131,7 +159,7 @@ export function environmentProblems(get, handsFree = false, note = () => {}, wan
   const solo = releaseMode === "solo";
   if (!reviewed && solo) {
     const [branch] = wanted.branches;
-    const open = soloProblems(get, branch, note);
+    const open = soloProblems(get, branch, note, wanted.tags);
     problems.push(...open.map((p) => `it has no required reviewer in solo mode (KS_RELEASE_MODE=solo), but ${p}`));
   } else if (!reviewed && !handsFree) {
     problems.push("it has no required reviewer, so nothing waits for the owner's approval");
