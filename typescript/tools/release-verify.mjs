@@ -73,10 +73,10 @@ export function parseSums(text) {
   return sums;
 }
 
-/** The files in `dir/files` against `dir/meta/SHA256SUMS` (the SHA256SUMS file itself aside). */
+/** The files in `dir/files` against `dir/meta/SHA256SUMS` (ignoring SHA256SUMS, SHA256SUMS.sig, and files-sha256). */
 export function sumProblems(dir) {
   const sums = parseSums(readFileSync(join(dir, "meta", "SHA256SUMS"), "utf8"));
-  const files = readdirSync(join(dir, "files")).filter((f) => f !== "SHA256SUMS");
+  const files = readdirSync(join(dir, "files")).filter((f) => f !== "SHA256SUMS" && f !== "SHA256SUMS.sig" && f !== "files-sha256");
   const problems = [];
   if (sums.size === 0) problems.push("SHA256SUMS lists no file");
   for (const f of files) {
@@ -87,12 +87,22 @@ export function sumProblems(dir) {
   return problems;
 }
 
+/** Verifies the SHA-256 of `dir/meta/SHA256SUMS` against an expected `files-sha256` digest. */
+export function filesSha256Problems(dir, expectedHex) {
+  const want = (expectedHex ?? "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(want)) return [`invalid files-sha256 digest: ${expectedHex}`];
+  const got = createHash("sha256").update(readFileSync(join(dir, "meta", "SHA256SUMS"))).digest("hex");
+  return got === want ? [] : [`SHA256SUMS digest mismatch: got ${got}, expected ${want}`];
+}
+
 const SIGNATURE = "SHA256SUMS.sig";
+const FILES_SHA256 = "files-sha256";
 
 /**
  * A release's assets (GitHub's JSON) against the verified SHA256SUMS: nothing added, removed or
  * changed. The one file publishing may add is SHA256SUMS.sig, the update signature; where this
- * job made it (`signatureText`), the release must hold exactly that.
+ * job made it (`signatureText`), the release must hold exactly that. A pre-uploaded own-computer
+ * draft may also carry `files-sha256`.
  */
 export function assetProblems(release, sumsText, signatureText = null) {
   const want = parseSums(sumsText);
@@ -103,6 +113,7 @@ export function assetProblems(release, sumsText, signatureText = null) {
   for (const a of release.assets ?? []) {
     seen.add(a.name);
     if (a.name === SIGNATURE && signatureText === null) continue;
+    if (a.name === FILES_SHA256) continue;
     if (!want.has(a.name)) problems.push(`the release has an unverified file: ${a.name}`);
     else if (a.digest !== `sha256:${want.get(a.name)}`) problems.push(`${a.name} in the release is not the verified file (${a.digest ?? "no digest"})`);
   }
@@ -748,6 +759,11 @@ export async function command(name, o) {
 
   if (name === "files") {
     problems.push(...sumProblems(o.dir));
+    if (o["files-sha256"] !== undefined) {
+      problems.push(...filesSha256Problems(o.dir, o["files-sha256"]));
+    } else if (existsSync(meta(FILES_SHA256))) {
+      problems.push(...filesSha256Problems(o.dir, readFileSync(meta(FILES_SHA256), "utf8")));
+    }
     if (existsSync(meta("release.json"))) {
       const release = json(meta("release.json"));
       if (!release.draft) problems.push("the release is not a draft");

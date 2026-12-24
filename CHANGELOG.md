@@ -4,6 +4,43 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-25
+
+### Added
+
+- **Own-computer release tooling (Spec 23 §4a):**
+  - `scripts/windows-build-setup.ps1`: idempotent Windows build-machine verification script checking Git, Git Bash, Node, Rust/Cargo, CMake, VS Build Tools 2022, WiX 3.14 + `WIX`, MSYS2, Android SDK + `ANDROID_HOME`, Eclipse Temurin JDK 17 + `JAVA_HOME`, Developer Mode symlinks, free disk space (>= 20 GB), and power/AC status (no Windows Defender changes).
+  - `typescript/tools/release-build.mjs`: local build helper for Tauri/GPUI apps with preflight refusals (dirty tree, unpushed commit, battery, < 20 GB free), D45 clean `git archive` + isolated Cargo/download caches, Mac certificate SHA-256 comparison against the installed app before signing, `SHA256SUMS` + `files-sha256` generation, draft release upload, `checkReferencedWorkflows()` verifying all `referenced_workflows` resolve to the same commit SHA, and `--dry-run` self-check.
+  - `build-place` (`github` | `own`, default `github`) and `files-sha256` inputs in `tauri-app-release-publish.yml` and `--files-sha256` verification in `release-verify.mjs` so pre-uploaded draft releases built on the owner's computers are verified against `SHA256SUMS` + `files-sha256`, signed with `KS_UPDATE_KEY` on GitHub Linux, published with accurate release notes (no GitHub build-provenance claim for own-computer files), and refreshed on the site.
+- **Shared release cycle and test runner (`#31`, `#32`, `#33`, `#35`, `#36`, `#37`, `#38`):**
+  - `release-proofs.yml`, `check-release-proofs.mjs`, and programmatic-only `record-device-round.mjs` (Spec 12 §3e, Spec 19).
+  - `KS_RELEASE_MODE=solo` support in `environment-check.mjs` plus dry-run-default `solo-mode-switch.mjs`.
+  - `bring-back.yml` and `bring-back.mjs` for rolling back `latest` to a lower semver release.
+  - `test-round.mjs` Spec 19 test-suite runner with D80 budget validation, per-commit result folders, and accurate failure status reporting.
+  - Pre-built LGPL FFmpeg workflow, profiles manifest, and spec (`#17`, `#22`).
+  - `actionlint` v1.7.12 check in `ci.yml` (`#19`).
+
+### Changed
+
+- **Site refresh verification (`#39`, D95):** `kotlin-app-release.yml`, `tauri-app-release-publish.yml`, and `bring-back.yml` dispatch with organization secret `KS_SITE_DISPATCH_TOKEN` and poll `updates.json` for up to 5 minutes (`KS_SITE_WAIT_SECONDS=300`), warning without failing the release on timeout or missing token.
+- **Runner capacity retry (`#39`, Spec 12 §3f):** raised `retry-dropped.yml` retry limit to 6 (`run_attempt < 7`) with exact runner-capacity annotation matching and added `shared/retry-dropped-caller.yml`.
+- **Synced `origin/main` fixes (`#15`, `#19`, `#20`, `#21`):** isolated release runner caches and conflict guards in `release-verify.mjs`, removed `runner.temp` from job-level `env`, added off-thread open-timeout watchdog in `VlcPlayerEngine`, and rejected the legacy `ks-utility` repository name in `suite-check.mjs` workflow `uses:`.
+
+### Fixed
+
+- **Restored `FrameStats.kt` and `FrameStatsTest.kt` from `v0.35.0`:** keeps the early return when `FrameStats` is disabled and 25 ms interrupt-aware polling with zero regression against `v0.35.0`.
+- **Single-platform `latest` handling (`#35`):** `release-verify.mjs` accepts platform-tagged releases marked `latest` when a repository ships only that platform.
+
+## [0.35.0] - 2026-12-23
+
+### Added
+
+- **D78 hybrid runner controls and platform-only `latest` check (`#13`):** added `windows-runner` input and non-PR guards to `kotlin-app-release.yml` and `tauri-app-release-publish.yml`, scoped `suite-check.mjs` `pull_request_target` rejection to the `on:` trigger block, and allowed platform-tagged releases to be marked `latest` when no plain `v*` release exists.
+
+### Fixed
+
+- **`FrameStats.watch` idle wait (`#13`):** return early without spawning the polling thread when `FrameStats.enabled` is false and use 25 ms interrupt-aware polling (`FrameStatsTest.kt`).
+
 ## [0.34.3] - 2026-12-22
 
 ### Fixed
