@@ -1,0 +1,88 @@
+name: Release proofs (shared)
+
+# Fast release proof gate (Spec 12 §§3a & 3b). Callable by both Kotlin and Rust apps:
+#
+#   proofs:
+#     needs: version
+#     uses: kslabs-apps/ks-core/.github/workflows/release-proofs.yml@release
+#     with:
+#       platforms: "mac windows"
+#       variant: ${{ needs.version.outputs.variant }}
+#       target-sha: ${{ needs.version.outputs.production-commit || github.sha }}
+#
+# Verifies with zero secrets that `ci-pass` and `device-round` already succeeded for the
+# commit's full 40-char tree (surviving squash/rebase merges and docs-only follow-up commits).
+# DEV builds pass immediately with a notice.
+
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: "Exact platforms this release publishes (space- or comma-separated from: android, google-tv, mac, windows, chrome)."
+        type: string
+        required: true
+      variant:
+        description: "Build variant: dev (skips production proofs with a notice) or prod."
+        type: string
+        required: true
+      target-sha:
+        description: "Target commit SHA (defaults to github.sha)."
+        type: string
+        default: ""
+      ci-workflow:
+        description: "CI workflow file name to check for ci-pass."
+        type: string
+        default: "ci.yml"
+      node-version:
+        description: "Node version for running the proof check script."
+        type: string
+        default: "26"
+
+env:
+  KS_UTILITY_REPO: kslabs-apps/ks-core
+
+permissions:
+  contents: read
+  actions: read
+  statuses: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  proofs:
+    name: Check release proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+    steps:
+      - name: DEV build needs no production proofs
+        if: inputs.variant == 'dev'
+        run: 'echo "::notice::DEV build: skipping production ci-pass and device-round proofs."'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.variant != 'dev'
+        with:
+          ref: ${{ inputs.target-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.variant != 'dev'
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Fetch ks-core proof tool
+        if: inputs.variant != 'dev'
+        run: git clone -q --depth 1 --branch release -c advice.detachedHead=false "https://github.com/$KS_UTILITY_REPO.git" "$RUNNER_TEMP/ks-core-proofs"
+      - name: Check ci-pass and device-round proofs
+        if: inputs.variant != 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          KS_VARIANT: ${{ inputs.variant }}
+          KS_PLATFORMS: ${{ inputs.platforms }}
+          KS_TARGET_SHA: ${{ inputs.target-sha || github.sha }}
+          KS_CI_WORKFLOW: ${{ inputs.ci-workflow }}
+        run: node "$RUNNER_TEMP/ks-core-proofs/typescript/tools/check-release-proofs.mjs"

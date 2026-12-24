@@ -190,40 +190,35 @@ test("renamed-from allows declared prior product names and rejects invalid ones"
   assert.equal(cli("--renamed-from").status, 2);
 });
 
-test("after publishing: published, no pre-release, and latest only for a plain tag (or platform-only repo)", () => {
+test("after publishing: published, no pre-release, and latest only for a plain tag", () => {
   const ok = { draft: false, prerelease: false };
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "v1.2.0"), []);
   assert.deepEqual(publishedProblems(ok, { tag_name: "v1.2.0" }, "mac-v1.3.0"), []);
   assert.match(publishedProblems({ draft: true, prerelease: true }, { tag_name: "v1.1.0" }, "v1.2.0").join(), /still a draft.*pre-release.*latest release is v1\.1\.0/);
   assert.match(publishedProblems(ok, { tag_name: "mac-v1.3.0" }, "mac-v1.3.0").join(), /marked latest/);
-  assert.match(publishedProblems(ok, { tag_name: "android-v1.0.0" }, "android-v1.0.0", { hasPlainRelease: true }).join(), /marked latest/);
-  assert.deepEqual(publishedProblems(ok, { tag_name: "android-v1.0.0" }, "android-v1.0.0", { hasPlainRelease: false }), []);
-});
-
-test("published command checks whether any published plain v* release exists", async () => {
-  const bin = mkdtempSync(join(tmpdir(), "ks-gh-pub-"));
-  const state = join(bin, "state.json");
-  writeFileSync(join(bin, "gh"), `#!/usr/bin/env node
-const fs = require("node:fs");
-const s = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
-const p = process.argv[3];
-if (p.endsWith("/releases?per_page=100")) process.stdout.write(JSON.stringify(s.list));
-else if (p.endsWith("/releases/latest")) process.stdout.write(JSON.stringify(s.latest));
-else process.stdout.write(JSON.stringify(s.release));
-`, { mode: 0o755 });
-  const o = { repo: "kumasumit/ks-app", tag: "android-v1.0.0", version: "1.0.0" };
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  try {
-    writeFileSync(state, JSON.stringify({
-      list: [{ tag_name: "android-v1.0.0", draft: false, prerelease: false }, { tag_name: "v0.9.0", draft: true, prerelease: false }, { tag_name: "v0.8.0", draft: false, prerelease: true }],
-      latest: { tag_name: "android-v1.0.0" },
-      release: { tag_name: "android-v1.0.0", draft: false, prerelease: false },
-    }));
-    assert.deepEqual(await command("published", o), []);
-  } finally {
-    process.env.PATH = path;
-  }
+  // Single-platform repository (e.g. Kavach Vault android-v* only): latest is expected.
+  assert.deepEqual(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "android-v1.3.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]),
+    [],
+  );
+  // Plain or other-platform release exists: single-platform tag marked latest must still fail.
+  assert.match(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "v1.2.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]).join(),
+    /marked latest/,
+  );
+  assert.match(
+    publishedProblems(ok, { tag_name: "android-v1.4.0" }, "android-v1.4.0", [
+      { tag_name: "mac-v1.2.0", draft: false, prerelease: false },
+      { tag_name: "android-v1.4.0", draft: false, prerelease: false },
+    ]).join(),
+    /marked latest/,
+  );
 });
 
 test("Windows evidence is written as a table", () => {
@@ -308,12 +303,18 @@ test("the shared repository is named once per workflow, and the signer is the re
   }
 });
 
-test("a production rehearsal builds unsigned and enters production only at publish", () => {
+test("a production rehearsal is approved before signing, and keeps no signed file as an artifact", () => {
   const kotlin = jobs("kotlin-app-release.yml");
-  assert.doesNotMatch(kotlin.get("android")!, /\n    environment:/);
-  assert.match(kotlin.get("publish")!, /\n    environment: production\n/);
-  assert.match(kotlin.get("publish")!, /needs\.version\.outputs\.prod == 'true'/);
-  assert.match(kotlin.get("publish")!, /Delete the rehearsal draft/);
+  // Which job waits for which approval: releaseSecrets.test.ts.
+  assert.match(kotlin.get("android")!, /\n    environment: \$\{\{ needs\.version\.outputs\.prod == 'true' && 'production' \|\| '' \}\}\n/);
+  // Every job that uploads signed Android files seals them first.
+  for (const [job, dir] of [["android", "dist"], ["draft", "release/files"]]) {
+    const text = kotlin.get(job)!;
+    const seal = text.lastIndexOf(`release-seal.mjs" seal ${dir}`);
+    assert.ok(seal > 0 && seal < text.lastIndexOf("actions/upload-artifact"), `${job} seals before it uploads`);
+  }
+  assert.match(kotlin.get("draft")!, /release-seal\.mjs" open dist/);
+  assert.match(kotlin.get("verify-release")!, /release-seal\.mjs" open release\/files[\s\S]*verify files/);
 });
 
 test("sealing hides a signed file and opening gives it back", () => {
@@ -338,42 +339,44 @@ function jobs(name: string): Map<string, string> {
   return new Map(parts.map((p) => [p.slice(0, p.indexOf(":")), p]));
 }
 
-test("both release workflows: zero publish env, production signing/update secrets only in environment: production", () => {
+test("both release workflows: draft, verify read-only, approve, publish", () => {
   for (const name of ["kotlin-app-release.yml", "tauri-app-release-publish.yml"]) {
     const all = jobs(name);
+    assert.match(all.get("draft")!, /gh release create .*--draft /, name);
     for (const [job, text] of all) {
-      assert.doesNotMatch(text, /\n    environment: publish/, `${name} ${job}: no publish environment`);
-      assert.equal(/\n    environment: production/.test(text), job === "publish", `${name} ${job}: only publish uses environment: production`);
+      assert.equal(/gh release create/.test(text), job === "draft", `${name} ${job}: only the draft job creates a release`);
+      assert.equal(/\n    environment: production/.test(text), job === "publish" || job === "approve", `${name} ${job}: approval before the build and at publish`);
       if (job.startsWith("verify-")) {
         assert.doesNotMatch(text, /: write\b/, `${name} ${job} is read-only`);
+        assert.match(all.get("publish")!, new RegExp(`needs\\.${job}\\.result == 'success'`), `${name}: publish waits for ${job}`);
         // The step that runs the app has no token.
         for (const step of text.split("\n      - ")) if (/verify start/.test(step)) assert.doesNotMatch(step, /GH_TOKEN|github\.token/, `${name} ${job}`);
       }
     }
-    const publish = all.get("publish")!.replace('gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber', "").replace('gh release upload "$TAG" release/meta/SHA256SUMS.sig --clobber', "");
-    assert.doesNotMatch(publish, /upload-artifact|gradlew/, `${name}: nothing is rebuilt in publish`);
-    // The update key: only in publish (environment: production), and never in a step that also holds a token.
+    // The one file publishing adds is the update signature.
+    const publish = all.get("publish")!.replace('gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber', "");
+    assert.doesNotMatch(publish, /upload-artifact|gradlew|gh release (create|upload)/, `${name}: nothing is rebuilt or replaced`);
+    // The update key: only behind the approval, and never in a step that also holds a token.
+    let held = 0;
     for (const [job, text] of all) {
       for (const step of text.split("\n      - ")) {
         if (!step.includes("secrets.KS_UPDATE_KEY")) continue;
-        assert.equal(job, "publish", `${name} ${job} reads the update key`);
-        assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only checks/signs`);
+        held++;
+        assert.ok(job === "approve" || job === "publish", `${name} ${job} reads the update key`);
+        assert.doesNotMatch(step, /GH_TOKEN|github\.token|upload/, `${name} ${job}: the key's step only signs`);
       }
     }
-    assert.match(all.get("publish")!, /gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
+    assert.equal(held, name.startsWith("kotlin") ? 2 : 1, `${name}: the approval (Tauri: its own workflow) and the publishing step hold the key`);
+    assert.match(all.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
+    assert.match(all.get("publish")!, /release-meta/, `${name}: publish downloads only tiny release-meta`);
+    assert.doesNotMatch(all.get("publish")!, /release-files/, `${name}: publish never downloads full release-files`);
+    assert.equal(all.has("baseline"), false, `${name}: baseline is folded into publish (no separate runner)`);
     assert.match(all.get("discard")!, /gh release delete/);
-    assert.match(all.get(name.startsWith("kotlin") ? "publish" : "draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
-    assert.doesNotMatch(all.get(name.startsWith("kotlin") ? "publish" : "draft")!, /gh release create [^\n]*--target/, "a target with other workflow files is refused (HTTP 403)");
+    // A production rehearsal: its draft has its own name, is always deleted, and publishing needs a tag.
+    assert.match(all.get("draft")!, /ks-rehearsal-\$GITHUB_RUN_ID|draft_tag/);
+    assert.doesNotMatch(all.get("draft")!, /gh release create [^\n]*--target/, "a target with other workflow files is refused (HTTP 403)");
+    assert.match(all.get("publish")!, name.startsWith("kotlin") ? /outputs\.release == 'true'/ : /github\.ref_type == 'tag'/);
   }
-  const kotlin = jobs("kotlin-app-release.yml");
-  assert.match(kotlin.get("publish")!, /verify files[\s\S]*verify updater[\s\S]*Attach the signature[\s\S]*gh release edit/);
-  assert.match(kotlin.get("publish")!, /Verify artifact digests from build jobs/);
-  const tauri = jobs("tauri-app-release-publish.yml");
-  assert.match(tauri.get("draft")!, /gh release create .*--draft /);
-  assert.match(tauri.get("publish")!, /verify unchanged[\s\S]*gh release edit .*--draft=false --prerelease=false[\s\S]*verify published[\s\S]*verify baseline/);
-  assert.match(tauri.get("publish")!, /release-meta/, "tauri publish downloads only tiny release-meta");
-  assert.doesNotMatch(tauri.get("publish")!, /release-files/, "tauri publish never downloads full release-files");
-  assert.equal(tauri.has("baseline"), false, "baseline is folded into publish (no separate runner)");
 });
 
 test("the download baseline holds the counts at publishing and what the run downloaded", () => {

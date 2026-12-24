@@ -253,8 +253,7 @@ const isUtility = (root) => { try { return JSON.parse(read(join(root, "package.j
 const isWorkflow = (f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(f.replaceAll("\\", "/"));
 
 /** The secrets that exist only in the environment "production" (shared/release-secrets.json). */
-const RELEASE_SECRETS = JSON.parse(readFileSync(new URL("../../shared/release-secrets.json", import.meta.url), "utf8")).secrets;
-export const PRODUCTION_SECRETS = RELEASE_SECRETS.filter((s) => s.environment === "production").map((s) => s.name);
+export const PRODUCTION_SECRETS = JSON.parse(readFileSync(new URL("../../shared/release-secrets.json", import.meta.url), "utf8")).secrets.filter((s) => s.environment === "production").map((s) => s.name);
 
 /** What a workflow may not do with the production secrets: anyone who can push a branch can run it. */
 export function workflowSecretProblems(name, text) {
@@ -284,14 +283,12 @@ export function workflowSecretProblems(name, text) {
     const body = lines.join("\n");
     const at = lines.findIndex((l) => id && new RegExp(`^${indent}${indent}environment:`).test(l));
     const environment = at < 0 ? "" : /environment:\s*$/.test(lines[at]) ? lines.slice(at + 1).find((l) => /^\s+name:/.test(l)) ?? "" : lines[at];
-    const inProd = /(:\s*|["'])production\b(["'\s]|$)/.test(environment);
+    if (/(:\s*|["'])production\b(["'\s]|$)/.test(environment)) continue;
+    const used = PRODUCTION_SECRETS.filter((s) => new RegExp(`\\bsecrets(\\.${s}\\b|\\[\\s*["']${s}["'])`, "i").test(body));
     const where = id ? `the job ${id}` : "a place outside the jobs";
     const call = /^\s+uses:\s*\S+\.ya?ml(@|\s|$)/m.test(body) && !/^\s+steps:/m.test(body);
-    if (!inProd) {
-      const used = PRODUCTION_SECRETS.filter((s) => new RegExp(`\\bsecrets(\\.${s}\\b|\\[\\s*["']${s}["'])`, "i").test(body));
-      if (used.length) problems.push(`${name}: ${where} names ${used.join(", ")} ${call ? "for a called workflow; pass `secrets: inherit` instead, and the called job reads it from the environment" : 'without `environment: production`; a production secret is read only by a job in that environment'}`);
-      if (/\btoJSON\(\s*secrets\s*\)/i.test(body)) problems.push(`${name}: ${where} reads every secret at once (toJSON(secrets))`);
-    }
+    if (used.length) problems.push(`${name}: ${where} names ${used.join(", ")} ${call ? "for a called workflow; pass `secrets: inherit` instead, and the called job reads it from the environment" : 'without `environment: production`; a production secret is read only by a job in that environment'}`);
+    if (/\btoJSON\(\s*secrets\s*\)/i.test(body)) problems.push(`${name}: ${where} reads every secret at once (toJSON(secrets))`);
   }
   return problems;
 }

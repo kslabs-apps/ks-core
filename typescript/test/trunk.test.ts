@@ -81,7 +81,7 @@ test("a DEV build, from any branch, gets no production secret and publishes noth
   const jobs = (text: string) => text.slice(text.indexOf("\njobs:\n")).split(/\n  (?=[\w-]+:\n)/).slice(1);
   const PROD_JOBS: Record<string, RegExp> = {
     approve: /needs\.version\.outputs\.prod == 'true'/,
-    publish: /needs\.version\.outputs\.prod == 'true'|needs\.version\.outputs\.release == 'true'|github\.event_name == 'push' && github\.ref_type == 'tag'/,
+    publish: /needs\.version\.outputs\.release == 'true'|github\.event_name == 'push' && github\.ref_type == 'tag'/,
     android: /environment: \$\{\{ needs\.version\.outputs\.prod == 'true' && 'production' \|\| '' \}\}/,
   };
   let uses = 0;
