@@ -30,6 +30,7 @@ class PhoneLockRecoveryTest {
         var key: Byte? = null
         var made = 0
         var fails = false
+        var destroyFails = false
         var confirmed = false
         override fun seal(plain: ByteArray): ByteArray {
             if (fails) error("Keystore")
@@ -46,7 +47,7 @@ class PhoneLockRecoveryTest {
             return box.copyOfRange(1, box.size)
         }
         override fun destroy() {
-            if (fails) error("Keystore")
+            if (fails || destroyFails) error("Keystore")
             key = null
         }
     }
@@ -92,6 +93,34 @@ class PhoneLockRecoveryTest {
         // The old box put back opens nothing.
         store.text = box
         assertEquals(RecoveryResult.GONE, recovery().open({ error("asked") }) { error("opened") })
+    }
+
+    @Test fun switchedOffIsOffAlsoWhenItsKeyIsNotGoneYetAndTheKeyGoesAtTheNextUnlock() = runTest {
+        val r = recovery()
+        r.turnOn(secret)
+        seal.destroyFails = true
+        assertTrue(r.turnOff(), "it is off, so there is nothing to try again")
+        assertEquals(RecoveryState(on = false, null), r.state.value)
+        assertEquals(RecoveryResult.GONE, r.open({ error("asked") }) { error("opened") })
+        assertEquals(RecoveryResult.GONE, recovery().open({ error("asked") }) { error("opened") })
+        r.afterUnlock(secret)
+        assertEquals(1, seal.key?.toInt(), "still there")
+        seal.destroyFails = false
+        recovery().afterUnlock(secret)
+        assertNull(seal.key)
+        assertEquals(RecoveryState(on = false, null), recovery().state.value)
+        assertEquals(1, seal.made)
+    }
+
+    @Test fun switchingOffThatWasNotSavedSaysSo() = runTest {
+        val r = recovery()
+        r.turnOn(secret)
+        store.writeFails = true
+        assertFalse(r.turnOff())
+        assertEquals(RecoveryResult.GONE, r.open({ error("asked") }) { error("opened") }, "its key is gone all the same")
+        store.writeFails = false
+        assertTrue(r.turnOff())
+        assertFalse(recovery().state.value.on)
     }
 
     @Test fun withoutThePhonesConfirmationNothingOpens() = runTest {

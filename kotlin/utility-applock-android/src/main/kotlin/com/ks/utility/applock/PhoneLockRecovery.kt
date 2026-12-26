@@ -102,7 +102,8 @@ public class PhoneLockRecovery internal constructor(
         val record = text?.let(RecoveryRecord::parse)
         when {
             record == null -> if (phoneLock() == PhoneLock.READY) prepare(secret, RecoveryNotice.PREPARED)
-            record.box == null -> Unit
+            // Off: a key that could not be destroyed then goes now.
+            record.box == null -> runCatching { key.destroy() }
             phoneLock() == PhoneLock.NONE || key.cipherFor(record.box) is BiometricCipher.Gone -> switchOff(RecoveryNotice.PHONE_LOCK_REMOVED)
         }
     }
@@ -110,7 +111,11 @@ public class PhoneLockRecovery internal constructor(
     /** Switches it on with [secret] (the caller wipes it), only right after the app's lock was opened or set. False: not now, it is off. */
     public suspend fun turnOn(secret: ByteArray): Boolean = locked { phoneLock() == PhoneLock.READY && prepare(secret, null) }
 
-    /** Switches it off for good and destroys the key, only right after the app's lock was opened or set. False: it was not saved. */
+    /**
+     * Switches it off for good and destroys the key, only right after the app's lock was opened or set. False:
+     * it was not saved. A key that the Keystore did not destroy opens nothing without the box, and goes at the
+     * next [afterUnlock].
+     */
     public suspend fun turnOff(): Boolean = locked { switchOff(null) }
 
     public suspend fun noticeSeen(): Unit = locked {
@@ -157,8 +162,8 @@ public class PhoneLockRecovery internal constructor(
     private fun digest(content: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(content)
 
     private fun switchOff(notice: RecoveryNotice?): Boolean {
-        val destroyed = runCatching { key.destroy() }.isSuccess
-        return save(RecoveryRecord(null, notice)) && destroyed
+        runCatching { key.destroy() }
+        return save(RecoveryRecord(null, notice))
     }
 
     /** Saved and read back. */
