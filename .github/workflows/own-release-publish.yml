@@ -135,12 +135,8 @@ jobs:
         run: |
           # fetch script: begin
           [ "$KS_TAG" = "$GITHUB_REF_NAME" ] || { echo "::error::the run is for $GITHUB_REF_NAME, not $KS_TAG"; exit 1; }
-          state="$(gh release view "$KS_TAG" --repo "$KS_REPO" --json isDraft,databaseId --jq '"\(.isDraft) \(.databaseId)"')" || { echo "::error::There is no draft release $KS_TAG: upload it with release-build.mjs upload-draft, then re-run."; exit 1; }
-          [ "${state% *}" = true ] || { echo "::error::$KS_TAG is published already: nothing is changed."; exit 1; }
-          mkdir -p draft release/files release/meta
-          gh release download "$KS_TAG" --repo "$KS_REPO" --dir draft
-          gh api "repos/$KS_REPO/releases/${state#* }" > release/meta/release.json
-          gh api "repos/$KS_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
+          node ks-core/typescript/tools/release-build.mjs fetch-draft --repo "$KS_REPO" --tag "$KS_TAG" --files draft --meta release/meta
+          mkdir -p release/files
           # fetch script: end
       - name: The files are the ones we built from this tree
         id: files
@@ -275,24 +271,18 @@ jobs:
       - name: Attach the signature
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --repo "$KS_REPO" --clobber
+        run: node ks-core/typescript/tools/release-build.mjs attach-signature --repo "$KS_REPO" --meta release/meta
+      # By its number, and only if it is the one draft of the tag, holds exactly the verified files and our
+      # signature, and the tag is on the commit that was checked.
       - name: Publish the draft
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # publish script: begin
-          # A plain tag is the latest release; a platform's is not (updaters read the list).
-          latest=--latest=false
-          case "$KS_TAG" in v[0-9]*) latest=--latest ;; esac
-          notes=()
-          [ ! -s release/meta/notes.md ] || notes=(--notes-file release/meta/notes.md)
-          gh release edit "$KS_TAG" --repo "$KS_REPO" --draft=false --prerelease=false "$latest" "${notes[@]}"
-          # publish script: end
-      - name: The releases API shows it published
+        run: node ks-core/typescript/tools/release-build.mjs publish-draft --repo "$KS_REPO" --tag "$KS_TAG" --sha "$GITHUB_SHA" --meta release/meta
+      - name: It is public, with the verified files and the signature
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node ks-core/typescript/tools/release-verify.mjs published --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
+        run: node ks-core/typescript/tools/release-verify.mjs published --assets --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
       - name: Record the download baseline
         env:
           GH_TOKEN: ${{ github.token }}

@@ -58,7 +58,7 @@ The aim is a Windows build of less than 5 minutes. What helps, all without a set
 ## From the files to the release
 1. `build` leaves `dist-<commit>` and `meta-<commit>` (`SHA256SUMS`, `files-sha256`, `build-meta.json`).
 2. `record-status` writes the commit status `release-files`: the tree and the hash of the sums.
-3. `upload-draft` makes the draft release. A published one is never touched.
+3. `upload-draft` makes the draft release, in place of an earlier draft of the tag. A published one is never touched, and two drafts of one tag stop it.
 4. `check-pre-tag` says whether the device round passed for this very tree. A round is recorded only by `test-round.mjs`; this tool cannot write one.
 5. After the tag, the app's release workflow calls `own-release-publish.yml` in place of its build jobs and `tauri-app-release-publish.yml`:
 
@@ -82,12 +82,16 @@ The aim is a Windows build of less than 5 minutes. What helps, all without a set
 
 | Job | Does | May write |
 |---|---|---|
-| `verify-draft` | The draft, its sums, the status `release-files`, the updater, and the app's release notes. GitHub shows a draft only to a token that may write contents; the job has no secret | no use of it |
+| `verify-draft` | The draft (`fetch-draft`), its sums, the status `release-files`, the updater, and the app's release notes. GitHub shows a draft only to a token that may write contents; the job has no secret | no use of it |
 | `verify-windows` | Identity, install, start and uninstall on a clean Windows; optionally the app's own look (`windows-test`) | no |
-| `publish` | Environment `production`: the draft is unchanged, the update signature, publishing, the check after it, the download counts, and [the site](release-workflow.md#secrets) whenever the release is public. Runs no code of the app | the release |
+| `publish` | Environment `production`: the draft is unchanged, the update signature (`attach-signature`), publishing (`publish-draft`), the check that the public release holds exactly the verified files and our signature, the download counts, and [the site](release-workflow.md#secrets) whenever the release is public. Runs no code of the app | the release |
 | `rehearse` | With `rehearsal: true` only this job: `rehearse --at-github` and whether the site may be told. No draft, no key, nothing is published | no |
+
+**The draft is addressed by its number.** GitHub lets several drafts have the same tag, and `gh release` with a tag picks one of them. `fetch-draft` looks the tag up once, stops if there is more than one draft, and keeps the number in `release.json`; from there on nothing asks by the tag's name. Directly before publishing, `publish-draft` checks again that this is the only draft of the tag, that it holds exactly the files of `SHA256SUMS` and our signature, and that the tag exists and is on the commit the run checked. Without a tag GitHub would make one itself.
+
+**The status on the tagged commit is the last word.** Only when that commit has no `release-files` status is a parent with the same tree asked. A status on it that does not fit the draft stops the release.
 
 A draft that fails stays, so the files can be looked at; nobody else sees it.
 
 ## Not proven yet
-The tool was tested with stand-ins for cargo, SSH and the signing key, on macOS, Linux and a Windows runner. It has not built a real app yet, and not run on the real PC; `own-release-publish.yml` has not run at all. The script it came from has. An app moves to it with a DEV build first.
+The tool was tested with stand-ins for cargo, SSH and the signing key, on macOS, Linux and a Windows runner. It has not built a real app yet. On the real PC only the removal of a build folder was tried (2026-12-26, a made-up folder with junctions). `own-release-publish.yml` has not run at all: publishing by number follows GitHub's documentation and was tested with a stand-in, and only the reading half was tried against GitHub. The script it came from has. An app moves to it with a DEV build first.

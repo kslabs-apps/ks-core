@@ -4,10 +4,10 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { extractTreeSha, hasExactPlatformPass } from "./check-release-proofs.mjs";
-import { parseSums } from "./release-verify.mjs";
+import { assetProblems, parseSums } from "./release-verify.mjs";
 
 export const RELEASE_FILES_CONTEXT = "release-files";
 export const DEVICE_ROUND_CONTEXT = "device-round";
@@ -154,7 +154,7 @@ export function findSameTreeCommits(targetSha, repoDir = process.cwd(), exec = e
 
 /**
  * Mandatory check for the `release-files` commit status on `targetSha` or a same-tree parent.
- * Missing status always fails.
+ * A parent is asked only when `targetSha` has no such status. Missing status always fails.
  */
 export function evaluateReleaseFilesStatus({
   statusesBySha,
@@ -176,27 +176,16 @@ export function evaluateReleaseFilesStatus({
     const latest = list.find((s) => s && s.context === RELEASE_FILES_CONTEXT);
     if (!latest) continue;
 
-    if (sha === targetSha && latest.state !== "success") {
-      return { ok: false, reason: `${RELEASE_FILES_CONTEXT} state is "${latest.state}" on target commit ${sha}` };
-    }
-    if (latest.state !== "success") {
-      reasons.push(`state is "${latest.state}" on ${sha}`);
-      continue;
-    }
     const parsed = parseReleaseFilesDescription(latest.description);
-    if (!parsed) {
-      reasons.push(`invalid ${RELEASE_FILES_CONTEXT} description on ${sha}: "${latest.description ?? ""}"`);
-      continue;
-    }
-    if (parsed.tree !== wantTree) {
-      reasons.push(`tree=${parsed.tree} on ${sha} != target tree ${wantTree}`);
-      continue;
-    }
-    if (parsed.filesSha256 !== wantFiles) {
-      reasons.push(`files-sha256=${parsed.filesSha256} on ${sha} != draft files-sha256 ${wantFiles}`);
-      continue;
-    }
-    return { ok: true, sha, tree: parsed.tree, filesSha256: parsed.filesSha256, description: latest.description };
+    const wrong = latest.state !== "success" ? `state is "${latest.state}" on ${sha}`
+      : !parsed ? `invalid ${RELEASE_FILES_CONTEXT} description on ${sha}: "${latest.description ?? ""}"`
+      : parsed.tree !== wantTree ? `tree=${parsed.tree} on ${sha} != target tree ${wantTree}`
+      : parsed.filesSha256 !== wantFiles ? `files-sha256=${parsed.filesSha256} on ${sha} != draft files-sha256 ${wantFiles}`
+      : null;
+    if (!wrong) return { ok: true, sha, tree: parsed.tree, filesSha256: parsed.filesSha256, description: latest.description };
+    // What the commit itself says is the last word: a parent with the same tree may name an older build.
+    if (sha === targetSha) return { ok: false, reason: `${RELEASE_FILES_CONTEXT} on the target commit: ${wrong}` };
+    reasons.push(wrong);
   }
 
   return {
@@ -354,26 +343,44 @@ export function checkPreTagDeviceRound({
   return { ok: false, reason: `no ${DEVICE_ROUND_CONTEXT} commit status found for ${targetSha} (tree ${targetTree})` };
 }
 
+// ----- the draft release -----
+//
+// GitHub lets several drafts have the same tag, and a command that takes the tag picks one of them.
+// So a draft is looked for once in the list and is then addressed by its number only.
+
+/** GitHub's API through gh; `body` is sent as JSON. */
+function api(exec, args, body) {
+  try {
+    const out = String(exec("gh", ["api", ...args, ...(body === undefined ? [] : ["--input", "-"])], { encoding: "utf8", input: body === undefined ? undefined : JSON.stringify(body), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 1 << 26 }));
+    return out.trim() ? JSON.parse(out) : null;
+  } catch (e) { throw new Error(`GitHub: ${String(e.stderr || e.message).trim().split("\n")[0]}`); }
+}
+
+/** All releases, drafts too when the token may write contents. */
+const listReleases = (repo, exec) => api(exec, ["--paginate", "--slurp", `repos/${repo}/releases?per_page=100`]).flat();
+
+/** The one draft of `tag`, or null. A published release or a second draft stops it. */
+export function draftOf(releases, tag) {
+  const found = releases.filter((r) => r.tag_name === tag);
+  if (found.some((r) => !r.draft)) throw new Error(`${tag} is published already: nothing is changed`);
+  if (found.length > 1) throw new Error(`${found.length} drafts have the tag ${tag} (numbers ${found.map((r) => r.id).join(", ")}): delete all but the right one by hand, then run this again`);
+  return found[0] ?? null;
+}
+
+const releaseId = (metaDir) => {
+  const { id } = JSON.parse(readFileSync(join(metaDir, "release.json"), "utf8"));
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`release.json names no release: ${id}`);
+  return id;
+};
+
 /**
- * Uploads files + SHA256SUMS + files-sha256 to a GitHub DRAFT release.
+ * Uploads files + SHA256SUMS + files-sha256 to a GitHub DRAFT release, in place of an earlier draft.
  * Never passes `--verify-tag` because the draft is created before pushing the tag.
  * Refuses to overwrite an already-published release.
  */
 export function uploadDraftRelease({ repo, tag, title, notesFile, filesDir, metaDir, target = "", exec = execFileSync }) {
-  try {
-    const isDraft = exec("gh", ["release", "view", tag, "--repo", repo, "--json", "isDraft", "--jq", ".isDraft"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
-    if (isDraft === "false") {
-      throw new Error(`${tag} is already published on ${repo}; refusing to modify it`);
-    }
-    if (isDraft === "true") {
-      exec("gh", ["release", "delete", tag, "--repo", repo, "--yes"], { stdio: ["ignore", "pipe", "pipe"] });
-    }
-  } catch (e) {
-    if (/already published/.test(e.message)) throw e;
-  }
+  const earlier = draftOf(listReleases(repo, exec), tag);
+  if (earlier) api(exec, ["-X", "DELETE", `repos/${repo}/releases/${earlier.id}`]);
   const assets = readdirSync(filesDir)
     .filter((f) => !IGNORED_META_FILES.has(f))
     .map((f) => join(filesDir, f));
@@ -383,6 +390,69 @@ export function uploadDraftRelease({ repo, tag, title, notesFile, filesDir, meta
   args.push("--title", title, "--notes-file", notesFile, ...assets);
   exec("gh", args, { stdio: ["ignore", "pipe", "pipe"] });
   return { repo, tag, draft: true, assetCount: assets.length };
+}
+
+/** Brings the draft's files to `filesDir`, and to `metaDir` the draft (release.json) and the published releases (releases.json). */
+export function fetchDraft({ repo, tag, filesDir, metaDir, exec = execFileSync }) {
+  const releases = listReleases(repo, exec), draft = draftOf(releases, tag);
+  if (!draft) throw new Error(`there is no draft release ${tag}: upload it with release-build.mjs upload-draft, then run this again`);
+  const release = api(exec, [`repos/${repo}/releases/${draft.id}`]);
+  const names = release.assets.map((a) => a.name);
+  for (const name of names) if (!/^\w[^/\\]*$/.test(name)) throw new Error(`not a file name: ${name}`);
+  for (const dir of [filesDir, metaDir]) mkdirSync(dir, { recursive: true });
+  for (const a of release.assets) {
+    const file = openSync(join(filesDir, a.name), "w");
+    try { exec("gh", ["api", "-H", "Accept: application/octet-stream", `repos/${repo}/releases/assets/${a.id}`], { stdio: ["ignore", file, "inherit"] }); } finally { closeSync(file); }
+  }
+  writeFileSync(join(metaDir, "release.json"), JSON.stringify(release));
+  writeFileSync(join(metaDir, "releases.json"), JSON.stringify(releases.filter((r) => !r.draft)));
+  return { id: draft.id, names };
+}
+
+/** Puts SHA256SUMS.sig on the verified draft, in place of one from an earlier try. */
+export function attachSignature({ repo, metaDir, exec = execFileSync }) {
+  const id = releaseId(metaDir), name = "SHA256SUMS.sig";
+  const release = api(exec, [`repos/${repo}/releases/${id}`]);
+  if (!release.draft) throw new Error(`release ${id} is no longer a draft`);
+  for (const a of release.assets.filter((a) => a.name === name)) api(exec, ["-X", "DELETE", `repos/${repo}/releases/assets/${a.id}`]);
+  // Files go to a host of their own (GitHub's docs, "Upload a release asset"); gh sends its token there too.
+  api(exec, ["-X", "POST", "-H", "Content-Type: application/octet-stream", `https://uploads.github.com/repos/${repo}/releases/${id}/assets?name=${name}`, "--input", join(metaDir, name)]);
+  return id;
+}
+
+/** What is wrong with the tag: publishing a draft without one would make GitHub create it. */
+export function tagProblem(repo, tag, sha, exec = execFileSync) {
+  let at;
+  try { at = api(exec, [`repos/${repo}/git/ref/tags/${tag}`]).object; } catch (e) { return `the tag ${tag} could not be read (${e.message})`; }
+  // An annotated tag is an object of its own, which names the commit.
+  for (let i = 0; at.sha !== sha && at.type === "tag" && i < 5; i++) at = api(exec, [`repos/${repo}/git/tags/${at.sha}`]).object;
+  return at.sha === sha ? null : `the tag ${tag} points to ${at.sha}, not to the checked commit ${sha}`;
+}
+
+/**
+ * Publishes the verified draft: still the only one of its tag, still with exactly the verified files and
+ * our signature, and the tag on the checked commit `sha`. A plain tag becomes the latest release; a
+ * platform's does not (updaters read the list). `metaDir`/notes.md replaces the draft's notes.
+ */
+export async function publishDraft({ repo, tag, sha, metaDir, exec = execFileSync, wait = () => new Promise((done) => setTimeout(done, 5_000)) }) {
+  if (!HEX_40.test(sha ?? "")) throw new Error(`not a commit: ${sha}`);
+  const id = releaseId(metaDir), text = (f) => readFileSync(join(metaDir, f), "utf8");
+  // GitHub may need a moment until it states the digest of the new signature.
+  for (let tries = 0; ; tries++) {
+    const problems = assetProblems(api(exec, [`repos/${repo}/releases/${id}`]), text("SHA256SUMS"), text("SHA256SUMS.sig"));
+    if (!problems.length) break;
+    if (tries >= 5) throw new Error(problems.join("; "));
+    await wait();
+  }
+  const draft = draftOf(listReleases(repo, exec), tag);
+  if (draft?.id !== id) throw new Error(draft ? `the draft of ${tag} is now ${draft.id}, not the verified ${id}` : `the verified draft ${id} no longer has the tag ${tag}`);
+  const problem = tagProblem(repo, tag, sha, exec);
+  if (problem) throw new Error(problem);
+  const notes = existsSync(join(metaDir, "notes.md")) ? text("notes.md") : "";
+  // Without tag_name GitHub takes the tag off the release (as gh's own `release edit` notes).
+  const done = api(exec, ["-X", "PATCH", `repos/${repo}/releases/${id}`], { tag_name: tag, draft: false, prerelease: false, make_latest: String(/^v\d/.test(tag)), ...(notes ? { body: notes } : {}) });
+  if (done?.draft !== false || done.tag_name !== tag) throw new Error(`GitHub answered, but ${tag} (${id}) is not published`);
+  return id;
 }
 
 /**

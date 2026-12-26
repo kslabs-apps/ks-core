@@ -21,6 +21,11 @@
 //   verify-draft     --tag <tag> --files <dir> [--platform mac|windows|all] [--sha <sha>]
 //   check-workflows  --run <run.json> [--expected-sha <sha>]
 //
+// For own-release-publish.yml; the draft is found once and then addressed by its number (release.json):
+//   fetch-draft      --repo <owner/name> --tag <tag> --files <new folder> --meta <dir>
+//   attach-signature --repo <owner/name> --meta <dir with release.json and SHA256SUMS.sig>
+//   publish-draft    --repo <owner/name> --tag <tag> --sha <the checked commit> --meta <dir>
+//
 // (`worker` and `windows` are the two halves `build` starts itself.) Never prints a key or a password.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -30,7 +35,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, readAppCertSha256, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "./mac-keychain.mjs";
-import { checkPreTagDeviceRound, checkReferencedWorkflows, normalizeHex, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
+import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseSums } from "./release-verify.mjs";
 import { isSafeRemoteBuildDir, unlinkLink } from "./remove-build-folder.mjs";
 
@@ -788,7 +793,7 @@ function rehearsed(problems) {
 const NEEDS = {
   plan: ["version"], build: ["version"], rehearse: ["version"], checksums: ["files", "meta"], "record-status": ["commit", "files", "meta"],
   "check-pre-tag": ["commit", "platforms"], "upload-draft": ["tag", "title", "notes", "files", "meta"], "verify-draft": ["tag", "files"],
-  "check-workflows": ["run"], worker: ["root"], windows: ["root"], preflight: [], "warm-cache": [],
+  "check-workflows": ["run"], "fetch-draft": ["repo", "tag", "files", "meta"], "attach-signature": ["repo", "meta"], "publish-draft": ["repo", "tag", "sha", "meta"], worker: ["root"], windows: ["root"], preflight: [], "warm-cache": [],
 };
 
 async function main(argv) {
@@ -817,6 +822,15 @@ async function main(argv) {
     if (res.ok) console.log(`release-build check-workflows: OK (${res.count} workflows at ${res.sha})`);
     return res.ok ? 0 : 1;
   }
+
+  // These run no code and read no file of the app.
+  if (cmd === "fetch-draft") {
+    const { id, names } = fetchDraft({ repo: o.repo, tag: o.tag, filesDir: o.files, metaDir: o.meta });
+    console.log(`release-build fetch-draft: OK (${o.tag} is release ${id}: ${names.join(", ")})`);
+    return 0;
+  }
+  if (cmd === "attach-signature") { console.log(`release-build attach-signature: OK (release ${attachSignature({ repo: o.repo, metaDir: o.meta })})`); return 0; }
+  if (cmd === "publish-draft") { console.log(`release-build publish-draft: OK (${o.tag}, release ${await publishDraft({ repo: o.repo, tag: o.tag, sha: o.sha, metaDir: o.meta })})`); return 0; }
 
   const repoDir = resolve(typeof o["repo-dir"] === "string" ? o["repo-dir"] : ".");
   const config = loadConfig(typeof o.config === "string" ? resolve(o.config) : join(repoDir, "release-build.json"));

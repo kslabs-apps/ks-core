@@ -745,6 +745,7 @@ export function pretendRelease(dir, repo, tag) {
 
 export async function command(name, o) {
   if (!o.dir && name !== "published") throw new Error("--dir <the folder with files/ and meta/> is missing");
+  if (o.assets && (name !== "published" || !o.dir)) throw new Error("--assets is for `published` with --dir only");
   if (o.rehearse && !["published", "baseline"].includes(name)) throw new Error("--rehearse is for `published` and `baseline` only");
   const [owner, repoName] = o.repo.split("/");
   const repo = { owner, name: repoName };
@@ -873,7 +874,14 @@ export async function command(name, o) {
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
     for (let tries = 0; ; tries++) {
-      const found = publishedProblems(api(`repos/${o.repo}/releases/tags/${o.tag}`), api(`repos/${o.repo}/releases/latest`), o.tag, releases());
+      const release = api(`repos/${o.repo}/releases/tags/${o.tag}`);
+      const found = publishedProblems(release, api(`repos/${o.repo}/releases/latest`), o.tag, releases());
+      if (o.assets) {
+        // What everybody gets for this tag is the verified release, with the verified files and our signature.
+        const { id } = json(meta("release.json"));
+        if (release.id !== id) found.push(`the public release of ${o.tag} is ${release.id}, not the verified ${id}`);
+        found.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8"), readFileSync(meta(SIGNATURE), "utf8")));
+      }
       if (found.length === 0 || tries >= 5) { problems.push(...found); break; }
       await sleep(10_000);
     }
@@ -931,7 +939,7 @@ async function main(argv) {
   const o = {};
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
-    if (key === "report" || key === "clean-exit" || key === "rehearse") o[key] = true;
+    if (key === "report" || key === "clean-exit" || key === "rehearse" || key === "assets") o[key] = true;
     else {
       if (i + 1 >= rest.length) {
         console.error(`missing value for --${key}`);
@@ -942,7 +950,7 @@ async function main(argv) {
   }
   o.only = o.only?.split(",");
   if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
-    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--rehearse] [--report]");
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--rehearse] [--assets] [--report]");
     return 2;
   }
   if (o["renamed-from"] !== undefined) {
