@@ -68,7 +68,8 @@ function patternCovers(rulePattern, wantedTag) {
   return re.test(sample);
 }
 
-function coversReleaseTags(refName, wantedTags) {
+/** Whether a ruleset's `ref_name` condition covers every one of these tag patterns. */
+export function coversReleaseTags(refName, wantedTags) {
   const include = refName?.include;
   const exclude = Array.isArray(refName?.exclude) ? refName.exclude : [];
   if (!Array.isArray(include) || !include.length) return false;

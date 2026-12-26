@@ -1,0 +1,43 @@
+name: Own build
+
+# The Windows half of the releases built on our own computers (specs/own-build.md), on Windows: the
+# steps through Git Bash, the link into the kept code and what is left of it. No app is built. Only
+# for a change to the tool; the other tests run in ci.yml, on Linux.
+on:
+  pull_request:
+    paths:
+      - "typescript/tools/release-build.mjs"
+      - "typescript/tools/cargo-cache.mjs"
+      - "typescript/tools/release-files.mjs"
+      - "typescript/tools/windows-build-setup.ps1"
+      - "typescript/test/releaseBuild.test.ts"
+      - "typescript/test/own-build/**"
+      - ".github/workflows/own-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: The tool on Windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - run: node --test typescript/test/releaseBuild.test.ts
+      # The setup check changes nothing; here it only has to be readable to Windows PowerShell.
+      - name: The setup check parses
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\typescript\tools\windows-build-setup.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors | Out-String | Write-Host; exit 1 }

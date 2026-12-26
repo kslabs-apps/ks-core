@@ -90,14 +90,22 @@ jobs:
           KS_REPO: ${{ needs.bring-back.outputs.repo }}
           KS_GOOD_TAG: ${{ needs.bring-back.outputs.good_tag }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::KS_SITE_DISPATCH_TOKEN is not set (organisation secret for public repositories): $KS_SITE_REPO updates on its next scheduled run."
-            exit 0
-          fi
+          # The site has no timed update: when it is not told, a person has to start it.
+          by_hand="gh workflow run pages.yml -R $KS_SITE_REPO"
+          refused() {
+            echo "::error title=The website still offers the withdrawn version::$1. Run: $by_hand"
+            {
+              echo "## The website still offers the withdrawn version: one command is needed"
+              printf '\n%s.\n\nThe website has no timed update. Run this by hand:\n\n' "$1"
+              printf '```bash\n%s\n```\n' "$by_hand"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          [ -n "$GH_TOKEN" ] || refused "The key KS_SITE_DISPATCH_TOKEN is not set (an organization secret for public repositories)"
           gh api "repos/$KS_SITE_REPO/dispatches" \
             -f event_type=app-released \
             -f "client_payload[repo]=$KS_REPO" \
-            -f "client_payload[tag]=$KS_GOOD_TAG" > /dev/null
+            -f "client_payload[tag]=$KS_GOOD_TAG" > /dev/null || refused "$KS_SITE_REPO did not take the message; the key KS_SITE_DISPATCH_TOKEN needs that repository with \"Contents: Read and write\""
           echo "Dispatched site rebuild for $KS_REPO $KS_GOOD_TAG."
           echo "updates.json is online in 1-2 min; cached copies may live up to 10 min longer (max-age=600)."
           echo "::notice::collect-apps.mjs builds updates.json by highest semver (ignoring make_latest); align updates.json in Step 2."

@@ -219,4 +219,6 @@ test("bring-back.yml is a reusable workflow_call with KS_SITE_DISPATCH_TOKEN sco
   assert.match(yaml, /collect-apps\.mjs/);
   const envRefs = yaml.match(/secrets\.KS_SITE_DISPATCH_TOKEN/g) ?? [];
   assert.equal(envRefs.length, 1, "KS_SITE_DISPATCH_TOKEN must be passed only to the dispatch step");
+  assert.doesNotMatch(yaml, /scheduled run/, "the site has no timed update");
+  assert.match(yaml, /by_hand="gh workflow run pages\.yml -R \$KS_SITE_REPO"/);
 });

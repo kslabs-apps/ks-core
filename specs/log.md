@@ -1,5 +1,9 @@
 # 2026-12-26
 * **Update**: [App lock for Android](applock-android.md#forgot-pin) (untagged): "Forgot PIN?" through the phone's own lock, Android 11 and later (`PhoneLockRecovery`, `askPhoneLock`, `phoneLock`). No new dependency.
+* **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.
+* **Update**: [Release workflow](release-workflow.md) (untagged): "Tell the site" runs whenever the release is public, says plainly what to run by hand when it did not get through, and a production rehearsal tries it and the checks after publishing. [Issues](issues.md): fixed `KU-083` and `KU-084`.
+* **Add**: [GitHub settings of the apps](app-settings.md) (untagged): one list, `shared/app-settings.json`, and `app-settings.mjs`, which compares every app with it. [ks-suite-check](suite-check.md): the rule `ci-pass`.
+* **Update**: [ks-suite-check](suite-check.md) (untagged): in solo mode a workflow that waits for a person is refused.
 
 # 2026-12-22
 * **Add**: [Self-hosted release runners](self-hosted-runners.md) (D78, untagged): documented the `KS_RELEASE_RUNNERS` 2-track hybrid toggle, `windows-runner` input, and `pull_request` / `pull_request_target` guards in `kotlin-app-release.yml`, plus inspection status of the Tauri reusable release workflows.

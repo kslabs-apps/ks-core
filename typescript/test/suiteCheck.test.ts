@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
+import { suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -382,4 +382,38 @@ test("the no-ffmpeg setting is a boolean, and off by default", () => {
   assert.deepEqual(check(root), []);
   write(root, "ks-suite-check.json", '{"no-ffmpeg": "yes"}');
   assert.ok(check(root).some((p) => /"no-ffmpeg" is true or false/.test(p)));
+});
+
+test("in solo mode a workflow that waits for a person is refused, in any other mode nothing is asked", () => {
+  const job = (body: string) => `on: push\njobs:\n  go:\n    runs-on: ubuntu-24.04\n${body}    steps:\n      - run: "true"\n`;
+  const of = (text: string, reviewed = ["production"]) => soloWaitProblems("w.yml", text, reviewed);
+  for (const named of ["    environment: production\n", '    environment: "Production"\n', "    environment:\n      name: production\n", "    environment: { name: production, url: x }\n", "    environment: ${{ inputs.prod && 'production' || '' }}\n"]) {
+    assert.match(of(job(named)).join(), /the job go names the environment "production", which waits for a reviewer/, named);
+    assert.deepEqual(of(job(named), []), [], "without a reviewer nothing waits");
+  }
+  assert.deepEqual(of(job("    environment: pages # not production\n")), []);
+  assert.match(of(job("    environment: ${{ inputs.where }}\n")).join(), /takes its environment from \$\{\{ inputs\.where \}\}/);
+  assert.deepEqual(of(job("    environment: ${{ inputs.where }}\n"), []), []);
+  const call = (file: string) => `on: push\njobs:\n  go:\n    uses: kslabs-apps/ks-core/.github/workflows/${file}@release\n    secrets: inherit\n`;
+  for (const f of ["kotlin-app-release.yml", "tauri-app-release-approve.yml", "tauri-app-release-publish.yml", "own-release-publish.yml"]) assert.match(of(call(f)).join(), /which enters the environment "production"/, f);
+  assert.deepEqual(of(call("tauri-app-release-check.yml")), []);
+  assert.match(of("on: push\njobs:\n  ask:\n    runs-on: x\n    steps:\n      - uses: someone/manual-approval@v1\n", []).join(), /the job ask uses someone\/manual-approval, which waits for a person/);
+
+  const root = mkdtempSync(join(tmpdir(), "ks-solo-"));
+  mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(root, ".github", "workflows", "release.yml"), job("    environment: production\n"));
+  const answer = (reviewers: unknown[]) => ({ total_count: 1, environments: [{ name: "production", protection_rules: [{ type: "branch_policy" }, { type: "required_reviewers", reviewers }] }] });
+  const asked: string[] = [], notes: string[] = [];
+  const solo = (mode: string, reply: () => unknown, repo = "o/app") => soloProblems(root, { KS_RELEASE_MODE: mode, GH_REPO: repo }, { ask: (p: string) => { asked.push(p); return reply(); }, note: (n: string) => notes.push(n) });
+  assert.deepEqual(solo("", () => answer([1])), []);
+  assert.deepEqual(solo("team", () => answer([1])), []);
+  assert.deepEqual(asked, [], "any other mode asks nothing");
+  assert.equal(solo("solo", () => answer([1])).length, 1);
+  assert.deepEqual(solo("solo", () => answer([])), []);
+  assert.deepEqual(asked, Array(2).fill("repos/o/app/environments?per_page=100"));
+  assert.deepEqual(notes, []);
+  assert.deepEqual(solo("solo", () => { throw new Error("HTTP 403"); }), []);
+  assert.deepEqual(solo("solo", () => ({ total_count: 2, environments: [] })), []);
+  assert.deepEqual(solo("solo", () => answer([1]), ""), []);
+  assert.equal(notes.length, 3, "what could not be read is said");
 });

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, assertNoMacConflicts, assertNoWindowsConflicts, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, findMacConflicts, findWindowsConflicts, formatMsiLog, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, assertNoMacConflicts, assertNoWindowsConflicts, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, findMacConflicts, findWindowsConflicts, formatMsiLog, importable, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -291,8 +291,8 @@ test("a production rehearsal builds only a commit of main, never publishes and m
 });
 
 test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
-  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"];
-  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
+  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml", "own-release-publish.yml"];
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "own-release-publish.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
     const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
     assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-core", ...(publishes.includes(name) ? ["  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io"] : [])], name);
   }
@@ -703,4 +703,55 @@ test("release workflows clear shared compiler and native cache env vars", () => 
     assert.match(wf, /SCCACHE_DIR: ""/, name);
     assert.match(wf, /STREAMFLIX_FFMPEG_CACHE: ""/, name);
   }
+});
+
+// issue: KU-084
+test("the checks after publishing are rehearsed on the draft, and a missing --dir is said by name", { skip: process.platform === "win32" }, async () => {
+  const dir = folder({ "ks-app-v1.2.0.apk": "new" });
+  const draft = { ...release("ks-rehearsal-7", ["ks-app-v1.2.0.apk"]), draft: true };
+  writeFileSync(join(dir, "meta", "release.json"), JSON.stringify(draft));
+  writeFileSync(join(dir, "meta", "releases.json"), JSON.stringify([release("v1.1.0", files("1.1.0"))]));
+  const bin = mkdtempSync(join(tmpdir(), "ks-gh-")), log = join(bin, "log");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *releases/tags/*) echo '{"draft":false,"prerelease":false}';; *) echo '{"tag_name":"v1.2.0"}';; esac\n`, { mode: 0o755 });
+  writeFileSync(log, "");
+  const o = { repo: "kumasumit/ks-app", tag: "v1.2.0", version: "1.2.0" };
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    assert.deepEqual(await command("published", { ...o, dir, rehearse: true }), []);
+    assert.deepEqual(await command("baseline", { ...o, dir, rehearse: true }), []);
+    assert.equal(readFileSync(log, "utf8"), "", "GitHub is neither changed nor asked");
+    const record = JSON.parse(readFileSync(join(dir, "meta", "download-baseline.json"), "utf8"));
+    assert.deepEqual([record.tag, record.earlier.length], ["v1.2.0", 1]);
+    writeFileSync(join(dir, "meta", "release.json"), JSON.stringify({ ...draft, prerelease: true }));
+    assert.match((await command("published", { ...o, dir, rehearse: true })).join(), /pre-release/);
+    // A platform's tag must not become the latest: the real latest is asked for.
+    writeFileSync(join(dir, "meta", "release.json"), JSON.stringify(draft));
+    assert.deepEqual(await command("published", { ...o, tag: "mac-v1.2.0", dir, rehearse: true }), []);
+    assert.match(readFileSync(log, "utf8"), /^api repos\/kumasumit\/ks-app\/releases\/latest\n$/);
+    // The real check needs no folder: the own build's publish step called it without one and stopped there.
+    assert.deepEqual(await command("published", o), []);
+  } finally {
+    process.env.PATH = path;
+  }
+  await assert.rejects(command("baseline", o), /--dir .* is missing/);
+  await assert.rejects(command("files", { ...o, dir, rehearse: true }), /--rehearse is for/);
+});
+
+test("the updater is read from a copy when the tools are inside node_modules", async () => {
+  const src = fileURLToPath(new URL("../src", import.meta.url));
+  assert.match(importable(src), /typescript\/src\/appUpdate\.ts$/);
+  const home = mkdtempSync(join(tmpdir(), "ks-app-"));
+  const inside = join(home, "node_modules", "ks-utility", "typescript", "src");
+  cpSync(src, inside, { recursive: true });
+  const address = importable(inside);
+  assert.doesNotMatch(address, /node_modules/);
+  assert.equal(typeof (await import(address)).isNewerVersion, "function");
+});
+
+test("a draft from our own computers may hold the digest of its sums, and only the right one", () => {
+  const sums = `${hex("ks-app-v1.2.0.apk")}  ks-app-v1.2.0.apk\n`;
+  const draft = (digest: string) => { const r = release("v1.2.0", ["ks-app-v1.2.0.apk"]); r.assets.push({ name: "SHA256SUMS", digest: `sha256:${hex(sums)}` } as any, { name: "files-sha256", digest: `sha256:${digest}` } as any); return r; };
+  assert.deepEqual(assetProblems(draft(hex(`${hex(sums)}\n`)), sums), []);
+  assert.match(assetProblems(draft(hex("other")), sums).join(), /files-sha256 in the release is not the verified file/);
 });

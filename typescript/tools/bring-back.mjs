@@ -143,9 +143,9 @@ function defaultApi(method, path, body, token) {
 }
 
 function defaultDispatchSite({ siteRepo, repo, tag }) {
-  const token = process.env.KS_APPS_DISPATCH_TOKEN || process.env.GH_TOKEN;
+  const token = process.env.KS_SITE_DISPATCH_TOKEN || process.env.GH_TOKEN;
   if (!token) {
-    throw new Error("KS_APPS_DISPATCH_TOKEN (or GH_TOKEN) is required to dispatch a site rebuild.");
+    throw new Error("KS_SITE_DISPATCH_TOKEN (or GH_TOKEN) is required to dispatch a site rebuild.");
   }
   defaultApi(
     "POST",

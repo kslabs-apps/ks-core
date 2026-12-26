@@ -1,0 +1,335 @@
+# Checks on every push and pull request, and on a manual run (Actions > CI > Run workflow).
+# Release builds are in release.yml. The Windows installer and the unpacked extension built
+# here are kept as workflow artifacts for 14 days, for hand testing (docs/testing.md).
+# No push or pull request starts a macOS job: the Mac checks run on the developer's Mac
+# (scripts/prepush.sh and the self-test, docs/testing.md) and, in full, in every release. A
+# manual run starts them here too; the release's DEV build then skips its own (ci-passed-mac).
+# Runner images are named versions, never -latest (docs/decisions-release.md).
+# Actions are GitHub's own, pinned to a full commit SHA (version in the comment).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # A push that changes only docs starts no CI (tags are never filtered, so a release always
+    # runs; pull requests are not filtered either).
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  # The checks on macOS: a manual run only (see the top of this file).
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            triple: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    # The Tauri project lives in shared/ (CLAUDE.md, "Platform folders").
+    defaults:
+      run:
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The first part of the key changes with anything that changes how ffmpeg is built, so a
+      # cache restored by it holds a current ffmpeg; the other pinned programs are re-fetched
+      # when their pinned hash differs (sidecars.mjs).
+      - name: Bundled programs' cache key
+        id: sidecars
+        run: echo "build=$( (jq -c '[.ffmpeg, .zlib]' src-tauri/sidecars.json; cat scripts/build-ffmpeg.sh scripts/sidecars.mjs scripts/deno-notices.mjs) | shasum -a 256 | cut -c1-24)" >> "$GITHUB_OUTPUT"
+      - name: Cache bundled programs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: shared/src-tauri/binaries
+          key: sidecars-${{ matrix.triple }}-${{ steps.sidecars.outputs.build }}-${{ hashFiles('shared/src-tauri/sidecars.json') }}
+          restore-keys: sidecars-${{ matrix.triple }}-${{ steps.sidecars.outputs.build }}-
+      - run: npm ci
+      - name: Bundled programs (hash-checked; ffmpeg built from source)
+        run: node scripts/sidecars.mjs ${{ matrix.triple }}
+      - run: npm run build
+      - run: npm run test:lang
+      - run: npm run test:ui
+      - run: npm run test:dialog
+      - run: npm run test:browser
+      - run: npm run test:extension
+      - run: npm run build:extension
+      - name: Script tests
+        run: node --test scripts/test/
+      - name: Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+      # The DEV build (tauri.dev.conf.json): its own identity, and the built-in self-test.
+      - name: Rust tests and Clippy, DEV build
+        run: |
+          cargo test --locked --lib --features dev,ks-selftest --manifest-path src-tauri/Cargo.toml
+          cargo clippy --locked --all-targets --features dev,ks-selftest --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+  # ffmpeg/ffprobe for Windows, cross-built on Linux (docs/release-plan.md, section 4.1).
+  # Cached by the ffmpeg and zlib pins plus the build script, so a change to either rebuilds.
+  ffmpeg-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache key
+        id: key
+        run: echo "key=ffmpeg-windows-x86_64-$( (jq -c '[.ffmpeg, .zlib]' shared/src-tauri/sidecars.json; cat shared/scripts/build-ffmpeg.sh) | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cache the build
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ffmpeg-work/out-windows-x86_64
+          key: ${{ steps.key.outputs.key }}
+      - name: Cross-build (mingw-w64, nasm)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mingw-w64 nasm >/dev/null
+          sh shared/scripts/build-ffmpeg.sh "$PWD/ffmpeg-work" windows-x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-windows
+          path: ffmpeg-work/out-windows-x86_64/
+          if-no-files-found: error
+
+  # The same checks on Windows, plus the Windows-only tests (docs/release-plan.md, section 4).
+  # A job of its own, not a matrix row: it needs the cross-built ffmpeg, and a Windows
+  # failure must never hold up or change the macOS job.
+  check-windows:
+    needs: ffmpeg-windows
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache bundled programs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: shared/src-tauri/binaries
+          key: sidecars-x86_64-pc-windows-msvc-${{ hashFiles('shared/src-tauri/sidecars.json', 'shared/scripts/sidecars.mjs', 'shared/scripts/deno-notices.mjs') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-windows
+          path: shared/ffmpeg-windows
+      - run: npm ci
+      - name: Bundled programs (hash-checked; ffmpeg from the cross build)
+        run: node scripts/sidecars.mjs x86_64-pc-windows-msvc --ffmpeg-from ffmpeg-windows
+      - name: Bundled programs run, and ffmpeg is LGPL only
+        run: |
+          B=src-tauri/binaries
+          "$B/ffmpeg-x86_64-pc-windows-msvc.exe" -hide_banner -version | head -1
+          "$B/ffprobe-x86_64-pc-windows-msvc.exe" -hide_banner -version | head -1
+          if "$B/ffmpeg-x86_64-pc-windows-msvc.exe" -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then
+            echo "::error::ffmpeg was built with GPL or non-free parts"; exit 1
+          fi
+          "$B/deno-x86_64-pc-windows-msvc.exe" --version | head -1
+          "$B/yt-dlp/yt-dlp.exe" --version
+      - run: npm run build
+      # A production build holds nothing of the self-test (specs/self-test.md).
+      - run: node scripts/check-no-selftest.mjs dist
+      - run: npm run test:lang
+      - run: npm run test:ui
+      - run: npm run test:dialog
+      - run: npm run test:extension
+      - run: npm run build:extension
+      # The unpacked extension, to load in Chrome for testing (not a release file).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-unpacked
+          path: shared/extension/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Script tests
+        run: node --test scripts/test/
+      - name: Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # --workspace: also the Windows crate (desktop/windows), and a use of something that exists only on macOS
+      # fails here, with and without the self-test feature (it failed in ks-forge's CI once).
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+      # The DEV build (tauri.dev.conf.json): its own identity, and the built-in self-test.
+      - name: Rust tests and Clippy, DEV build
+        run: |
+          cargo test --locked --lib --features dev,ks-selftest --manifest-path src-tauri/Cargo.toml
+          cargo clippy --locked --workspace --all-targets --features dev,ks-selftest --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+  # The Windows installer, built and tested: silent install, the files, licences and
+  # programs it put there, the Chrome host registration done by its hook, then silent
+  # uninstall and what it removed (scripts/test-windows-installer.sh).
+  installer-windows:
+    needs: ffmpeg-windows
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - name: Cache Rust release build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          prefix-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache bundled programs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: shared/src-tauri/binaries
+          key: sidecars-x86_64-pc-windows-msvc-${{ hashFiles('shared/src-tauri/sidecars.json', 'shared/scripts/sidecars.mjs', 'shared/scripts/deno-notices.mjs') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-windows
+          path: shared/ffmpeg-windows
+      - run: npm ci
+      - run: node scripts/sidecars.mjs x86_64-pc-windows-msvc --ffmpeg-from ffmpeg-windows
+      - name: Build the installer
+        run: npm run tauri build -- --bundles nsis
+      - name: Install, check, uninstall
+        run: |
+          set -- src-tauri/target/release/bundle/nsis/*-setup.exe
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one installer, found: $*"; exit 1; }
+          sh scripts/test-windows-installer.sh "$1"
+      # Unsigned test build for hand testing on Windows (not a release file).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-unsigned
+          compression-level: 0
+          path: shared/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # A manual run only: its floors are set for a Mac runner (see the top of this file).
+  bench:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          prefix-key: bench
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The unthrottled floor is a machine-dependent sanity check: 500 MiB/s on the owner's
+      # Mac (bench.rs default), 100 here, since shared runners have measured 187 to 627 MiB/s.
+      # Only the floor is loosened; the speed-up, missing-count and one-connection checks are
+      # unchanged (docs/decisions-release.md, docs/benchmarks.md).
+      - name: Benchmark against the local throttled server (no internet download)
+        env:
+          KSDM_BENCH_FLOOR_MIBS: "100"
+        run: |
+          set +e
+          npm run bench 2>&1 | tee bench.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Engine benchmark (macos-15, shared runner)"
+            echo
+            grep -E '^\|' bench.log
+            echo
+            echo "**$(grep -E '^unthrottled:' bench.log || echo 'unthrottled: not measured (the run stopped earlier)')**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # Single required status check for branch protection across all CI jobs.
+  # Windows jobs (ffmpeg-windows, check-windows, installer-windows) must succeed on every event.
+  # Manual-only macOS jobs (check, bench) may be skipped on push/pull_request, but must succeed
+  # on workflow_dispatch.
+  ci-pass:
+    if: always()
+    needs: [check, ffmpeg-windows, check-windows, installer-windows, bench]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check all CI job results
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          FFMPEG_WINDOWS_RESULT: ${{ needs.ffmpeg-windows.result }}
+          CHECK_WINDOWS_RESULT: ${{ needs.check-windows.result }}
+          INSTALLER_WINDOWS_RESULT: ${{ needs.installer-windows.result }}
+          BENCH_RESULT: ${{ needs.bench.result }}
+        run: |
+          # ci-pass script: begin
+          set -euo pipefail
+          failed=0
+
+          require_success() {
+            local job="$1"
+            local result="$2"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$job' did not succeed (result: ${result:-empty})"
+              failed=1
+            fi
+          }
+
+          require_manual_mac() {
+            local job="$1"
+            local result="$2"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              require_success "$job" "$result"
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::Manual-only job '$job' had unexpected result on $EVENT_NAME (result: ${result:-empty})"
+              failed=1
+            fi
+          }
+
+          require_success "ffmpeg-windows" "$FFMPEG_WINDOWS_RESULT"
+          require_success "check-windows" "$CHECK_WINDOWS_RESULT"
+          require_success "installer-windows" "$INSTALLER_WINDOWS_RESULT"
+          require_manual_mac "check" "$CHECK_RESULT"
+          require_manual_mac "bench" "$BENCH_RESULT"
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All required CI checks passed (event: ${EVENT_NAME:-unknown})."
+          # ci-pass script: end
