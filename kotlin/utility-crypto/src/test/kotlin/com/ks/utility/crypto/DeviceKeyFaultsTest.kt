@@ -103,6 +103,7 @@ class DeviceKeyFaultsTest {
 
     @Test
     fun theEntryIsTakenBackWhenTheReferenceCannotBeWritten() {
+        // Windows notices this only when it writes, after the store was asked; the others before.
         Files.writeString(ref.parent, "a file where the folder should be")
         assertFailsWith<IOException> { DeviceMasterKey.createNew(store, ref) }
         assertTrue(store.items.isEmpty())
@@ -117,7 +118,6 @@ class DeviceKeyFaultsTest {
         }
         assertFailsWith<FileAlreadyExistsException> { DeviceMasterKey.createNew(racing, ref) }
         assertEquals("the other one", Files.readString(ref))
-        assertEquals(1, store.protects)
         assertTrue(store.items.isEmpty())
         assertEquals(emptyList(), leftovers())
     }
