@@ -332,6 +332,65 @@ export function soloProblems(root, env, { ask = (path) => JSON.parse(execFileSyn
   return files(root).filter(isWorkflow).flatMap((f) => soloWaitProblems(relative(root, f), read(f), reviewed));
 }
 
+/** One job's own setting `key` ("" when it has none), with what belongs to it on the lines below. */
+function jobSetting(lines, key) {
+  const inner = /^\s*/.exec(lines.slice(1).find((l) => l.trim()) ?? "")[0];
+  const at = lines.findIndex((l, i) => i > 0 && l.startsWith(`${inner}${key}:`));
+  if (at < 0) return "";
+  const more = lines.slice(at + 1);
+  // A list may stand under its key without a deeper indentation.
+  const end = more.findIndex((l) => l.trim() && !l.startsWith(`${inner} `) && !l.startsWith(`${inner}-`) && !/^\s*\]/.test(l));
+  return [lines[at].slice(inner.length + key.length + 1), ...more.slice(0, end < 0 ? more.length : end)].join("\n").trim();
+}
+
+/**
+ * Why a green "ci-pass" of this CI workflow would not mean that its whole CI passed, one line each.
+ * GitHub's rule for main asks for this one check (shared/app-settings.json). It counts a skipped job
+ * as passed, and waits for ever for one that never starts.
+ */
+export function ciPassProblems(name, text) {
+  const code = text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ""));
+  const { jobs } = jobsOf(code);
+  const lines = jobs.get("ci-pass");
+  if (!lines) return [`${name}: no job "ci-pass", the one check GitHub requires for main: add it with "if: always()" and "needs:" every other job`];
+  const problems = [];
+  const bad = (why) => problems.push(`${name}: the job ci-pass ${why}`);
+  if (!/^["']?(?:\$\{\{\s*)?always\(\)(?:\s*\}\})?["']?$/.test(jobSetting(lines, "if"))) bad('needs "if: always()": without it, it is skipped when another job fails, and GitHub counts a skipped job as passed');
+  const needs = new Set(jobSetting(lines, "needs").split(/[\s,[\]"']+/).filter((w) => w && w !== "-"));
+  const others = [...jobs.keys()].filter((id) => id && id !== "ci-pass");
+  const missing = others.filter((id) => !needs.has(id));
+  if (missing.length) bad(`does not need ${missing.join(", ")}, so it passes when that fails`);
+  const body = lines.join("\n");
+  const unread = /needs\.\*\.result|toJSON\(\s*needs\s*\)/i.test(body) ? [] : [...needs].filter((id) => !new RegExp(`needs(\\.${id}|\\[\\s*["']${id}["']\\s*\\])\\.result\\b`).test(body));
+  if (unread.length) bad(`does not look at the result of ${unread.join(", ")}`);
+  const shown = jobSetting(lines, "name").replace(/^["']|["']$/g, "");
+  if (shown && shown !== "ci-pass") bad(`is shown to GitHub as "${shown}": take its name out`);
+  if (jobSetting(lines, "strategy")) bad("has a strategy, so GitHub sees other names than ci-pass");
+  if (jobSetting(lines, "uses")) bad("calls another workflow, so GitHub sees another name than ci-pass");
+  if (jobSetting(lines, "continue-on-error").replace(/["']/g, "") !== "" && jobSetting(lines, "continue-on-error") !== "false") bad("has continue-on-error, so it cannot fail");
+  // It has to report on every pull request, or that one can never be merged.
+  const start = code.findIndex((l) => /^["']?on["']?:/.test(l));
+  const end = code.findIndex((l, i) => i > start && /^\S/.test(l));
+  const on = start < 0 ? [] : code.slice(start, end < 0 ? code.length : end);
+  const at = on.findIndex((l) => /\bpull_request\b(?!_)/.test(l));
+  if (at < 0) problems.push(`${name}: it does not run on pull_request, so main would wait for ci-pass for ever`);
+  else if (at > 0) {
+    const depth = /^\s*/.exec(on[at])[0].length;
+    const own = on.slice(at + 1), stop = own.findIndex((l) => l.trim() && /^\s*/.exec(l)[0].length <= depth);
+    if (own.slice(0, stop < 0 ? own.length : stop).some((l) => /^\s*paths(-ignore)?:/.test(l))) problems.push(`${name}: pull_request has a paths filter; a pull request it leaves out would wait for ci-pass for ever`);
+  }
+  return problems;
+}
+
+/** The rule above for the app at `root`. An app without a ci.yml is told so, not stopped: nothing requires a check there. */
+export function ciProblems(root, note = console.log) {
+  if (isUtility(root)) return [];
+  const name = [".github/workflows/ci.yml", ".github/workflows/ci.yaml"].find((f) => existsSync(join(root, f)));
+  if (name) return ciPassProblems(name, read(join(root, name)));
+  note("::notice::ks-suite-check: no .github/workflows/ci.yml, so no ci-pass. GitHub must not require that check for main before the app has one.");
+  return [];
+}
+
 /** What a workflow may not do with the production secrets: anyone who can push a branch can run it. */
 export function workflowSecretProblems(name, text) {
   const problems = [];
@@ -572,7 +631,7 @@ function main(argv) {
   const commit = opt("--newest-commit");
   const here = dirname(fileURLToPath(import.meta.url));
   const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
-  problems.push(...soloProblems(root, process.env));
+  problems.push(...ciProblems(root), ...soloProblems(root, process.env));
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
   console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s).` : "ks-suite-check: OK.");
   return problems.length ? 1 : 0;
