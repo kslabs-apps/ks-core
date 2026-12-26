@@ -36,13 +36,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,6 +169,8 @@ internal fun skipButtonShows(mark: PlaybackMark?, controlsShown: Boolean, faded:
  * episode buttons, errors and waiting. It draws [state] and reports what the viewer does through
  * [onEvent] (specs/playback-ui.md).
  */
+private val DefaultPlayerTheme: PlayerTheme = PlayerTheme()
+
 @Composable
 public fun PlayerScreen(
     state: PlayerUiState,
@@ -172,10 +178,34 @@ public fun PlayerScreen(
     config: PlayerConfig,
     slots: PlayerSlots,
     modifier: Modifier = Modifier,
-    theme: PlayerTheme = PlayerTheme(),
+    theme: PlayerTheme = DefaultPlayerTheme,
 ) {
     ThemedPlayer(state, onEvent, config, slots, modifier, theme)
 }
+
+/**
+ * Holds the fast-moving playback position separately from [PlayerUiState] so periodic ticks
+ * (4-5x/sec while playing) only recompose the seek bar and clock readouts — never the full
+ * player screen, transport controls, menus, or host slots.
+ */
+@Stable
+internal class PlaybackClock(initialPositionMs: Long) {
+    var positionMs: Long by mutableLongStateOf(initialPositionMs)
+        private set
+    private var lastRawMs: Long = initialPositionMs
+
+    fun update(newPositionMs: Long) {
+        if (newPositionMs != lastRawMs) {
+            lastRawMs = newPositionMs
+            positionMs = newPositionMs
+        }
+    }
+}
+
+/** Strips [PlaybackState.positionMs] so Compose equality skips subtrees that do not draw time. */
+private fun PlayerUiState.withoutPosition(): PlayerUiState =
+    if (playback.positionMs == 0L) this
+    else copy(playback = playback.copy(positionMs = 0L))
 
 /** [PlayerScreen], which can start with a list or the keys open (the tests' pictures). */
 @Composable
@@ -185,21 +215,32 @@ internal fun ThemedPlayer(
     config: PlayerConfig,
     slots: PlayerSlots,
     modifier: Modifier = Modifier,
-    theme: PlayerTheme = PlayerTheme(),
+    theme: PlayerTheme = DefaultPlayerTheme,
     initialMenu: Menu? = null,
     initialHelp: Boolean = false,
     initialEqualizer: Boolean = false,
 ) {
+    val clock = remember { PlaybackClock(state.playback.positionMs) }
+    val targetPositionMs = state.playback.positionMs
+    SideEffect {
+        clock.update(targetPositionMs)
+    }
+    val stableState = state.withoutPosition()
+    val latestState by rememberUpdatedState(state)
+    val latestOnEvent by rememberUpdatedState(onEvent)
+    val stableSend = remember { { event: PlayerEvent -> latestOnEvent(event) } }
+    val stableLatest = remember { { latestState } }
+
     CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
             if (config.rotation == null || config.formFactor != PlayerFormFactor.Phone) {
-                Player(state, onEvent, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false)
+                Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false)
             } else {
                 // Phone that turns: upright, the picture stands on top in 16:9 with the details below;
                 // sideways it fills the screen. One tree for both, so the player (its panels, its
                 // video surface) is the same one when the phone turns.
                 val window = LocalWindowInfo.current.containerSize
-                val split = window.height > window.width && !config.inPictureInPicture && state.song == null
+                val split = window.height > window.width && !config.inPictureInPicture && stableState.song == null
                 Column(modifier.fillMaxSize().background(if (split) MaterialTheme.colorScheme.background else Color.Black)) {
                     Box(
                         if (split) Modifier.fillMaxWidth().background(Color.Black).windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
@@ -210,7 +251,7 @@ internal fun ThemedPlayer(
                             if (split) Modifier.fillMaxWidth().aspectRatio(PORTRAIT_PICTURE_RATIO).consumeWindowInsets(WindowInsets.safeDrawing)
                             else Modifier.fillMaxSize(),
                         ) {
-                            Player(state, onEvent, config, slots, theme.logo, Modifier.fillMaxSize(), initialMenu, initialHelp, initialEqualizer, inline = split)
+                            Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, Modifier.fillMaxSize(), initialMenu, initialHelp, initialEqualizer, inline = split)
                         }
                     }
                     if (split) {
@@ -221,7 +262,7 @@ internal fun ThemedPlayer(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val details = slots.details
-                            if (details != null) details(state) else DefaultDetails(state)
+                            if (details != null) details(stableState) else DefaultDetails(stableState)
                         }
                     }
                 }
@@ -242,16 +283,33 @@ private fun DefaultDetails(state: PlayerUiState) {
     current?.detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
 }
 
+/** Records composition counts in tests (null in apps). */
+internal val LocalRecompositionProbe = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+@Composable
+internal inline fun recordRecomposition(name: String) {
+    LocalRecompositionProbe.current?.invoke(name)
+}
+
 @Composable
 private fun Player(
-    state: PlayerUiState, onEvent: (PlayerEvent) -> Unit, config: PlayerConfig, slots: PlayerSlots,
-    logo: (@Composable () -> Unit)?, modifier: Modifier, initialMenu: Menu?, initialHelp: Boolean, initialEqualizer: Boolean,
+    state: PlayerUiState,
+    onEvent: (PlayerEvent) -> Unit,
+    latestState: () -> PlayerUiState,
+    clock: PlaybackClock,
+    config: PlayerConfig,
+    slots: PlayerSlots,
+    logo: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    initialMenu: Menu?,
+    initialHelp: Boolean,
+    initialEqualizer: Boolean,
     /** Upright on a phone that turns: the picture is a 16:9 part of the screen, with small controls. */
     inline: Boolean = false,
 ) {
+    recordRecomposition("player")
     val playback = state.playback
     val form = config.formFactor
-    val latest by rememberUpdatedState(state)
     val send by rememberUpdatedState(onEvent)
 
     // Every interaction bumps the counter; the controls hide 3 s after the last one while playing.
@@ -316,7 +374,7 @@ private fun Player(
     PauseWhilePanelOpen(
         // The Sound panel plays on: its modes are judged by ear.
         open = config.pauseWhilePanelOpen && menu in setOf(Menu.Audio, Menu.Subtitles, Menu.Speed), question = question,
-        playback = { latest.playback }, toggle = { send(PlayerEvent.TogglePlay) },
+        playback = { latestState().playback }, toggle = { send(PlayerEvent.TogglePlay) },
     )
 
     val rootFocus = remember { FocusRequester() }
@@ -421,7 +479,7 @@ private fun Player(
             PlayerAction.Help -> help = !help
             else -> Unit
         }
-        send(eventFor(action, latest.playback, form) ?: PlayerEvent.UserInput)
+        send(eventFor(action, latestState().playback, form) ?: PlayerEvent.UserInput)
         return true
     }
 
@@ -473,7 +531,7 @@ private fun Player(
                         // Desktop: a two-finger sideways swipe seeks; the wheel or a vertical swipe changes the volume.
                         if (form == PlayerFormFactor.Desktop && config.gestures && menu == null && e.type == PointerEventType.Scroll) {
                             val delta = e.changes.first().scrollDelta
-                            scroll.handle(delta.x, delta.y, latest.playback, send)?.let { hint = it; scrollHintAt++ }
+                            scroll.handle(delta.x, delta.y, latestState().playback, send)?.let { hint = it; scrollHintAt++ }
                             e.changes.forEach { it.consume() }
                         }
                     }
@@ -481,7 +539,7 @@ private fun Player(
             }
             .then(
                 if (form == PlayerFormFactor.Phone && config.gestures && !modal) Modifier.phoneGestures(
-                    state = { latest.playback }, onEvent = { send }, brightnessNow = { brightness },
+                    state = { latestState().playback }, onEvent = { send }, brightnessNow = { brightness },
                     fill = { fill }, onFill = { fill = it }, onHint = { hint = it }, taken = { scrubbing },
                     onLevel = { levelHeld = it }, systemEdges = { systemEdges },
                 ) else Modifier,
@@ -495,8 +553,8 @@ private fun Player(
                         fastSpeedBefore?.let { send(PlayerEvent.SetSpeed(it)); fastSpeedBefore = null; hint = null }
                     },
                     onLongPress = {
-                        if (form == PlayerFormFactor.Phone && config.gestures && !scrubbing && latest.playback.isPlaying && fastSpeedBefore == null) {
-                            fastSpeedBefore = latest.playback.speed
+                        if (form == PlayerFormFactor.Phone && config.gestures && !scrubbing && latestState().playback.isPlaying && fastSpeedBefore == null) {
+                            fastSpeedBefore = latestState().playback.speed
                             send(PlayerEvent.SetSpeed(2f))
                             hint = GestureHint.Fast
                         }
@@ -567,6 +625,7 @@ private fun Player(
                     // The badge names the new state for a moment, as after a pinch.
                     fill = fill, setFill = { fill = it; hint = GestureHint.Fill(it); scrollHintAt++; poke() },
                     inline = inline,
+                    clock = clock,
                 ).Controls()
             }
         }
@@ -601,7 +660,7 @@ private fun Player(
                 } else if (skipShown) {
                     state.skippable?.let {
                         // Above the control bar while it shows.
-                        SkipButton(it, playback.positionMs, send, offerFocus, corner.padding(bottom = if (showControls) bar else 40.px))
+                        SkipButton(it, clock, send, offerFocus, corner.padding(bottom = if (showControls) bar else 40.px))
                     }
                 }
                 if (help && form == PlayerFormFactor.Desktop && !modal) KeyboardHelp(Modifier.align(Alignment.TopEnd).padding(end = 28.dp, top = 64.dp))
