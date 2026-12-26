@@ -16,6 +16,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Changed
 
+- **A desktop update without a signature is refused:** `DesktopInstaller.install` (Kotlin) and `app_update::install` (Rust) no longer hand a release without `SHA256SUMS.sig` to the system; they refuse it (`Refusal.SIGNATURE`, `common.appUpdate.refused`). Android and Google TV are not affected, and `open` still checks nothing ([app-update.md](specs/app-update.md#signed-updates)).
 - **"Tell the site" is a tool of its own (`tell-site.mjs`)** and no longer a script copied into two workflows. When the site was not told, or does not show the version, the run's summary has a heading that says so and the exact command to run by hand. The text about a scheduled run is gone: the website has no timed update since 2026-12-26. `bring-back.yml` says the same.
 
 ### Fixed

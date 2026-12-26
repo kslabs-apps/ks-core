@@ -125,18 +125,35 @@ class SignedUpdateTest {
         assertEquals(0, quits)
     }
 
+    @Test fun anUpdateWithoutASignatureIsRefusedAndNothingRuns() {
+        val dmg = file("player-v1.1.0-macos-arm64.dmg")
+        val msi = file("player-v1.1.0-windows-x64.msi")
+        val noKey = DesktopInstaller.Trust(emptyList(), ID, "1.0.0")
+        val devBuild = DesktopInstaller.Trust(trust.publicKeys, ID, "1.0.0-dev+abc1234")
+        for ((os, download) in listOf("Mac OS X" to dmg, "Windows 11" to msi)) {
+            for (t in listOf(trust, noKey, devBuild)) {
+                val refused = assertFailsWith<DesktopInstaller.RefusedException> { installer(os).install(download, sums(download), null, t, null, 1) }
+                assertEquals(Refusal.SIGNATURE, refused.reason)
+            }
+        }
+        // Without a key nothing can be proven, so a signed update is refused too.
+        val signed = assertFailsWith<DesktopInstaller.RefusedException> { installer().install(dmg, sums(dmg), sign(sums(dmg)), noKey, null, 1) }
+        assertEquals(Refusal.SIGNATURE, signed.reason)
+        assertEquals(emptyList(), commands)
+        assertEquals(0, quits)
+    }
+
     @Test fun whereItCannotReplaceTheAppTheSystemGetsTheFile() {
         val dmg = file("player-v1.1.0-macos-arm64.dmg")
         val list = sums(dmg)
-        fun handed(trust: DesktopInstaller.Trust = this.trust, signature: String? = sign(list), running: File? = null): Why {
+        fun handed(trust: DesktopInstaller.Trust = this.trust, running: File? = null): Why {
             commands.clear()
-            val result = installer().install(dmg, list, signature, trust, running, 1) as Installation.Handed
+            val result = installer().install(dmg, list, sign(list), trust, running, 1) as Installation.Handed
             assertEquals(DesktopInstaller.Opened.MAC, result.how)
             // As a download: quarantined, so Gatekeeper checks it.
             assertEquals(listOf("xattr", "open"), commands.map { it.first() })
             return result.why
         }
-        assertEquals(Why.NOT_SIGNED, handed(signature = null))
         assertEquals(Why.DEV_BUILD, handed(DesktopInstaller.Trust(trust.publicKeys, ID, "1.0.0-dev+abc1234")))
         assertEquals(Why.NOT_PACKAGED, handed())
         assertEquals(Why.TRANSLOCATED, handed(running = File("/private/var/folders/x/AppTranslocation/y/d/Player.app")))

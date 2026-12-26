@@ -1,4 +1,5 @@
 # 2026-12-26
+* **Update**: [App updates](app-update.md) (untagged): a desktop update without `SHA256SUMS.sig` is refused by `DesktopInstaller.install` and Rust `app_update::install`, instead of being handed to the system.
 * **Update**: [App updates](app-update.md) (untagged): Rust `install_before_swap`, a step of the app's own between the checks and the swap on a Mac.
 * **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.
 * **Update**: [Release workflow](release-workflow.md) (untagged): "Tell the site" runs whenever the release is public, says plainly what to run by hand when it did not get through, and a production rehearsal tries it and the checks after publishing. [Issues](issues.md): fixed `KU-083` and `KU-084`.

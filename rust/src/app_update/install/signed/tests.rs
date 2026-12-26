@@ -77,12 +77,36 @@ fn a_wrong_signature_or_file_is_refused_on_every_system() {
 }
 
 #[test]
-fn either_key_signs_and_no_signature_is_handed_to_the_system() {
+fn either_key_signs() {
     let ok = |sig: &str| pre("macos", DMG, Some(sig), &trust("1.0.0"), Some(RUNNING), &always);
     assert_eq!(ok(SIG_A).unwrap(), Precheck::Replace(PathBuf::from("/Applications/Player.app")));
     // B signs nothing here (its signature is over the same list, so it passes as the spare).
     assert_eq!(ok(SIG_B).unwrap(), Precheck::Replace(PathBuf::from("/Applications/Player.app")));
-    assert_eq!(pre("macos", DMG, None, &trust("1.0.0"), Some(RUNNING), &always).unwrap(), Precheck::Hand(Why::NotSigned));
+}
+
+#[test]
+fn an_update_without_a_signature_is_refused_and_nothing_starts() {
+    let none = Trust { public_keys: vec![], ..trust("1.0.0") };
+    for os in ["macos", "windows"] {
+        for name in [DMG, MSI] {
+            // With the keys or without any, from a release or a DEV build, packaged or not.
+            for t in [trust("1.0.0"), trust("1.0.0-dev+abc1234"), none.clone()] {
+                for exe in [Some(RUNNING), None] {
+                    assert_eq!(refusal(pre(os, name, None, &t, exe, &always)), Refusal::Signature);
+                }
+            }
+        }
+    }
+    // Through the public call too: Windows would otherwise start the installer.
+    let started = RefCell::new(Vec::<Vec<String>>::new());
+    let start = |c: &[String]| -> io::Result<()> {
+        started.borrow_mut().push(c.to_vec());
+        Ok(())
+    };
+    let ctx = Context { os: "windows", exe: None, pid: 1, start: &start };
+    let result = install_with(Path::new(MSI), "Player", &sums(MSI), None, &trust("1.0.0"), &ctx);
+    assert!(matches!(result, Err(InstallError::Refused(Refusal::Signature))), "{result:?}");
+    assert!(started.borrow().is_empty());
 }
 
 #[test]
