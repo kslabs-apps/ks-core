@@ -1,0 +1,22 @@
+{
+  "owner": "kumasumit",
+  "common": {
+    "solo": true,
+    "variables": {},
+    "main": { "name": "Protect main", "rules": ["deletion", "non_fast_forward"], "check": { "context": "ci-pass", "integration_id": 15368 } },
+    "tags": { "name": "Protect release tags", "rules": ["deletion", "update"] }
+  },
+  "apps": {
+    "kslabs-apps/agni-forge": {},
+    "kslabs-apps/dhan-khata": {},
+    "kslabs-apps/garuda-downloader": {},
+    "kslabs-apps/griha-hub": {},
+    "kslabs-apps/jaiplayer": {},
+    "kslabs-apps/karya-code": { "variables": { "KS_BUILD_PLACE": "own" } },
+    "kslabs-apps/kavach-vault": { "solo": false, "check": false, "why": "its release runs ended red after publishing" },
+    "kslabs-apps/kiran-beam": {},
+    "kslabs-apps/pachisi-ludo": {},
+    "kslabs-apps/potli-zip": {},
+    "kslabs-apps/sushma-tv": { "solo": false, "check": false, "why": "it has no ci.yml, so no ci-pass that main could require" }
+  }
+}
