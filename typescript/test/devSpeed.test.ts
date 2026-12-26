@@ -233,7 +233,7 @@ test("a release tests before it builds; a DEV build tests after its files are up
     assert.doesNotMatch(all[after].text, /continue-on-error|always\(\)|cancelled\(\)|\|\| true/, job);
   }
   // Only the notice to the site, after everything is published, may fail (releaseSecrets.test.ts).
-  assert.doesNotMatch(text.replace("      - name: Tell the site\n        continue-on-error: true\n", ""), /continue-on-error/);
+  assert.doesNotMatch(text.replace("      - name: Tell the site\n        if: always() && steps.public.outputs.yes == 'true'\n        continue-on-error: true\n", ""), /continue-on-error/);
   // The keystore is gone before a DEV build's tests run.
   const android = steps("android").map((s) => s.name);
   assert.ok(android.indexOf("Remove keystore") < android.indexOf("Tests after the upload (DEV)"));

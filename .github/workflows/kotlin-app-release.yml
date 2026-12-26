@@ -2835,6 +2835,21 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify updater
+      # What `publish` does after the release is public, on this rehearsal's own files and without
+      # publishing: steps that otherwise run for the first time when it is too late to stop.
+      - name: Rehearsal - the checks after publishing
+        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' && needs.version.outputs.release != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
+          verify published --rehearse
+          verify baseline --rehearse
+      - name: Rehearsal - may the site be told
+        if: ${{ !cancelled() && needs.version.outputs.prod == 'true' && needs.version.outputs.release != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/tell-site.mjs" --check
 
   # The Android files: identity and signing (against the previous release's APK) and an install
   # and start on an emulator, from the Android job's own artifact, so the emulator starts when the
@@ -3149,6 +3164,7 @@ jobs:
         run: |
           [ ! -f release/meta/SHA256SUMS.sig ] || gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --clobber
       - name: Publish the draft
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -3170,77 +3186,28 @@ jobs:
         run: |
           verify() { node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/release-verify.mjs" "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" $KS_MODE ${KS_APPS:+--apps "$KS_APPS"}; }
           verify baseline
-      # The site lists every app's newest release; its own schedule finds this one if nobody tells it.
+      # The website has no timed update: this message is the only automatic way it and the in-app
+      # updates learn of the release. So it is sent whenever the release is public, also when a check
+      # after publishing failed or the job is run again.
+      - name: Is the release public
+        id: public
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ steps.publish.outcome }}
+        run: |
+          # public script: begin
+          # GitHub answers by tag only for a published release, never for a draft.
+          yes=false
+          if [ "$PUBLISHED" = success ] || [ "$(gh api "repos/$KS_REPO/releases/tags/$KS_TAG" --jq .draft 2>/dev/null || true)" = false ]; then yes=true; fi
+          echo "yes=$yes" >> "$GITHUB_OUTPUT"
+          # public script: end
       - name: Tell the site
+        if: always() && steps.public.outputs.yes == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
-        run: |
-          # site script: begin
-          later="the site shows $KS_TAG after its next scheduled run."
-          warn() {
-            echo "::warning::$1"
-            [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf 'Warning: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY" || true
-          }
-          if [ -z "$GH_TOKEN" ]; then
-            warn "KS_SITE_DISPATCH_TOKEN is not set (organisation secret for public repositories): $later"
-            exit 0
-          fi
-          if ! gh api "repos/$KS_SITE_REPO/dispatches" -f event_type=app-released -f "client_payload[repo]=$KS_REPO" -f "client_payload[tag]=$KS_TAG" > /dev/null; then
-            warn "$KS_SITE_REPO could not be told: $later"
-            exit 0
-          fi
-          echo "Told $KS_SITE_REPO about $KS_REPO $KS_TAG."
-          updates_url="${KS_UPDATES_URL:-https://${KS_SITE_REPO#*/}/updates.json}"
-          app_key="${KS_REPO#*/}"
-          wait_secs="${KS_SITE_WAIT_SECONDS:-300}"
-          poll_secs="${KS_SITE_POLL_INTERVAL:-15}"
-          elapsed=0
-          seen="not fetched"
-          while :; do
-            sep="?"
-            case "$updates_url" in *\?*) sep="&" ;; esac
-            body="$(curl -fsSL -H "Cache-Control: no-cache" "${updates_url}${sep}t=$(date +%s)" 2>/dev/null || true)"
-            if [ -n "$body" ]; then
-              check="$(KS_BODY="$body" KS_APP_KEY="$app_key" KS_CHECK_TAG="$KS_TAG" node -e '
-                const prefixes = { "android-v": "android", "google-tv-v": "google-tv", "mac-v": "macos", "windows-v": "windows", "chrome-v": "chrome" };
-                const tag = process.env.KS_CHECK_TAG || "";
-                const wantedPlat = Object.entries(prefixes).find(([p]) => tag.startsWith(p))?.[1] || null;
-                let data;
-                try { data = JSON.parse(process.env.KS_BODY || ""); } catch { console.log("MISS:invalid-json"); process.exit(0); }
-                const entry = (data && typeof data === "object" ? (data.apps || data) : {})[process.env.KS_APP_KEY || ""];
-                if (!entry || typeof entry !== "object") { console.log("MISS:app-absent"); process.exit(0); }
-                const found = [];
-                let matched = false;
-                for (const [ck, cv] of Object.entries(entry)) {
-                  if (!cv || typeof cv !== "object" || Array.isArray(cv)) continue;
-                  for (const [pk, pv] of Object.entries(cv)) {
-                    if (!pv || typeof pv !== "object" || typeof pv.tag !== "string") continue;
-                    found.push(`${ck}.${pk}=${pv.tag}`);
-                    if (pv.tag === tag && (!wantedPlat || pk === wantedPlat)) matched = true;
-                  }
-                }
-                console.log(matched ? "OK" : `MISS:${found.join(",") || "no-tags"}`);
-              ')"
-              if [ "$check" = "OK" ]; then
-                echo "Verified $updates_url shows $app_key $KS_TAG."
-                exit 0
-              fi
-              seen="${check#MISS:}"
-            else
-              seen="fetch-failed"
-            fi
-            remaining=$((wait_secs - elapsed))
-            if [ "$remaining" -le 0 ]; then
-              warn "$updates_url did not show $app_key $KS_TAG within ${wait_secs}s (last seen: $seen): $later"
-              exit 0
-            fi
-            step="$poll_secs"
-            [ "$step" -gt "$remaining" ] && step="$remaining"
-            sleep "$step"
-            elapsed=$((elapsed + step))
-          done
-          # site script: end
+        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/tell-site.mjs"
 
   # A release that failed its verification leaves no draft behind (the tag stays: tags are never
   # moved; after a fix, the next version gets a new tag). A production rehearsal's draft is always

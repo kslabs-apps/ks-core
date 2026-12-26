@@ -1,5 +1,7 @@
 # 2026-12-26
 * **Update**: [App updates](app-update.md) (untagged): Rust `install_before_swap`, a step of the app's own between the checks and the swap on a Mac.
+* **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.
+* **Update**: [Release workflow](release-workflow.md) (untagged): "Tell the site" runs whenever the release is public, says plainly what to run by hand when it did not get through, and a production rehearsal tries it and the checks after publishing. [Issues](issues.md): fixed `KU-083` and `KU-084`.
 * **Add**: [GitHub settings of the apps](app-settings.md) (untagged): one list, `shared/app-settings.json`, and `app-settings.mjs`, which compares every app with it. [ks-suite-check](suite-check.md): the rule `ci-pass`.
 * **Update**: [ks-suite-check](suite-check.md) (untagged): in solo mode a workflow that waits for a person is refused.
 
