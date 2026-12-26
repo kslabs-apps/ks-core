@@ -7,7 +7,7 @@
 // a change to a module runs its own tests and those of every module that needs it, through production,
 // test and build-tool edges alike (a test dependency changes what the dependant's tests see). The
 // standalone builds (playback-engine, playback-ui, media-core, archive-engine, file-engine,
-// file-engine-android, utility-applock-android, utility-app-update-ui) have workflows of their own with path filters, so they add no root module; a test
+// file-engine-android, utility-applock-android, utility-app-update-ui, utility-crypto) have workflows of their own with path filters, so they add no root module; a test
 // (ciChanges.test.ts) keeps those filters equal to the resolved graphs. Documents and the like run
 // nothing; a path nobody has named runs everything.
 

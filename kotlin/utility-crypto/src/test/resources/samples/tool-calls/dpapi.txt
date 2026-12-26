@@ -1,0 +1,4 @@
+command: -NoProfile | -NonInteractive | -Command | $ErrorActionPreference='Stop';[void][Reflection.Assembly]::LoadWithPartialName('System.Security');$given=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());$made=[Security.Cryptography.ProtectedData]::Protect($given,$null,'CurrentUser');[Console]::Out.Write([Convert]::ToBase64String($made))
+input: AQQHCg0QExYZHB8iJSgrLjE0Nzo9QENGSUxPUlVYW14=
+command: -NoProfile | -NonInteractive | -Command | $ErrorActionPreference='Stop';[void][Reflection.Assembly]::LoadWithPartialName('System.Security');$given=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());$made=[Security.Cryptography.ProtectedData]::Unprotect($given,$null,'CurrentUser');[Console]::Out.Write([Convert]::ToBase64String($made))
+input: AQQHCg0QExYZHB8iJSgrLjE0Nzo9QENGSUxPUlVYW14=

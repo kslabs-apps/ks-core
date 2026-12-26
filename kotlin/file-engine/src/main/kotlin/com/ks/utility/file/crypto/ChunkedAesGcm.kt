@@ -25,15 +25,6 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Host OS secure key wrapping abstraction (implemented by Android Keystore, macOS Keychain,
- * or Windows DPAPI in host applications to wrap/unwrap per-file AES-256 keys).
- */
-interface KeyWrapper {
-    fun wrap(dataKey: ByteArray): ByteArray
-    fun unwrap(wrappedKey: ByteArray): ByteArray
-}
-
 /** Parsed header of a `KSENC1` chunked AES-256-GCM encrypted file. */
 data class EncryptedHeader(
     val version: Int,

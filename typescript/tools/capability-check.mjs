@@ -37,9 +37,10 @@ export const MODULE_POLICY = {
   utility: { ks: ["utility-app-update", "utility-lang", "utility-theme"], pure: true },
   "media-core": { ks: [], pure: true },
   "archive-engine": { ks: [], pure: true },
-  "file-engine": { ks: ["archive-engine"], pure: true },
+  "utility-crypto": { ks: [], pure: true }, // no Android SDK, no archive library (specs/encryption-standard.md)
+  "file-engine": { ks: ["archive-engine", "utility-crypto"], pure: true },
   "file-engine-android": { ks: ["file-engine"], pure: false },
-  "utility-applock-android": { ks: [], pure: false },
+  "utility-applock-android": { ks: ["utility-crypto"], pure: false },
   "playback-engine": { ks: ["media-core"], pure: false },
   "playback-ui": { ks: ["playback-engine"], pure: false },
 };

@@ -6,6 +6,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Added
 
+- **One standard and one module for encryption (Spec 45):** `com.ks:utility-crypto`, plain Kotlin/JVM, holds the OS secure stores, the device key, key derivation, and the desktop lock and sealed database that Kavach Vault and Dhan Khata had twice. Existing packages and names stay, and no stored byte changes: frozen samples made by the earlier code are opened in every test run. **Vault's and Khata's desktop parts must move over in the pull request that takes this version**, as they compile three of the moved files by path ([encryption-standard.md](specs/encryption-standard.md), "How an app moves over").
 - **"Forgot PIN?" through the phone's own lock (`kotlin/utility-applock-android/`, `specs/applock-android.md`):** `PhoneLockRecovery`, `askPhoneLock` and `phoneLock` let an app give a new app lock to whoever confirms the phone's PIN, pattern, password, or a strong fingerprint or face. Android 11 and later. Nothing changes for an app that does not call them.
 - **A step of the app's own before a Mac update is swapped in (Spec 44):** Rust `install_before_swap` calls the app with the checked new app beside the running one, directly before the swap script starts. The other install functions do as before ([app-update.md](specs/app-update.md)).
 - **Mac and Windows packages built on our own computers, for every desktop app (D111, D112):** `release-build.mjs` builds on the Mac and on the Windows PC at the same time, from a small `release-build.json` of the app, keeps compiled third-party crates on the PC, compiles extra programs beside the app, sends crates only once, signs only while the keychain is open, and hands the files to a draft release. `rehearse` tries signing, the previous release, the updater and the steps after publishing without building or publishing. An app without the file is not affected ([own-build.md](specs/own-build.md)).
@@ -17,6 +18,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Changed
 
+- **`DeviceMasterKey` never takes an error for a missing key:** new `openExisting` and `createNew`; `loadOrCreate` stays, makes a key only when there is certainly no reference file, and reads a new key back from the store before it is used.
 - **"Tell the site" is a tool of its own (`tell-site.mjs`)** and no longer a script copied into two workflows. When the site was not told, or does not show the version, the run's summary has a heading that says so and the exact command to run by hand. The text about a scheduled run is gone: the website has no timed update since 2026-12-26. `bring-back.yml` says the same.
 
 ### Fixed

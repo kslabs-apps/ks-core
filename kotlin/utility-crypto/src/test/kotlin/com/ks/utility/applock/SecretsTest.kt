@@ -5,7 +5,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SecretsTest {
@@ -34,27 +33,6 @@ class SecretsTest {
         assertEquals(listOf(1, 0, 2), pattern(1, 0, 2)) // 1 already chosen: not added twice
         assertEquals(listOf(0, 5), pattern(0, 5)) // a knight's move passes no dot
         assertEquals(listOf(0, 1), pattern(0, 1, 1)) // a dot is used once
-    }
-
-    @Test fun thePinBufferHandsOverTheWholePinAndForgetsIt() {
-        val pin = PinBuffer(4)
-        pin.deleteLast() // nothing to delete
-        assertNull(pin.add('1'))
-        assertNull(pin.add('9'))
-        pin.deleteLast()
-        assertEquals(1, pin.count)
-        assertNull(pin.add('2'))
-        assertNull(pin.add('3'))
-        val first = pin.add('4')!!
-        assertContentEquals("1234".toCharArray(), first)
-        assertEquals(0, pin.count)
-        // The PIN handed over is the caller's own copy.
-        "5678".dropLast(1).forEach { assertNull(pin.add(it)) }
-        assertContentEquals("1234".toCharArray(), first)
-        pin.wipe()
-        assertEquals(0, pin.count)
-        "000".forEach { assertNull(pin.add(it)) }
-        assertContentEquals("0000".toCharArray(), pin.add('0'))
     }
 
     @Test fun wipe() {

@@ -73,13 +73,14 @@ test("the real graph: what each build ships, and what only its tests need", () =
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const edges = edgesAt(root);
   const shipped = graphOf(edges, SHIPPED);
-  assert.deepEqual([...shipped.get("file-engine")], ["archive-engine"]);
+  assert.deepEqual([...shipped.get("file-engine")].sort(), ["archive-engine", "utility-crypto"]);
   assert.deepEqual([...shipped.get("file-engine-android")], ["file-engine"]);
   assert.deepEqual([...shipped.get("playback-ui")], ["playback-engine"]);
   assert.deepEqual([...shipped.get("playback-engine")], ["media-core"], "the sample host's use of utility is not shipped");
-  assert.deepEqual([...closure("file-engine-android", shipped)].sort(), ["archive-engine", "file-engine"]);
-  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-app-update-ui", "utility-applock-android"]);
-  assert.deepEqual([...shipped.get("utility-applock-android")], [], "the app lock stands alone");
+  assert.deepEqual([...closure("file-engine-android", shipped)].sort(), ["archive-engine", "file-engine", "utility-crypto"]);
+  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-app-update-ui", "utility-applock-android", "utility-crypto"]);
+  assert.deepEqual([...shipped.get("utility-applock-android")], ["utility-crypto"]);
+  assert.deepEqual([...shipped.get("utility-crypto")], [], "the encryption parts stand alone");
 });
 
 // issue: KU-051

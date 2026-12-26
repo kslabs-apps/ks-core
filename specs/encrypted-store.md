@@ -15,13 +15,15 @@ Apps keep downloaded media, photos, documents and their thumbnails encrypted at 
 |---|---|---|
 | File format (`KSENC1`), readers | `kotlin/file-engine` (`com.ks.utility.file.crypto`) | `ChunkedAesGcm`: `generateKey`, `wrapKey`/`unwrapKey`, `encrypt` (stream or bytes, atomic), `openDecryptedChannel`, `openDecryptedInputStream`, `readRange`, `decryptToBytes` (path or channel), `verify`, `inspectHeader` |
 | Resumable download writer | `kotlin/file-engine` | `EncryptedFileWriter`: `create`, `resume`, `write`, `flush`, `finish`, `close`, `discard`, `partPathFor`, `resumeOffset` |
-| Key wrapping, desktop | `kotlin/file-engine` | `KeyWrapper`, `MasterKeyWrapper`, `DeviceMasterKey.loadOrCreate`/`destroy`, `OsSecretStore.system` (`KeychainSecretStore`, `DpapiSecretStore`, `NoSecretStore`) |
+| Key wrapping, desktop | `kotlin/utility-crypto` (same package; `file-engine` brings it with it) | `KeyWrapper`, `MasterKeyWrapper`, `DeviceMasterKey.openExisting`/`createNew`/`loadOrCreate`/`destroy`, `OsSecretStore.system` (`KeychainSecretStore`, `DpapiSecretStore`, `NoSecretStore`) |
 | Key wrapping, Android | `kotlin/file-engine-android` (`com.ks.utility.file.crypto.android`) | `AndroidKeystoreKeyWrapper` (`wrap`, `unwrap`, `hasKey`, `deleteKey`) |
 | Playback | `kotlin/playback-engine` | `EncryptedMediaSource`, `SeekableDataSource`, `ChannelSeekableDataSource` / `channelDataSourceFactory`; Media3 `SeekableEncryptedDataSource` (Android, Google TV), libVLC callback media (desktop) |
 
 No new dependency: only the JDK's `javax.crypto` (and Android's `AndroidKeyStore` provider), the OS's own `/usr/bin/security` and Windows PowerShell ([Dependencies](dependencies.md)). Nothing here opens a network connection.
 
 ## Keys
+
+The rules behind this section are the [encryption standard](encryption-standard.md).
 
 Three levels, each wrapping the next:
 

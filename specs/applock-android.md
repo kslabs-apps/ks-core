@@ -9,6 +9,8 @@ tags: [android, security, lock, pin, pattern, biometric, compose]
 
 `kotlin/utility-applock-android` (`com.ks:utility-applock-android`, package `com.ks.utility.applock`) is the part of an app's lock that is the same in every app. It was taken from KS Vault's lock (the owner, 2026-12-15, decision D58). Expected users: KS Expense Manager first, KS Vault later. It is an Android library (minSdk 26) with a Gradle build of its own, so an app that does not include it, and every plain Kotlin/JVM build, is unaffected.
 
+`Kdf`, `SecretVerifier`, `Secrets` and `wipe()` live in the plain Kotlin module `com.ks:utility-crypto` ([Encryption standard](encryption-standard.md)), in the same package, and come with this one.
+
 It holds no app's name, text, theme, storage, database or file format. The texts, the storage and the Keystore alias come in as parameters; colours and type come from the app's `MaterialTheme`. The app owns its lock screens, its keys and what they protect.
 
 ## What it offers
@@ -130,7 +132,7 @@ Texts come from the app's `lang/` files in English and Hindi, as functions with 
 - TalkBack gets pattern buttons by itself. Offer `buttons = true` as a choice for Switch Access and keyboard users.
 
 ## Tests
-`./gradlew assemble lint testDebugUnitTest assembleAndroidTest` in the module (`.github/workflows/applock-android.yml`, Linux). Unit tests: key derivation against the RFC 7914 vector, the verifier, every lockout rule above, PIN and pattern rules, and every rule of the recovery with a stand-in for the Keystore (`PhoneLockRecoveryTest`). The workflow compiles the device tests (`src/androidTest`) but has no device.
+`./gradlew assemble lint testDebugUnitTest assembleAndroidTest` in the module (`.github/workflows/applock-android.yml`, Linux). Unit tests: every lockout rule above and the PIN pad's buffer, and every rule of the recovery with a stand-in for the Keystore (`PhoneLockRecoveryTest`); key derivation, the verifier and the PIN and pattern rules are tested in `kotlin/utility-crypto`. The workflow compiles the device tests (`src/androidTest`) but has no device.
 
 The device tests run on an emulator or phone with `./gradlew connectedDebugAndroidTest`; run them after every change to a pad, the key or the window. First run on 2026-12-16, on an Android 16 (API 36) phone emulator: 20 tests. They cover:
 - **The drawn pattern:** a fast swipe, dots known only from a move's history, a tap and a single dot, a second finger, a page that scrolls, a cancelled gesture, a pad disabled in the middle of a drawing.

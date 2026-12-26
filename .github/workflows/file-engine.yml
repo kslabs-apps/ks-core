@@ -11,9 +11,9 @@ name: File engine
 on:
   push:
     branches: [main]
-    paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", ".github/workflows/file-engine.yml"]
+    paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", ".github/workflows/file-engine.yml"]
   pull_request:
-    paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", ".github/workflows/file-engine.yml"]
+    paths: ["kotlin/file-engine/**", "kotlin/file-engine-android/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", ".github/workflows/file-engine.yml"]
   workflow_dispatch:
 
 permissions:
