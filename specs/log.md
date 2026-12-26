@@ -1,3 +1,6 @@
+# 2026-12-26
+* **Update**: [ks-suite-check](suite-check.md) (untagged): in solo mode a workflow that waits for a person is refused.
+
 # 2026-12-22
 * **Add**: [Self-hosted release runners](self-hosted-runners.md) (D78, untagged): documented the `KS_RELEASE_RUNNERS` 2-track hybrid toggle, `windows-runner` input, and `pull_request` / `pull_request_target` guards in `kotlin-app-release.yml`, plus inspection status of the Tauri reusable release workflows.
 * **Update**: [ks-sync](sync.md) (D73 Option A, untagged): implemented `rust/ks-sync` (separate crate, leaving zero-dependency `rust/Cargo.toml` untouched) reusing Karya Code's reviewed J-PAKE (`ks-sync jpake 1`) and RFC 7250 raw Ed25519 TLS 1.3 with `curve25519-dalek =4.1.3` (`serial` guard on `x86_64`, `RUSTSEC-2026-0620`), `ring =0.17.14`, `rustls =0.23.46`, `rustls-webpki =0.103.17`, and `zeroize 1.9`, plus coarse-grained C ABI and hand-written JNI bridge (`KsSyncNative.kt`, zero `jni` crate).

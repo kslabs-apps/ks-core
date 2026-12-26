@@ -12,6 +12,8 @@
 // accepts calls of ks-utility's shared workflows at @main or a full commit SHA, and with `--dev-commit <sha>` (a commit the
 // caller found on ks-utility's main) a pin there. `--require-submodule` fails a
 // Kotlin app whose ks-utility submodule is not checked out (the pin rules: typescript/tools/pin-check.mjs).
+// With KS_RELEASE_MODE=solo in the environment (and GH_REPO and GH_TOKEN, to read the repository's
+// environments) it also refuses a workflow that waits for a person.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -255,6 +257,81 @@ const isWorkflow = (f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(f.repl
 /** The secrets that exist only in the environment "production" (shared/release-secrets.json). */
 export const PRODUCTION_SECRETS = JSON.parse(readFileSync(new URL("../../shared/release-secrets.json", import.meta.url), "utf8")).secrets.filter((s) => s.environment === "production").map((s) => s.name);
 
+/** Each job's own lines, and as "" what is before and between them; with the jobs' indentation. */
+function jobsOf(code) {
+  const start = code.findIndex((l) => /^jobs:\s*$/.test(l));
+  const indent = /^\s*/.exec(code.slice(start + 1).find((l) => l.trim()) ?? "")[0];
+  const jobs = new Map([["", []]]);
+  let job = "";
+  code.forEach((l, i) => {
+    const key = start >= 0 && i > start && l.startsWith(indent) ? /^["']?([\w-]+)["']?:/.exec(l.slice(indent.length)) : null;
+    if (key) jobs.set(job = key[1], []);
+    else if (/^\S/.test(l)) job = "";
+    jobs.get(job).push(l);
+  });
+  return { jobs, indent };
+}
+
+/** The line that names a job's environment, or "". */
+function environmentLine(id, lines, indent) {
+  const at = lines.findIndex((l) => id && new RegExp(`^${indent}${indent}environment:`).test(l));
+  return at < 0 ? "" : /environment:\s*$/.test(lines[at]) ? lines.slice(at + 1).find((l) => /^\s+name:/.test(l)) ?? "" : lines[at];
+}
+
+/** ks-core's shared workflows whose jobs enter the environment "production" of the calling repository. */
+const RELEASE_CALL = /uses:\s*["']?\S*\/((?:kotlin-app-release|tauri-app-release-(?:approve|publish))\.ya?ml)(?:@|["'\s]|$)/;
+/** Actions that hold a run until a person answers. */
+const ASKS_A_PERSON = /uses:\s*["']?([\w.-]+\/[\w.-]*(?:manual-approval|wait-for-approval|approval-gate)[\w.-]*)/i;
+
+/**
+ * In solo mode (specs/release-workflow.md) no workflow may wait for a person: the owner's yes is the
+ * merge. `reviewed`: the repository's environments that have a required reviewer.
+ */
+export function soloWaitProblems(name, text, reviewed) {
+  const problems = [];
+  const { jobs, indent } = jobsOf(text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, "")));
+  const waits = (job, environment, how) => problems.push(`${name}: the job ${job} ${how} the environment "${environment}", which waits for a reviewer; in solo mode (KS_RELEASE_MODE=solo) no workflow waits for a person: take the reviewer out of the environment`);
+  for (const [id, lines] of jobs) {
+    if (!id) continue;
+    const line = environmentLine(id, lines, indent);
+    if (line) {
+      const value = line.replace(/^\s*(?:environment|name):\s*/, "").trim().replace(/^\{\s*name:\s*([^,}]+).*\}$/, "$1").trim();
+      const expression = value.includes("${{");
+      // An expression names what it quotes: ${{ <production run> && 'production' || '' }}.
+      const named = expression ? [...value.matchAll(/'([^']*)'/g)].map((m) => m[1]) : [value.replace(/^["']|["']$/g, "")];
+      const hits = reviewed.filter((e) => named.some((n) => n.toLowerCase() === e.toLowerCase()));
+      for (const e of hits) waits(id, e, "names");
+      if (expression && !named.length && reviewed.length) problems.push(`${name}: the job ${id} takes its environment from ${value}, so nothing shows that it does not wait for a reviewer (${reviewed.join(", ")}); in solo mode name the environment in the workflow`);
+    }
+    const body = lines.join("\n");
+    const call = RELEASE_CALL.exec(body);
+    const production = reviewed.find((e) => e.toLowerCase() === "production");
+    if (call && production) waits(id, production, `calls ${call[1]}, which enters`);
+    const asks = ASKS_A_PERSON.exec(body);
+    if (asks) problems.push(`${name}: the job ${id} uses ${asks[1]}, which waits for a person; in solo mode (KS_RELEASE_MODE=solo) no workflow does`);
+  }
+  return problems;
+}
+
+/** The environments with a required reviewer, from GitHub's answer; it throws on an answer it cannot use. */
+export function reviewedEnvironments(answer) {
+  if (!Array.isArray(answer?.environments) || answer.environments.length !== answer.total_count) throw new Error("an incomplete list");
+  return answer.environments.filter((e) => (e.protection_rules ?? []).some((r) => r.type === "required_reviewers" && r.reviewers?.length)).map((e) => e.name);
+}
+
+/** The rule above for the repository at `root`, only in solo mode; any other mode is not looked at. */
+export function soloProblems(root, env, { ask = (path) => JSON.parse(execFileSync("gh", ["api", path], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })), note = console.log } = {}) {
+  if ((env.KS_RELEASE_MODE ?? "").trim() !== "solo") return [];
+  let reviewed = [];
+  try {
+    if (!env.GH_REPO) throw new Error("GH_REPO is not set");
+    reviewed = reviewedEnvironments(ask(`repos/${env.GH_REPO}/environments?per_page=100`));
+  } catch (e) {
+    note(`::notice::ks-suite-check: which environments wait for a reviewer cannot be read (${String(e.stderr || e.message).trim().split("\n")[0]}); only the workflows' own approval steps were checked.`);
+  }
+  return files(root).filter(isWorkflow).flatMap((f) => soloWaitProblems(relative(root, f), read(f), reviewed));
+}
+
 /** What a workflow may not do with the production secrets: anyone who can push a branch can run it. */
 export function workflowSecretProblems(name, text) {
   const problems = [];
@@ -268,21 +345,10 @@ export function workflowSecretProblems(name, text) {
     onLines = code.slice(onStart, onEnd);
   }
   if (onLines.some((l) => /\bpull_request_target\b/.test(l))) problems.push(`${name}: pull_request_target runs a pull request with this repository's secrets; use pull_request`);
-  // Each job's own lines, and as "" what is before and between them.
-  const start = code.findIndex((l) => /^jobs:\s*$/.test(l));
-  const indent = /^\s*/.exec(code.slice(start + 1).find((l) => l.trim()) ?? "")[0];
-  const jobs = new Map([["", []]]);
-  let job = "";
-  code.forEach((l, i) => {
-    const key = start >= 0 && i > start && l.startsWith(indent) ? /^["']?([\w-]+)["']?:/.exec(l.slice(indent.length)) : null;
-    if (key) jobs.set(job = key[1], []);
-    else if (/^\S/.test(l)) job = "";
-    jobs.get(job).push(l);
-  });
+  const { jobs, indent } = jobsOf(code);
   for (const [id, lines] of jobs) {
     const body = lines.join("\n");
-    const at = lines.findIndex((l) => id && new RegExp(`^${indent}${indent}environment:`).test(l));
-    const environment = at < 0 ? "" : /environment:\s*$/.test(lines[at]) ? lines.slice(at + 1).find((l) => /^\s+name:/.test(l)) ?? "" : lines[at];
+    const environment = environmentLine(id, lines, indent);
     if (/(:\s*|["'])production\b(["'\s]|$)/.test(environment)) continue;
     const used = PRODUCTION_SECRETS.filter((s) => new RegExp(`\\bsecrets(\\.${s}\\b|\\[\\s*["']${s}["'])`, "i").test(body));
     const where = id ? `the job ${id}` : "a place outside the jobs";
@@ -506,6 +572,7 @@ function main(argv) {
   const commit = opt("--newest-commit");
   const here = dirname(fileURLToPath(import.meta.url));
   const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
+  problems.push(...soloProblems(root, process.env));
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
   console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s).` : "ks-suite-check: OK.");
   return problems.length ? 1 : 0;

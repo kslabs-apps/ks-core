@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **No click comes back by accident in solo mode (Spec 12, 3a):** with `KS_RELEASE_MODE=solo`, `suite-check.mjs` refuses a workflow that names an environment with a required reviewer, calls a release workflow while `production` has one, or uses an approval action. Apps in any other mode see no change.
+
 ## [0.36.0] - 2026-12-24
 
 ### Added
