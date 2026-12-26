@@ -1,4 +1,5 @@
 # 2026-12-26
+* **Add**: [GitHub settings of the apps](app-settings.md) (untagged): one list, `shared/app-settings.json`, and `app-settings.mjs`, which compares every app with it. [ks-suite-check](suite-check.md): the rule `ci-pass`.
 * **Update**: [ks-suite-check](suite-check.md) (untagged): in solo mode a workflow that waits for a person is refused.
 
 # 2026-12-22

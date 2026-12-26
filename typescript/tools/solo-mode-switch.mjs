@@ -6,6 +6,9 @@
 //   node typescript/tools/solo-mode-switch.mjs --repo <owner/repo> --enable [--apply]
 //   node typescript/tools/solo-mode-switch.mjs --repo <owner/repo> --undo [--reviewer <login>] [--apply]
 //
+// To compare every app with the wanted settings, or to change one app to all of them, use
+// app-settings.mjs, which calls this file for the solo mode.
+//
 // Default is dry-run: prints the exact changes that would be made without writing anything.
 // Only modifies GitHub when --apply is explicitly passed.
 
