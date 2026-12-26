@@ -51,7 +51,8 @@ impl Trust {
 pub enum Why {
     /// Windows shows its own installer.
     NotMac,
-    /// The release has no signature (made before signing).
+    /// No longer happens: an update without a signature is refused ([`Refusal::Signature`]).
+    /// Kept so that apps which name it still build.
     NotSigned,
     /// A DEV build never updates itself.
     DevBuild,
@@ -158,7 +159,8 @@ fn precheck(
     exe: Option<&Path>,
     writable: &dyn Fn(&Path) -> bool,
 ) -> Result<Precheck, InstallError> {
-    let Some(sig) = sig else { return Ok(Precheck::Hand(Why::NotSigned)) };
+    // An unsigned update is never handed on: nothing shows that the release workflow made it.
+    let Some(sig) = sig else { return Err(InstallError::Refused(Refusal::Signature)) };
     let keys: Vec<&str> = trust.public_keys.iter().map(String::as_str).collect();
     if signature::check(sums, sig, &keys) != Check::Valid {
         return Err(InstallError::Refused(Refusal::Signature));
@@ -384,7 +386,8 @@ pub struct Context<'a> {
 
 /// Installs the downloaded `file` and opens the app again, after checking it against the
 /// release's own signature: `sums` is the release's `SHA256SUMS` as downloaded and `signature`
-/// the text of `SHA256SUMS.sig`, or `None` when the release has none. `file` must keep its name
+/// the text of `SHA256SUMS.sig`, or `None` when the release has none (refused with
+/// [`Refusal::Signature`]). `file` must keep its name
 /// from the release. `app_name` is the app's name as people see it (for the quarantine mark when
 /// the file is handed to the system).
 ///
