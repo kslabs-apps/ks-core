@@ -19,22 +19,33 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
         HttpAnswer(status, body, c.getHeaderField("ETag"), c.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 })
     }
 
-    override fun download(url: String, to: File, progress: (Long, Long) -> Unit): Unit = request(url, emptyMap()) { c ->
+    override fun download(url: String, to: File, progress: (Long, Long) -> Unit): Unit =
+        download(url, to, MAX_INSTALLER_BYTES, progress)
+
+    internal fun download(url: String, to: File, maxBytes: Long, progress: (Long, Long) -> Unit): Unit = request(url, emptyMap()) { c ->
         if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
         val all = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-        c.inputStream.use { input ->
-            to.outputStream().use { output ->
-                val buffer = ByteArray(64 * 1024)
-                var done = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    output.write(buffer, 0, n)
-                    done += n
-                    progress(done, all)
+        if (all > maxBytes) throw IOException("The download is too large ($all bytes, limit $maxBytes)")
+        var completed = false
+        try {
+            c.inputStream.use { input ->
+                to.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        done += n
+                        if (done > maxBytes) throw IOException("The download is too large (limit $maxBytes bytes)")
+                        output.write(buffer, 0, n)
+                        progress(done, all)
+                    }
+                    if (all >= 0 && done != all) throw IOException("The download stopped early")
                 }
-                if (all >= 0 && done != all) throw IOException("The download stopped early")
             }
+            completed = true
+        } finally {
+            if (!completed) to.delete()
         }
     }
 
@@ -74,6 +85,10 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
 
     private companion object {
         const val MAX_HOPS = 5
+        /** Hard cap on installer downloads (500 MiB), matching Karya Code's `MAX_INSTALLER_BYTES`. */
+        const val MAX_INSTALLER_BYTES = 500L shl 20
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
+
+    internal fun maxInstallerBytes(): Long = MAX_INSTALLER_BYTES
 }
