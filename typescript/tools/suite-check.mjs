@@ -279,7 +279,7 @@ function environmentLine(id, lines, indent) {
 }
 
 /** ks-core's shared workflows whose jobs enter the environment "production" of the calling repository. */
-const RELEASE_CALL = /uses:\s*["']?\S*\/((?:kotlin-app-release|tauri-app-release-(?:approve|publish))\.ya?ml)(?:@|["'\s]|$)/;
+const RELEASE_CALL = /uses:\s*["']?\S*\/((?:kotlin-app-release|tauri-app-release-(?:approve|publish)|own-release-publish)\.ya?ml)(?:@|["'\s]|$)/;
 /** Actions that hold a run until a person answers. */
 const ASKS_A_PERSON = /uses:\s*["']?([\w.-]+\/[\w.-]*(?:manual-approval|wait-for-approval|approval-gate)[\w.-]*)/i;
 

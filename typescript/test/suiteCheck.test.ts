@@ -395,7 +395,7 @@ test("in solo mode a workflow that waits for a person is refused, in any other m
   assert.match(of(job("    environment: ${{ inputs.where }}\n")).join(), /takes its environment from \$\{\{ inputs\.where \}\}/);
   assert.deepEqual(of(job("    environment: ${{ inputs.where }}\n"), []), []);
   const call = (file: string) => `on: push\njobs:\n  go:\n    uses: kslabs-apps/ks-core/.github/workflows/${file}@release\n    secrets: inherit\n`;
-  for (const f of ["kotlin-app-release.yml", "tauri-app-release-approve.yml", "tauri-app-release-publish.yml"]) assert.match(of(call(f)).join(), /which enters the environment "production"/, f);
+  for (const f of ["kotlin-app-release.yml", "tauri-app-release-approve.yml", "tauri-app-release-publish.yml", "own-release-publish.yml"]) assert.match(of(call(f)).join(), /which enters the environment "production"/, f);
   assert.deepEqual(of(call("tauri-app-release-check.yml")), []);
   assert.match(of("on: push\njobs:\n  ask:\n    runs-on: x\n    steps:\n      - uses: someone/manual-approval@v1\n", []).join(), /the job ask uses someone\/manual-approval, which waits for a person/);
 
