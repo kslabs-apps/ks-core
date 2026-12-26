@@ -50,6 +50,12 @@ class KeystoreAndWindowTest {
         }
         try {
             val box = recovery.seal(ByteArray(32))
+            // What the Keystore itself says of the key: a confirmation for each use, and no end with a new fingerprint.
+            val key = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("ks_applock_test_recovery", null)
+            val info = java.security.KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, android.security.keystore.KeyInfo::class.java)
+            assertTrue(info.isUserAuthenticationRequired)
+            assertEquals(0, info.userAuthenticationValidityDurationSeconds)
+            assertFalse(info.isInvalidatedByBiometricEnrollment)
             val cipher = assertIs<BiometricCipher.Ready>(recovery.cipherFor(box)).cipher
             assertTrue(runCatching { recovery.open(cipher, box) }.isFailure)
             recovery.destroy()
