@@ -15,6 +15,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { applyRefused } from "./owner-only.mjs";
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -119,6 +120,8 @@ function ghApi(repo, method, path, body) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const refused = opts.apply ? applyRefused() : null;
+  if (refused) { console.error(`solo-mode-switch: ${refused}`); return 2; }
   runSoloModeSwitch({
     ...opts,
     get: (p) => ghApi(opts.repo, "GET", p),

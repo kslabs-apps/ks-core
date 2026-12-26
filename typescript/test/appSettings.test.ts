@@ -6,6 +6,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
+import { applyRefused } from "../tools/owner-only.mjs";
+// @ts-ignore: a plain JavaScript module
 import { LIST, apply, compare, listProblems, readLive, report, wantedFor } from "../tools/app-settings.mjs";
 
 const TAGS = ["v*", "android-v*", "google-tv-v*", "mac-v*", "windows-v*", "chrome-v*"];
@@ -169,13 +171,27 @@ test("--apply changes nothing while something needs a hand, and keeps the click 
   assert.deepEqual(h.state.env.reviewers, [LIST.owner]);
 });
 
-test("the command line: one named app to change, and never from a workflow", () => {
+test("the command line: one named app to change, and only by a person at a terminal", () => {
   const cli = (args: string[], env = {}) => spawnSync(process.execPath, [fileURLToPath(new URL("../tools/app-settings.mjs", import.meta.url)), ...args], { encoding: "utf8", env: { PATH: "/nonexistent", ...env } });
   for (const [args, env, why] of [
     [["--apply"], {}, /--apply needs --app <repo>: one app at a time/], [["--app", "other"], {}, /other is not on the list: agni-forge/],
-    [["--all"], {}, /^usage/], [["--app"], {}, /^usage/], [["--app", "karya-code", "--apply"], { CI: "true" }, /not for a workflow/],
+    [["--all"], {}, /^usage/], [["--app"], {}, /^usage/], [["--app", "karya-code", "--apply"], { CI: "true" }, /automated session \(CI is set\)/],
+    [["--app", "karya-code", "--apply"], { CLAUDECODE: "1" }, /automated session \(CLAUDECODE is set\)/], [["--app", "karya-code", "--apply"], {}, /the input is no terminal/],
   ] as [string[], object, RegExp][]) {
     const r = cli(args, env);
     assert.deepEqual([r.status, why.test(r.stderr)], [2, true], r.stderr);
   }
+});
+
+test("only a person at a terminal may change settings, also with solo-mode-switch.mjs", () => {
+  assert.equal(applyRefused({}, true), null);
+  assert.match(applyRefused({}, false)!, /no terminal/);
+  for (const name of ["CI", "CLAUDECODE", "CODEX_SANDBOX", "GEMINI_CLI", "CURSOR_AGENT", "ANTIGRAVITY_AGENT", "AI_AGENT"]) assert.match(applyRefused({ [name]: "1" }, true)!, new RegExp(`${name} is set`));
+  // No gh is on this PATH, so even a missing guard would change nothing here.
+  const solo = (args: string[], env = {}) => spawnSync(process.execPath, [fileURLToPath(new URL("../tools/solo-mode-switch.mjs", import.meta.url)), "--repo", "o/none", "--enable", ...args], { encoding: "utf8", env: { PATH: "/nonexistent", ...env } });
+  for (const env of [{}, { CLAUDECODE: "1" }]) {
+    const r = solo(["--apply"], env);
+    assert.deepEqual([r.status, /--apply is refused/.test(r.stderr)], [2, true], r.stderr);
+  }
+  assert.doesNotMatch(solo([]).stderr, /refused/, "the plan may be asked for anywhere");
 });

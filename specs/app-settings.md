@@ -33,7 +33,7 @@ Change the list first, by pull request, then, **only with the owner's yes**:
 node typescript/tools/app-settings.mjs --app <repo> --apply
 ```
 
-- One app at a time, and never from a workflow.
+- One app at a time, and only by the owner in their own Terminal: `--apply` is refused in a workflow, in the session of an AI coding tool, and without a terminal (`owner-only.mjs`, the same rule as `sync-prod-secrets.mjs` of KS-Suite). The same holds for `solo-mode-switch.mjs --apply`.
 - Each old value is printed before it is changed. To undo, put it back.
 - The rules come first. The reviewer is taken away only when GitHub, asked again, shows that the rules are there (`soloProblems`). In the other direction the reviewer is back before solo mode ends.
 - What it does not change it says, and then it changes nothing at all: a missing `ci.yml`, a rule, check or variable that is not on the list, a wait time, an environment that is missing or open to every branch.

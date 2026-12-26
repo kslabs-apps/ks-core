@@ -6,7 +6,7 @@
 //   node typescript/tools/app-settings.mjs --app <repo> --apply      changes that one app to the list
 //
 // --apply prints every old value before it changes it, so that it can be put back. Like
-// solo-mode-switch.mjs, which it uses, no agent and no workflow runs it without the owner's yes.
+// solo-mode-switch.mjs, which it uses, it is refused to an AI tool and to a workflow (owner-only.mjs).
 //
 // The branches and tags of the environment "production", and the secrets, are in
 // shared/release-secrets.json; the rules a release checks itself are in environment-check.mjs.
@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { coversReleaseTags, environmentProblems, soloProblems } from "./environment-check.mjs";
+import { applyRefused } from "./owner-only.mjs";
 import { runSoloModeSwitch } from "./solo-mode-switch.mjs";
 import { ciPassProblems } from "./suite-check.mjs";
 
@@ -254,7 +255,8 @@ function main(argv) {
   if (app && !repo) { console.error(`app-settings: ${app} is not on the list: ${all.map((r) => r.split("/")[1]).join(", ")}`); return 2; }
   if (change) {
     if (!repo) { console.error("app-settings: --apply needs --app <repo>: one app at a time"); return 2; }
-    if (process.env.CI) { console.error("app-settings: --apply is not for a workflow"); return 2; }
+    const refused = applyRefused();
+    if (refused) { console.error(`app-settings: ${refused}`); return 2; }
     apply(wantedFor(repo), github(repo));
     return 0;
   }
