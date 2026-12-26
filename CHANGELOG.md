@@ -7,6 +7,9 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Added
 
 - **The steps after publishing are rehearsed:** a production rehearsal (Kotlin and Tauri) runs `release-verify.mjs published` and `baseline` with the new `--rehearse`, and `tell-site.mjs --check`, which asks whether the site may be told without starting anything there. Nothing is published.
+- **One list of GitHub settings for all apps:** `shared/app-settings.json` holds the common values once and each app's differences with a reason. `app-settings.mjs` compares every app with it in plain words and only reads; `--app <repo> --apply` changes one app and prints the old values ([app-settings.md](specs/app-settings.md)).
+- **`suite-check` looks at `ci-pass`:** a release stops when that job could be green although another job of `ci.yml` failed. An app without a `ci.yml` gets a notice.
+- **No click comes back by accident in solo mode (Spec 12, 3a):** with `KS_RELEASE_MODE=solo`, `suite-check.mjs` refuses a workflow that names an environment with a required reviewer, calls a release workflow while `production` has one, or uses an approval action. Apps in any other mode see no change.
 
 ### Changed
 
