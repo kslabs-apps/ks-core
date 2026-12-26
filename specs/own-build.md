@@ -1,0 +1,56 @@
+---
+type: Specification
+title: Releases built on our own computers
+description: The shared tool that builds an app's Mac and Windows packages on the owner's Mac and Windows PC, the release-build.json each app gives it, what it checks, and what it keeps between builds.
+tags: [release, build, mac, windows]
+---
+
+# Releases built on our own computers
+
+Mac and Windows packages of a release are built on our own computers, not at GitHub (decision D111). GitHub's Linux still checks, signs the update list and publishes. The tool is `typescript/tools/release-build.mjs`; it came from one app's own script and knows no app now. It runs on the Mac and builds on the Windows PC over SSH at the same time. An app that has no `release-build.json` is not affected.
+
+## Commands
+Run from the app's checkout, with ks-core's tools from a checkout or from `node_modules`:
+
+| Command | Does |
+|---|---|
+| `preflight` | Clean tree, commit pushed, power (mains, or a battery of 50 % and more), 20 GB free; with `--win-host` the PC's tools too (`windows-build-setup.ps1`, which changes nothing) |
+| `rehearse --version X.Y.Z` | What a release does around its build, with stand-ins: signs a throw-away app with the real key, downloads the previous release, asks the updater, makes and checks the sums, signs them with a throw-away key, and runs the checks that follow publishing. Builds and publishes nothing. `--no-signing` leaves the keychain alone |
+| `build --version X.Y.Z [--variant dev,prod]` | Both computers at once; DEV first, so the devices can test while production compiles |
+| `warm-cache` | Compiles on the PC only, to fill the kept third-party code |
+| `plan --version X.Y.Z` | Prints the steps |
+| `record-status`, `check-pre-tag`, `upload-draft`, `verify-draft`, `check-workflows` | The way from the files to the draft release (below) |
+
+## release-build.json
+One file in the app's root. An unknown word in it stops the build.
+
+- `app`, `repo`, `cargo.lock`, `cargo.manifest`, `cargo.config` (optional), `renamedFrom` (optional).
+- `files.mac` and `files.windows`: the package's name for `prod` and `dev`, with `{version}`. An app with one system leaves the other out.
+- `mac.bundle` (`prod`, `dev`): where the steps leave the `.app`. `mac.installed`: the released app in `/Applications`, whose certificate the new one must have.
+- `target` (optional): the folder in the repository whose `release/` the app's packaging scripts read; it is linked to the real one during the build.
+- `steps`: `prepare`, `compile`, `mac.bundle`, `mac.sign`, `mac.package`, `windows.package`. A step has `run` (a list of words, no shell), and may have `in` (a folder), `variant`, `platform`, `warm: false` (not when warming) and `rehearse: true` (a signing step that also works on a throw-away app).
+- Placeholders: `{version}`, `{variant}`, `{target}`, `{out}`, `{file}` (the package), `{bundle}` and, in `mac.sign` only, `{identity}` (the certificate's SHA-1; `-` for DEV).
+
+Two examples, one with plain Cargo and one with Tauri, are in `typescript/test/own-build/`; the tests build with them.
+
+## What is checked
+- **Source:** always a clean export of the pushed commit, never the working folder.
+- **Crates:** every downloaded file against `Cargo.lock` before each build, on both computers, in a Cargo folder of the app's own. The developer's `~/.cargo` is refused.
+- **Signing:** the key lives in the keychain `ks-release` ([setup](../typescript/tools/setup-release-keychain.sh), by the owner only). It is unlocked after compiling, for the signing steps alone, with three tries for the password, and always locked again. A certificate that macOS lists twice counts once; two different ones stop the build, and so does one that is not the installed app's.
+- **Package:** version and identity against the previous release, by `release-verify.mjs`. Files from the PC against the sums it wrote. Installing and starting stays with the device round.
+- **The same tool on both computers:** the Mac sends its own copy along.
+
+If one computer fails, the other finishes, and both results are reported. Each build prints one line `release-build metrics:` with the time of every step, the sizes and where it stopped, without a path or a user name.
+
+## What is kept between builds
+Decision D112. Only on the PC, in `C:/ks-release-target-cache/<app>`: compiled third-party crates, in one folder for each variant and each combination of `Cargo.lock`, compiler, Cargo settings, release profile and build steps. Any difference starts from zero. The app's own crates and those of our repositories are cleaned before every build, and so are packages of earlier versions. The two newest folders of a variant stay. The build folder itself is removed every time, the link into the kept code first. `--no-target-cache` builds from zero.
+
+## From the files to the release
+1. `build` leaves `dist-<commit>` and `meta-<commit>` (`SHA256SUMS`, `files-sha256`, `build-meta.json`).
+2. `record-status` writes the commit status `release-files`: the tree and the hash of the sums.
+3. `upload-draft` makes the draft release. A published one is never touched.
+4. `check-pre-tag` says whether the device round passed for this very tree. A round is recorded only by `test-round.mjs`; this tool cannot write one.
+5. After the tag, `verify-draft` compares the draft, the sums and the status.
+
+## Not proven yet
+The tool was tested with stand-ins for cargo, SSH and the signing key, on macOS, Linux and a Windows runner. It has not built a real app yet, and not run on the real PC. The script it came from has. An app moves to it with a DEV build first.

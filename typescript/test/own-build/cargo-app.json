@@ -1,0 +1,36 @@
+{
+  "app": "sample-code",
+  "repo": "o/sample-code",
+  "cargo": { "lock": "Cargo.lock", "manifest": "Cargo.toml", "config": ".cargo/config.toml" },
+  "target": "target",
+  "files": {
+    "mac": { "prod": "sample-code-v{version}-macos-arm64.dmg", "dev": "sample-code-dev-{version}-macos-arm64.dmg" },
+    "windows": { "prod": "sample-code-v{version}-windows-x64.msi", "dev": "sample-code-dev-{version}-windows-x64.msi" }
+  },
+  "mac": {
+    "bundle": { "prod": "{target}/app/Sample Code.app", "dev": "{target}/app/Sample Code DEV.app" },
+    "installed": "/Applications/Sample Code.app"
+  },
+  "steps": {
+    "prepare": [
+      { "run": ["npm", "ci"] },
+      { "run": ["node", "scripts/set-version.mjs", "v{version}"], "warm": false }
+    ],
+    "compile": [
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "app", "-p", "voice", "--features", "voice/engine"], "variant": "prod" },
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "app", "-p", "voice", "--features", "app/ks-selftest,voice/engine"], "variant": "dev" }
+    ],
+    "mac.bundle": [{ "run": ["sh", "desktop/mac/make-app.sh", "{variant}", "{target}/app"] }],
+    "mac.sign": [
+      { "run": ["sh", "scripts/mac/sign-app.sh", "{bundle}", "{identity}"], "rehearse": true },
+      { "run": ["sh", "scripts/mac/verify-signed.sh", "{bundle}", "{identity}"], "rehearse": true },
+      { "run": ["node", "scripts/pack-archives.mjs", "{variant}", "macos", "{out}", "--sign", "{identity}"] }
+    ],
+    "mac.package": [{ "run": ["sh", "desktop/mac/make-dmg.sh", "{bundle}", "{file}"] }],
+    "windows.package": [
+      { "run": ["node", "scripts/check-production.mjs", "{target}/release/app.exe"], "variant": "prod" },
+      { "run": ["sh", "desktop/windows/make-msi.sh", "{variant}", "{file}"] },
+      { "run": ["node", "scripts/pack-archives.mjs", "{variant}", "windows", "{out}"] }
+    ]
+  }
+}
