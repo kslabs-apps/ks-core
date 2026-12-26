@@ -29,6 +29,7 @@ One file in the app's root. An unknown word in it stops the build.
 - `mac.bundle` (`prod`, `dev`): where the steps leave the `.app`. `mac.installed`: the released app in `/Applications`, whose certificate the new one must have.
 - `target` (optional): the folder in the repository whose `release/` the app's packaging scripts read; it is linked to the real one during the build.
 - `steps`: `prepare`, `compile`, `mac.bundle`, `mac.sign`, `mac.package`, `windows.package`. A step has `run` (a list of words, no shell), and may have `in` (a folder), `variant`, `platform`, `warm: false` (not when warming) and `rehearse: true` (a signing step that also works on a throw-away app).
+- `beside` (optional, a `compile` step): the names of programs that the step makes and the app does not need while it compiles, for example `["voice.exe"]`. The step then runs at the same time as the app's own, see [Speed](#speed). An app without such programs leaves it out.
 - Placeholders: `{version}`, `{variant}`, `{target}`, `{out}`, `{file}` (the package), `{bundle}` and, in `mac.sign` only, `{identity}` (the certificate's SHA-1; `-` for DEV).
 
 Two examples, one with plain Cargo and one with Tauri, are in `typescript/test/own-build/`; the tests build with them.
@@ -40,10 +41,19 @@ Two examples, one with plain Cargo and one with Tauri, are in `typescript/test/o
 - **Package:** version and identity against the previous release, by `release-verify.mjs`. Files from the PC against the sums it wrote. Installing and starting stays with the device round.
 - **The same tool on both computers:** the Mac sends its own copy along.
 
-If one computer fails, the other finishes, and both results are reported. Each build prints one line `release-build metrics:` with the time of every step, the sizes and where it stopped, without a path or a user name.
+If one computer fails, the other finishes, and both results are reported. Each build prints one line `release-build metrics:` with the time of every step and of each computer, the time to send and fetch, the sizes of the packages and programs, whether kept code was found, and where it stopped, without a path or a user name.
 
 ## What is kept between builds
 Decision D112. Only on the PC, in `C:/ks-release-target-cache/<app>`: compiled third-party crates, in one folder for each variant and each combination of `Cargo.lock`, compiler, Cargo settings, release profile and build steps. Any difference starts from zero. The app's own crates and those of our repositories are cleaned before every build, and so are packages of earlier versions. The two newest folders of a variant stay. The build folder itself is removed every time, the link into the kept code first. `--no-target-cache` builds from zero.
+
+## Speed
+The aim is a Windows build of less than 5 minutes. What helps, all without a setting unless it says so:
+
+- **Both computers at once**, and DEV before production.
+- **Kept third-party code** on the PC (above). `warm-cache` fills it before a release, for example after a change of `Cargo.lock`.
+- **Programs beside the app** (`beside`): they compile at the same time as the app, in the folder `beside` of the same kept code, so that Cargo's lock never lets one wait for the other. They run with the lowest priority, so they get only the processor time that the app leaves. If one fails, the build stops after both have ended. Their files are then copied to the app's. On the Mac this also needs memory for two compilers; `"platform": "windows"` keeps it to the PC.
+- **Crates are sent once.** After the PC has checked every crate against `Cargo.lock`, it writes that file's hash into its release Cargo folder. The next build with the same `Cargo.lock` does not send them again, but checks them again. Any doubt means that they are sent.
+- `codegen-units` and the like belong into the app's own `Cargo.toml`.
 
 ## From the files to the release
 1. `build` leaves `dist-<commit>` and `meta-<commit>` (`SHA256SUMS`, `files-sha256`, `build-meta.json`).

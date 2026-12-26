@@ -10,11 +10,11 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, ownCrates, parseCargoLockChecksums, pruneTargetCacheDirs, verifyCargoCrateCache, writeTargetCacheMarker } from "../tools/cargo-cache.mjs";
+import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, lockHash, ownCrates, parseCargoLockChecksums, pruneTargetCacheDirs, verifyCargoCrateCache, writeTargetCacheMarker } from "../tools/cargo-cache.mjs";
 // @ts-ignore: a plain JavaScript module
 import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
-import { MIN_FREE_DISK_BYTES, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteScript, runPreflight, runStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+import { MIN_FREE_DISK_BYTES, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const tool = at("../tools/release-build.mjs");
@@ -63,6 +63,10 @@ test("an app's release-build.json is checked, line by line", () => {
   assert.match(bad((c) => { c.steps.prepare[0].run = ["x", "{nope}"]; }), /unknown placeholder \{nope\}/);
   assert.match(bad((c) => { c.steps["mac.package"][0].run.push("{identity}"); }), /for mac\.sign only/);
   assert.match(bad((c) => { c.extra = 1; }), /extra: unknown/);
+  assert.match(bad((c) => { c.steps.compile[0].beside = []; }), /compile\[0\]\.beside: the names/);
+  assert.match(bad((c) => { c.steps.compile[0].beside = ["../x.exe"]; }), /compile\[0\]\.beside: the names/);
+  assert.match(bad((c) => { c.steps.prepare[0].beside = ["x.exe"]; }), /prepare\[0\]\.beside: .*in a compile step/);
+  assert.match(bad((c) => { c.steps.compile[0].beside = ["app.exe"]; }), /no step makes the app itself for windows prod/);
   assert.deepEqual(configProblems(null), ["it is not an object"]);
   assert.throws(() => loadConfig(join(temp(), "none.json")), /cannot be read/);
 });
@@ -147,6 +151,7 @@ function appSteps(root: string, log: string[]) {
   return (platform: string, argv: string[], options: any) => {
     log.push(argv.join(" "));
     const release = join(options.env.CARGO_TARGET_DIR, "release");
+    if (argv[0] === "nice" && argv.includes("voice")) { write(join(release, "voice.exe"), "engine"); write(join(release, "deps", "libspeech.rlib"), "third-party"); }
     if (argv[0] === "cargo" && argv[1] === "build") { write(join(release, "app.exe"), "program"); write(join(release, "deps", "libdep.rlib"), "third-party"); }
     // The packaging scripts read the program from the repository's own target folder.
     if (/make-msi|make-dmg/.test(argv.join())) write(argv.at(-1)!, `package of ${readFileSync(join(root, "src", "target", "release", "app.exe"), "utf8")}`);
@@ -154,17 +159,17 @@ function appSteps(root: string, log: string[]) {
   };
 }
 
-test("Windows: our own code is always new, other people's is kept, and the link never takes it along", () => {
+test("Windows: our own code is always new, other people's is kept, and the link never takes it along", async () => {
   const cache = temp(), log: string[] = [];
-  const build = (variant = "prod") => {
+  const build = async (variant = "prod") => {
     const w = workFolder(variant, { targetCacheRoot: cache });
     log.length = 0;
     const verified: string[][] = [];
     const exec = (cmd: string, args: string[]) => { if (cmd === "rustc") return "rustc 1.99"; verified.push(args); return ""; };
-    const result = buildHere(w.root, w.job, { run: appSteps(w.root, log), exec });
+    const run = appSteps(w.root, log), result = await buildHere(w.root, w.job, { run, start: async (...a: [string, string[], any]) => run(...a), exec });
     return { ...w, result, verified };
   };
-  const first = build();
+  const first = await build();
   assert.deepEqual([first.result.targetCache.enabled, first.result.targetCache.hit], [true, false]);
   assert.ok(!log.some((l) => l.startsWith("cargo clean")), "nothing to clean yet");
   assert.ok(!existsSync(join(first.cargoHome, "registry", "src")), "unpacked sources are made again from the checked crates");
@@ -174,42 +179,115 @@ test("Windows: our own code is always new, other people's is kept, and the link 
   assert.ok(!existsSync(join(first.root, "src", "target", "release")), "the link is gone");
   const kept = join(cache, first.result.targetCache.key);
   assert.equal(readFileSync(join(kept, "release", "deps", "libdep.rlib"), "utf8"), "third-party");
+  assert.deepEqual([readFileSync(join(kept, "release", "voice.exe"), "utf8"), existsSync(join(kept, "release", "deps", "libspeech.rlib")), existsSync(join(kept, "beside", "release", "deps", "libspeech.rlib"))], ["engine", false, true], "the program is beside the app, what it was made from in its own folder");
+  assert.deepEqual(first.result.programs, { "app.exe": 7, "voice.exe": 6 });
+  assert.equal(readFileSync(join(first.cargoHome, CHECKED_LOCK_MARKER), "utf8"), lockHash(LOCK));
   assert.match(first.verified[0].join(" "), /identity .*--tag v1\.3\.0 --version 1\.3\.0 --only windows-x64$/);
   assert.equal(JSON.parse(readFileSync(join(first.root, "result.json"), "utf8")).sizes["extra-1.3.0.zip"], 5);
 
   write(join(kept, "release", "bundle", "nsis", "old-setup.exe"), "an earlier version");
-  const second = build();
+  const second = await build();
   assert.equal(second.result.targetCache.hit, true);
   const order = log.map((l) => l.split(" ").slice(0, 2).join(" "));
   assert.ok(order.indexOf("cargo clean") > order.indexOf("npm ci") && order.indexOf("cargo clean") < order.indexOf("cargo build"));
-  assert.ok(log.includes("cargo clean --release --manifest-path Cargo.toml -p app@1.2.0 -p ks-utility@0.0.0"));
+  assert.equal(log.filter((l) => l === "cargo clean --release --manifest-path Cargo.toml -p app@1.2.0 -p ks-utility@0.0.0").length, 2, "in the app's folder and in the one beside it");
   assert.ok(!existsSync(join(kept, "release", "bundle")), "no package of an earlier version can be picked up");
-  const dev = build("dev");
+  const dev = await build("dev");
   assert.notEqual(dev.result.targetCache.key, first.result.targetCache.key, "production and DEV share nothing");
   assert.match(dev.verified[0].join(" "), /--report$/);
 });
 
-test("Windows: warming compiles only, and a step that fails is named and leaves no link", () => {
+test("Windows: warming compiles only, and a step that fails is named and leaves no link", async () => {
   const cache = temp(), log: string[] = [];
   const exec = () => "rustc 1.99";
   const warm = workFolder("prod", { targetCacheRoot: cache, warm: true });
-  buildHere(warm.root, warm.job, { run: appSteps(warm.root, log), exec });
-  assert.deepEqual(log.map((l) => l.split(" ")[0]), ["npm", "cargo"]);
+  const compile = (run: any) => ({ run, start: async (...a: any[]) => run(...a), exec });
+  await buildHere(warm.root, warm.job, compile(appSteps(warm.root, log)));
+  assert.deepEqual(log.map((l) => l.split(" ")[0]), ["npm", "cargo", "nice"]);
   const w = workFolder("prod", { targetCacheRoot: cache });
   const run = appSteps(w.root, log);
-  assert.throws(() => buildHere(w.root, w.job, { exec, run: (p: string, argv: string[], o: any) => { if (/make-msi/.test(argv.join())) throw new Error("light.exe failed"); run(p, argv, o); } }), /light\.exe/);
+  await assert.rejects(buildHere(w.root, w.job, compile((p: string, argv: string[], o: any) => { if (/make-msi/.test(argv.join())) throw new Error("light.exe failed"); run(p, argv, o); })), /light\.exe/);
   const result = JSON.parse(readFileSync(join(w.root, "result.json"), "utf8"));
   assert.deepEqual(result.stop, { step: "windows.package-2", reason: "light.exe failed" });
   assert.ok(!existsSync(join(w.root, "src", "target", "release")) && existsSync(join(cache, result.targetCache.key, TARGET_CACHE_MARKER)));
   const none = workFolder("prod");
-  assert.throws(() => buildHere(none.root, none.job, { exec, run: (p: string, argv: string[], o: any) => { if (!/make-msi/.test(argv.join())) appSteps(none.root, log)(p, argv, o); } }), /the steps made no sample-code-v1\.3\.0-windows-x64\.msi/);
+  await assert.rejects(buildHere(none.root, none.job, compile((p: string, argv: string[], o: any) => { if (!/make-msi/.test(argv.join())) appSteps(none.root, log)(p, argv, o); })), /the steps made no sample-code-v1\.3\.0-windows-x64\.msi/);
 });
 
-test("a step runs in its folder with its words unchanged", () => {
+test("Windows: the app and what is beside it compile at the same time, and a failure of either stops the build after both ended", async () => {
+  const go = async (fail: string) => {
+    const w = workFolder("prod"), log: string[] = [], done: string[] = [], run = appSteps(w.root, log), at: Record<string, any> = {};
+    let running = 0, most = 0;
+    const start = async (platform: string, argv: string[], options: any) => {
+      const name = argv.at(-1) === "app" ? "app" : "voice";
+      at[name] = { argv, target: options.env.CARGO_TARGET_DIR };
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, name === fail ? 5 : 40));
+      running--;
+      done.push(name);
+      if (name === fail) throw new Error(`${name} does not compile`);
+      run(platform, argv, options);
+    };
+    const error = await buildHere(w.root, w.job, { run, start, exec: () => "" }).then(() => "", (e: Error) => e.message);
+    return { error, most, at, log, done: done.sort(), result: JSON.parse(readFileSync(join(w.root, "result.json"), "utf8")) };
+  };
+  const good = await go("");
+  assert.deepEqual([good.error, good.most], ["", 2]);
+  assert.deepEqual(good.at.voice.argv.slice(0, 4), ["nice", "-n", "19", "cargo"], "it gets only the processor time that the app leaves");
+  assert.equal(good.at.app.argv[0], "cargo");
+  assert.equal(good.at.voice.target, `${good.at.app.target}/beside`);
+  assert.ok(good.result.steps["compile-1"] >= 0 && good.result.steps["compile-2"] >= 0 && good.result.seconds >= 0);
+  for (const [name, stop] of [["app", "compile-1"], ["voice", "compile-2"]]) {
+    const bad = await go(name);
+    assert.deepEqual([bad.error, bad.result.stop.step, bad.done], [`${name} does not compile`, stop, ["app", "voice"]]);
+    assert.ok(!bad.log.some((l) => /make-msi/.test(l)), "nothing is packed");
+  }
+});
+
+test("Windows: an app without extra programs compiles as before, in one folder and without another priority", async () => {
+  const cache = temp(), log: string[] = [];
+  const build = () => {
+    const w = workFolder("prod", { targetCacheRoot: cache, config: tauriApp }, tauriApp);
+    log.length = 0;
+    const run = (_: string, argv: string[], options: any) => {
+      log.push(argv.join(" "));
+      if (argv.includes("tauri")) write(join(options.env.CARGO_TARGET_DIR, "release", "bundle", "nsis", "x-setup.exe"), "setup");
+      if (argv[0] === "sh") write(argv.at(-1)!, readFileSync(join(w.root, "src", "shared/src-tauri/target/release/bundle/nsis/x-setup.exe"), "utf8"));
+    };
+    return buildHere(w.root, w.job, { run, start: () => assert.fail("nothing runs beside the app"), exec: () => "rustc 1.99" });
+  };
+  const first = await build();
+  assert.deepEqual(log.map((l) => l.split(" ")[0]), ["npm", "node", "npm", "sh"]);
+  assert.deepEqual(readdirSync(join(cache, first.targetCache.key)).sort(), [TARGET_CACHE_MARKER, "release"]);
+  const second = await build();
+  assert.equal(second.targetCache.hit, true);
+  assert.equal(log.filter((l) => l.startsWith("cargo clean")).length, 1);
+  assert.deepEqual(second.sizes, { "sample-forge-v1.3.0-windows-x64-setup.exe": 5 });
+});
+
+test("the crates are uploaded again unless the PC checked them for this very Cargo.lock", async () => {
+  const ask = (exec: any, home = "C:/home/a") => remoteHasCrates("pc", home, LOCK, exec);
+  assert.equal(ask(() => `${lockHash(LOCK)}\r\n`), true);
+  for (const answer of ["", hex("another")]) assert.equal(ask(() => answer), false);
+  assert.equal(ask(() => { throw new Error("ssh failed"); }), false);
+  assert.throws(() => ask(() => "", "C:/x'; rm"), /not a plain folder/);
+  // Crates that do not match leave no word that they are there.
+  const w = workFolder("prod");
+  write(join(w.cargoHome, CHECKED_LOCK_MARKER), lockHash(LOCK));
+  write(join(w.cargoHome, "registry", "cache", "index", "dep-1.0.0.crate"), "changed");
+  await assert.rejects(buildHere(w.root, w.job, { exec: () => "" }), /checksum mismatch/);
+  assert.ok(!existsSync(join(w.cargoHome, CHECKED_LOCK_MARKER)));
+});
+
+test("a step runs in its folder with its words unchanged", async () => {
   const dir = temp(), file = join(dir, "a b.txt");
   runStep(process.platform === "win32" ? "windows" : "mac", ["sh", "-c", 'printf %s "$1" > "$2"', "_", 'two words "and" $quotes', "a b.txt"], { cwd: dir });
   assert.equal(readFileSync(file, "utf8"), 'two words "and" $quotes');
   runStep("windows", ["npm", "--version"], { cwd: dir, stdio: "ignore" });
+  // The way of what is compiled beside the app, with the lower priority.
+  await startStep("windows", ["nice", "-n", "19", "sh", "-c", 'printf %s "$1" > "$2"', "_", 'again "and" $quotes', "a b.txt"], { cwd: dir });
+  assert.equal(readFileSync(file, "utf8"), 'again "and" $quotes');
+  await assert.rejects(startStep("windows", ["sh", "-c", "exit 3"], { cwd: dir }), /Command failed: sh -c exit 3/);
 });
 
 const SHA1 = "12".repeat(20), SHA256 = "ab".repeat(32);
@@ -256,14 +334,14 @@ test("one certificate listed twice is one, two are refused, and it must be the i
   assert.equal(verifyMacCertMatch({ keychainCertSha256: "", installedAppCertSha256: SHA256 }).ok, false);
 });
 
-test("Mac: production signs with the certificate's SHA-1 inside the keychain, DEV without a key", posix, () => {
+test("Mac: production signs with the certificate's SHA-1 inside the keychain, DEV without a key", posix, async () => {
   for (const variant of ["prod", "dev"]) {
     const w = workFolder(variant, { platform: "mac", keychain: "k", refApp: "/Applications/Sample Code.app" });
     const log: string[] = [];
     let open = false;
     const run = appSteps(w.root, []);
     const sign = (_: string, fn: (path: string) => unknown) => { open = true; try { return fn("/k"); } finally { open = false; } };
-    buildHere(w.root, w.job, { sign, exec: keys([]), run: (p: string, argv: string[], o: any) => { log.push(`${open ? "open" : "closed"} ${argv[1]} ${argv.at(-1)}`); run(p, argv, o); } });
+    await buildHere(w.root, w.job, { sign, exec: keys([]), run: (p: string, argv: string[], o: any) => { log.push(`${open ? "open" : "closed"} ${argv[1]} ${argv.at(-1)}`); run(p, argv, o); } });
     const signing = log.filter((l) => /sign-app|verify-signed|pack-archives/.test(l));
     assert.deepEqual(signing.map((l) => l.split(" ").at(-1)), Array(3).fill(variant === "prod" ? SHA1 : "-"));
     assert.ok(log.every((l) => l.startsWith("open") === (variant === "prod" && signing.includes(l))), "nothing else runs while the key is open");
@@ -296,6 +374,7 @@ test("the Windows PC gets one bundle, a failed build still cleans up, and only b
   assert.equal(ok.error, "");
   assert.equal(readFileSync(join(ok.root, "out", "a.msi"), "utf8"), "msi");
   assert.ok(!existsSync(join(ok.root, "bundle.tar")));
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(ok.root, "result.json"), "utf8")).transfer), ["upload", "remote", "fetch"]);
   const bad = go(true);
   assert.match(bad.error, /the build on the Windows PC failed/);
   assert.ok(bad.log.some((l) => /scp .*result\.json/.test(l)), "the reason comes along");
@@ -388,7 +467,7 @@ test("a whole DEV build: both computers at once, and one that fails is reported 
     files: { mac: { prod: "sample-v{version}.dmg", dev: "sample-dev-{version}-macos-arm64.dmg" }, windows: { prod: "sample-v{version}.msi", dev: "sample-dev-{version}-windows-x64.msi" } },
     mac: { bundle: { prod: "{target}/S.app", dev: "{target}/S DEV.app" }, installed: "/Applications/Sample.app" },
     steps: {
-      compile: [{ run: ["cargo", "build", "--release"] }],
+      compile: [{ run: ["cargo", "build", "--release"] }, { run: ["cargo", "build", "--release", "-p", "extra"], platform: "windows", beside: ["extra"] }],
       "mac.bundle": [{ run: ["sh", "bundle.sh", "{bundle}", "{version}"] }],
       "mac.package": [{ run: ["cp", "target/release/program", "{file}"] }],
       "windows.package": [{ run: ["sh", "msi.sh", "{file}"] }],
@@ -412,14 +491,16 @@ codesign --force --sign - "$1"
   shim("cargo", `[ "$1" = clean ] && exit 0
 if [ "$1" = fetch ]; then mkdir -p "$CARGO_HOME/registry/cache/i"; printf dep-bytes > "$CARGO_HOME/registry/cache/i/dep-1.0.0.crate"; exit 0; fi
 case "$PWD" in ${pc}*|/private${pc}*) who=windows;; *) who=mac;; esac
+case "$*" in *"-p extra") who=extra;; esac
 echo "$who start" >> "${bin}/order"; sleep 1; echo "$who end" >> "${bin}/order"
 [ ! -f fail-$who ] || { echo "$who: the compiler stopped"; exit 1; }
-mkdir -p "$CARGO_TARGET_DIR/release"; echo "$who" > "$CARGO_TARGET_DIR/release/program"`);
+mkdir -p "$CARGO_TARGET_DIR/release"; if [ $who = extra ]; then echo x > "$CARGO_TARGET_DIR/release/extra"; else echo "$who" > "$CARGO_TARGET_DIR/release/program"; fi`);
   // The PC: its drive C: is a folder here.
   shim("cygpath", `echo "\${2/C:/${pc}}"`);
   shim("tar", `/usr/bin/tar "$@" && { [ "$1 $2" != "-xf bundle.tar" ] || sed -i '' "s#C:/#${pc}/#g" job.json; }`);
   shim("ssh", `cmd="\${2//C:\\//${pc}/}"
 case "$cmd" in
+  *Get-Content*) cat "$(grep -oE "'[^']+'" <<< "$cmd" | tr -d "'")" 2>/dev/null;;
   *New-Item*) grep -oE "'[^']+'" <<< "$cmd" | tr -d "'" | while read -r d; do mkdir -p "$d"; done;;
   *Remove-Item*-Recurse*) d=$(sed -E "s/.*Remove-Item -LiteralPath '([^']+)' -Recurse.*/\\1/" <<< "$cmd"); [ ! -e "$d/src/target/release" ] || exit 1; echo "removed" >> "${bin}/order"; rm -rf "\${d:?}";;
   *Remove-Item*) f=$(grep -oE "'[^']+'" <<< "$cmd" | tr -d "'"); rm -f "$f";;
@@ -435,7 +516,8 @@ esac`);
   };
   const good = go();
   assert.equal(good.status, 0, good.all);
-  assert.deepEqual(good.order.slice(0, 2).map((l) => l.split(" ")[1]), ["start", "start"], "side by side");
+  assert.deepEqual(good.order.slice(0, 3).sort(), ["extra start", "mac start", "windows start"], "side by side");
+  assert.match(good.stdout, /not known to be on the PC: uploaded/);
   const [dist] = readdirSync(join(good.work, "dev")).filter((f) => f.startsWith("dist-")), meta = dist.replace("dist-", "meta-");
   assert.deepEqual(readdirSync(join(good.work, "dev", dist)).map((f) => `${f}: ${readFileSync(join(good.work, "dev", dist, f), "utf8").trim()}`), ["sample-dev-1.3.0-macos-arm64.dmg: mac", "sample-dev-1.3.0-windows-x64.msi: windows"]);
   assert.deepEqual(readdirSync(join(good.work, "dev", meta)).sort(), ["SHA256SUMS", "build-meta.json", "files-sha256"]);
@@ -450,6 +532,7 @@ esac`);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^ERROR: windows stopped at compile-1: /m);
   assert.match(bad.all, /windows: the compiler stopped/, "the end of the PC's log is shown");
-  assert.ok(bad.order.includes("mac end") && bad.order.includes("removed"), "the Mac finished, and the PC is clean");
+  assert.match(bad.stdout, /already on the PC: not uploaded again/, "the same Cargo.lock");
+  assert.ok(bad.order.includes("extra end") && bad.order.includes("mac end") && bad.order.includes("removed"), "the Mac finished, and the PC is clean");
   assert.deepEqual([metrics(bad.stdout).windows.stop, metrics(bad.stdout).windows.targetCache.hit, metrics(bad.stdout).mac.stop], ["compile-1", true, null]);
 });

@@ -17,8 +17,10 @@
       { "run": ["node", "scripts/set-version.mjs", "v{version}"], "warm": false }
     ],
     "compile": [
-      { "run": ["cargo", "build", "--locked", "--release", "-p", "app", "-p", "voice", "--features", "voice/engine"], "variant": "prod" },
-      { "run": ["cargo", "build", "--locked", "--release", "-p", "app", "-p", "voice", "--features", "app/ks-selftest,voice/engine"], "variant": "dev" }
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "app"], "variant": "prod" },
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "app", "--features", "app/ks-selftest"], "variant": "dev" },
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "voice", "--features", "voice/engine"], "platform": "mac" },
+      { "run": ["cargo", "build", "--locked", "--release", "-p", "voice", "--features", "voice/engine"], "platform": "windows", "beside": ["voice.exe"] }
     ],
     "mac.bundle": [{ "run": ["sh", "desktop/mac/make-app.sh", "{variant}", "{target}/app"] }],
     "mac.sign": [
