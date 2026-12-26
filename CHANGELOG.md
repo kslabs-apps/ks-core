@@ -21,6 +21,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Fixed
 
+- **A stream opened over a playing one keeps its time limit** (`KU-085`, Mac and Windows player): when libVLC hung just then, the player stayed at "opening" or "playing" for ever instead of reporting a time-out.
 - **"Tell the site" runs whenever the release is public** (`KU-083`), also when a check after publishing failed or the job is run again.
 - **`release-verify.mjs published` needs no `--dir`** (`KU-084`); the other commands say by name that it is missing.
 - **`release-verify.mjs` runs from `node_modules`:** Node reads no TypeScript there, so the updater is read from a copy outside.

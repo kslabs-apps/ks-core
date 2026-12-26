@@ -1,4 +1,5 @@
 # 2026-12-26
+* **Update**: [Issues](issues.md) (untagged): fixed `KU-085` (a stream opened over a playing one lost its time limit on the desktop).
 * **Update**: [App lock for Android](applock-android.md#forgot-pin) (untagged): "Forgot PIN?" through the phone's own lock, Android 11 and later (`PhoneLockRecovery`, `askPhoneLock`, `phoneLock`). No new dependency.
 * **Update**: [App updates](app-update.md) (untagged): Rust `install_before_swap`, a step of the app's own between the checks and the swap on a Mac.
 * **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.

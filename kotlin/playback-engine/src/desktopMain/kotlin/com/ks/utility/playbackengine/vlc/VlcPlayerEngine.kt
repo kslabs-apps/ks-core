@@ -98,6 +98,11 @@ class VlcPlayerEngine private constructor(
         Thread(r, "libvlc-watchdog").apply { isDaemon = true }
     }
     private val openGeneration = AtomicLong(0L)
+    /**
+     * The open whose item libVLC has now. It is behind [openGeneration] from the moment another item is wanted
+     * until the libVLC thread gets to it: what libVLC says meanwhile is of the earlier item. libVLC thread only.
+     */
+    private var startedGeneration = 0L
     @Volatile private var timedOutGeneration = -1L
     private val watchdogLock = Any()
     private var watchdogFuture: ScheduledFuture<*>? = null
@@ -306,8 +311,10 @@ class VlcPlayerEngine private constructor(
         }
     }
 
-    private fun cancelOpenWatchdog() {
+    /** With [forGeneration]: only while that open is still the wanted one, so never a newer one's limit. */
+    private fun cancelOpenWatchdog(forGeneration: Long? = null) {
         synchronized(watchdogLock) {
+            if (forGeneration != null && openGeneration.get() != forGeneration) return
             watchdogFuture?.cancel(false)
             watchdogFuture = null
         }
@@ -332,8 +339,7 @@ class VlcPlayerEngine private constructor(
         }
         if (!didTimeOut) return
         timedOutGeneration = generation
-        openDeadline = 0
-        cancelOpenWatchdog()
+        cancelOpenWatchdog(forGeneration = generation)
         // Close only this generation's proxy so a late timeout never closes a newer open's proxy.
         closeProxy(forGeneration = generation)
         onOpenTimeoutHook?.invoke()
@@ -399,6 +405,7 @@ class VlcPlayerEngine private constructor(
             val mp = player ?: return@launch
             timeline.mark(OpenTimeline.Stage.OnPlayerThread, number)
             FrameStats.mark("mediaOpen")
+            startedGeneration = generation
             everPlayed = false
             classifying = null
             openDeadline = 0
@@ -483,7 +490,7 @@ class VlcPlayerEngine private constructor(
             // which can always draw them.
             val hardware = hardwareOption != null && path != null && !media.isStream && !hasSubtitles(l, inst, path)
             if (path == null || !start(l, inst, mp, path, hardware, startMs = startPositionMs.coerceAtLeast(0))) {
-                cancelOpenWatchdog()
+                cancelOpenWatchdog(forGeneration = generation)
                 _state.update { it.copy(status = PlaybackStatus.Error, error = PlayerError.CannotOpen) }
             } else if (media.isStream) {
                 openDeadline = System.nanoTime() + openTimeoutMs * 1_000_000
@@ -806,11 +813,11 @@ class VlcPlayerEngine private constructor(
                     status == PlaybackStatus.Ended || status == PlaybackStatus.Error
                 ) {
                     openDeadline = 0
-                    cancelOpenWatchdog()
+                    cancelOpenWatchdog(forGeneration = startedGeneration)
                 }
                 // libVLC can stay opening for ever, with no error: report it, so the host can retry.
                 if (openDeadline != 0L && status == PlaybackStatus.Opening && System.nanoTime() > openDeadline) {
-                    onOpenTimeout(openGeneration.get())
+                    onOpenTimeout(startedGeneration)
                     delay(POLL_MS)
                     continue
                 }
@@ -822,7 +829,7 @@ class VlcPlayerEngine private constructor(
                 val seekable = if (status in SEEK_KNOWN && length > 0) l.libvlc_media_player_is_seekable(mp) != 0 else current.seekable
                 _state.update {
                     // Stopped, or another file was opened, since this poll began: what it found is of the last one.
-                    if (it.media != current.media) return@update it
+                    if (it.media != current.media || openGeneration.get() != startedGeneration) return@update it
                     // Watchdog fired while this poll was running: never overwrite its timeout error back to Opening.
                     if (it.timedOut && status != PlaybackStatus.Error) return@update it
                     var next = it.copy(

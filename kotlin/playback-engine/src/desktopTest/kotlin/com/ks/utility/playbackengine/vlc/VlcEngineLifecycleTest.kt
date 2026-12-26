@@ -252,4 +252,47 @@ class VlcEngineLifecycleTest {
             engine.release()
         }
     }
+
+    /**
+     * [next] is opened while a look at the playing item is under way (the look asks for the volume when
+     * the item begins to play), and libVLC then hangs in the stop before [next].
+     */
+    private fun timesOutAfterASwitchDuringALook(next: MediaRef): Unit = runBlocking {
+        val hang = CountDownLatch(1)
+        val switched = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var engine: VlcPlayerEngine
+        val vlc = FakeVlc { name, _ ->
+            when (name) {
+                "libvlc_media_player_get_state" -> LibVlc.STATE_PLAYING
+                "libvlc_audio_set_volume" -> { if (switched.compareAndSet(false, true)) engine.open(next); null }
+                "libvlc_media_player_stop" -> { if (switched.get()) hang.await(20, TimeUnit.SECONDS); null }
+                else -> null
+            }
+        }
+        engine = VlcPlayerEngine.of(vlc.loaded, openTimeoutMs = 300)
+        try {
+            engine.open(FIRST)
+            until("the switch") { switched.get() }
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!engine.state.value.timedOut && System.nanoTime() < end) Thread.sleep(5)
+            val state = engine.state.value
+            assertEquals(PlaybackStatus.Error, state.status, "the new stream has no time limit any more")
+            assertTrue(state.timedOut)
+            assertEquals(next, state.media)
+        } finally {
+            hang.countDown()
+            engine.release()
+        }
+    }
+
+    // issue: KU-085
+    @Test fun aStreamOpenedWhileThePlayingOneIsLookedAtKeepsItsTimeLimit() =
+        timesOutAfterASwitchDuringALook(MediaRef("http://127.0.0.1:9/second.m3u8", "second"))
+
+    // issue: KU-085
+    @Test fun theSameStreamOpenedAgainMeanwhileIsNotCalledPlaying() = timesOutAfterASwitchDuringALook(FIRST)
+
+    private companion object {
+        val FIRST = MediaRef("http://127.0.0.1:9/first.m3u8", "first")
+    }
 }
