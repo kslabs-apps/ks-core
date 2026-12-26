@@ -126,6 +126,7 @@ internal object SevenZBackend {
                     totalEntriesHint = selectedCount,
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
 
                 while (true) {

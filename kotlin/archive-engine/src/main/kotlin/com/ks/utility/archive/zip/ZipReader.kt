@@ -81,6 +81,7 @@ internal object ZipReader {
                     totalEntriesHint = selected.size,
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
 
                 for (item in selected) {

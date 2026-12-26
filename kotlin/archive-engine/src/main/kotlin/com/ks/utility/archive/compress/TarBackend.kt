@@ -124,6 +124,7 @@ internal object TarBackend {
                     totalEntriesHint = selectedHint,
                     totalExpectedBytesHint = expectedBytesHint,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
                 while (true) {
                     val raw = tar.nextEntry ?: break
