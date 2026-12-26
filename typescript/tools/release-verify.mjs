@@ -23,13 +23,16 @@
 //              (run-selftest.mjs, specs/release-workflow.md, "Self-test gate") and uninstalls it.
 //   unchanged  The draft still holds exactly the verified files (just before publishing).
 //   published  The releases API shows the release as published, and as the latest if it is one.
+//              The one command that needs no --dir.
 //
+// `published` and `baseline` run when a release is public already, too late to stop it: `--rehearse`
+// runs them before, on what publishing would make of the draft, and changes nothing on GitHub.
 // `--dir` holds files/ and meta/ (SHA256SUMS; release.json and releases.json for a release).
 // `--report` (a DEV build) prints every problem as a warning and never fails.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -706,8 +709,20 @@ async function startApk(file, previousFile, version, tag) {
 
 // ----- the commands -----
 
+/**
+ * The updater's address for an import. Node does not read TypeScript below a node_modules folder,
+ * where an app that builds on its own computer has these tools: there a copy outside is used.
+ */
+export function importable(src, copyTo = () => mkdtempSync(join(tmpdir(), "ks-updater-"))) {
+  if (!src.split(/[\\/]/).includes("node_modules")) return pathToFileURL(join(src, "appUpdate.ts")).href;
+  const dir = copyTo();
+  writeFileSync(join(dir, "package.json"), '{"type":"module"}\n');
+  cpSync(src, join(dir, "src"), { recursive: true });
+  return pathToFileURL(join(dir, "src", "appUpdate.ts")).href;
+}
+
 async function updaterModule(ref) {
-  if (!ref) return import(new URL("../src/appUpdate.ts", import.meta.url).href);
+  if (!ref) return import(importable(fileURLToPath(new URL("../src", import.meta.url))));
   const dir = mkdtempSync(join(tmpdir(), "ks-previous-utility-"));
   run("git", ["clone", "-q", "--depth", "1", "--branch", ref, "-c", "advice.detachedHead=false", KS_UTILITY, dir]);
   return import(pathToFileURL(join(dir, "typescript", "src", "appUpdate.ts")).href);
@@ -727,6 +742,8 @@ export function pretendRelease(dir, repo, tag) {
 }
 
 export async function command(name, o) {
+  if (!o.dir && name !== "published") throw new Error("--dir <the folder with files/ and meta/> is missing");
+  if (o.rehearse && !["published", "baseline"].includes(name)) throw new Error("--rehearse is for `published` and `baseline` only");
   const [owner, repoName] = o.repo.split("/");
   const repo = { owner, name: repoName };
   const filesDir = o.dir ? join(o.dir, "files") : null;
@@ -739,8 +756,10 @@ export async function command(name, o) {
   const apps = o.apps ? parseApps(o.apps) : null;
   const mine = (app) => (r) => (app ? appRelease(r, apps, app) : r);
   const api = (path) => JSON.parse(run("gh", ["api", path]));
-  const releases = () => (existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
+  const releases = () => (o.dir && existsSync(meta("releases.json")) ? json(meta("releases.json")) : api(`repos/${o.repo}/releases?per_page=100`));
   const previousFile = (f) => (o.previous && existsSync(join(o.previous, f)) ? join(o.previous, f, readdirSync(join(o.previous, f))[0] ?? "") : null);
+  /** What publishing would make of the draft (a rehearsal's has a stand-in tag). */
+  const asPublished = () => ({ ...json(meta("release.json")), tag_name: o.tag, draft: false });
   const problems = [];
   const attempt = async (what, step) => {
     try { problems.push(...(await step())); } catch (e) { problems.push(`${what} could not be checked: ${`${e.stderr ?? ""}`.trim() || e.message}`); }
@@ -829,7 +848,7 @@ export async function command(name, o) {
     if (release.tag_name !== o.tag) problems.push(`the draft is for ${release.tag_name}, not ${o.tag}`);
     problems.push(...assetProblems(release, readFileSync(meta("SHA256SUMS"), "utf8"), signatureText()));
   } else if (name === "baseline") {
-    const release = api(`repos/${o.repo}/releases/tags/${o.tag}`);
+    const release = o.rehearse ? asPublished() : api(`repos/${o.repo}/releases/tags/${o.tag}`);
     // A run again keeps the first record: counts taken later would hide real downloads.
     if ((release.assets ?? []).some((a) => a.name === BASELINE)) console.log(`${o.tag} already has ${BASELINE}`);
     else {
@@ -842,9 +861,13 @@ export async function command(name, o) {
       });
       const text = `${JSON.stringify(downloadBaseline(release, downloaded), null, 2)}\n`;
       writeFileSync(meta(BASELINE), text);
-      run("gh", ["release", "upload", o.tag, meta(BASELINE), "--repo", o.repo]);
+      if (!o.rehearse) run("gh", ["release", "upload", o.tag, meta(BASELINE), "--repo", o.repo]);
       console.log(text);
     }
+  } else if (name === "published" && o.rehearse) {
+    // `publish` marks a plain tag as the latest and leaves the latest alone for a platform's.
+    const latest = /^v\d/.test(o.tag) ? { tag_name: o.tag } : api(`repos/${o.repo}/releases/latest`);
+    problems.push(...publishedProblems(asPublished(), latest, o.tag, releases()));
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
     for (let tries = 0; ; tries++) {
@@ -906,7 +929,7 @@ async function main(argv) {
   const o = {};
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i].replace(/^--/, "");
-    if (key === "report" || key === "clean-exit") o[key] = true;
+    if (key === "report" || key === "clean-exit" || key === "rehearse") o[key] = true;
     else {
       if (i + 1 >= rest.length) {
         console.error(`missing value for --${key}`);
@@ -917,7 +940,7 @@ async function main(argv) {
   }
   o.only = o.only?.split(",");
   if (!name || !o.repo || !o.tag || !/^\d+\.\d+\.\d+$/.test(o.version ?? "")) {
-    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--report]");
+    console.error("usage: release-verify.mjs <command> --repo <owner/name> --tag <tag> --version <X.Y.Z> [--dir <dir>] [--previous <dir>] [--only <kinds>] [--cert <sha256>] [--apps <JSON>] [--renamed-from <names>] [--rehearse] [--report]");
     return 2;
   }
   if (o["renamed-from"] !== undefined) {
