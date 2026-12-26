@@ -191,8 +191,25 @@ class PhoneLockRecoveryTest {
         assertFalse(recovery().state.value.on)
     }
 
+    @Test fun withADigestOnlyTheSameContentOpens() = runTest {
+        fun recovery() = PhoneLockRecovery(store, seal, { phone }, Dispatchers.Unconfined, keepDigest = true)
+        assertTrue(recovery().turnOn(secret))
+        assertContentEquals(secret, recovery().opened())
+        recovery().noticeSeen()
+        assertContentEquals(secret, recovery().opened())
+        val saved = store.text!!
+        val other = RecoveryRecord(byteArrayOf(seal.key!!) + ByteArray(32), null, RecoveryRecord.parse(saved).digest)
+        for (text in listOf(other.encode(), saved.substringBeforeLast(';') + ";-")) {
+            store.text = text
+            assertNull(recovery().opened())
+        }
+        store.text = null
+        PhoneLockRecovery(store, seal, { phone }, Dispatchers.Unconfined).turnOn(secret)
+        assertNull(RecoveryRecord.parse(store.text!!).digest, "only where it is asked for")
+    }
+
     @Test fun aDamagedTextIsOff() = runTest {
-        for (bad in listOf("", "2;AAAA;-", "1;%%%;-", "1;-;-", "rubbish")) {
+        for (bad in listOf("", "2;AAAA;-;-", "1;%%%;-;-", "1;-;-;-", "1;AAAA;-", "rubbish")) {
             store.text = bad
             val r = recovery()
             assertEquals(RecoveryState(on = false, null), r.state.value)

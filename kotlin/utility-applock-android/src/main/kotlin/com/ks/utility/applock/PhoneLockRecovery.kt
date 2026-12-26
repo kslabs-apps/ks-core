@@ -1,6 +1,7 @@
 package com.ks.utility.applock
 
 import android.content.Context
+import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.Cipher
 import kotlinx.coroutines.CoroutineDispatcher
@@ -44,17 +45,19 @@ public enum class RecoveryResult {
     NOT_NOW,
 }
 
-/** The stored text: `1;box;notice`, `-` for none. No box: the person or a removed phone lock switched it off. */
-internal class RecoveryRecord(val box: ByteArray?, val notice: RecoveryNotice?) {
-    fun encode(): String = "1;${box?.let(Base64.getEncoder()::encodeToString) ?: "-"};${notice?.name ?: "-"}"
+/** The stored text: `1;box;notice;digest`, `-` for none. No box: the person or a removed phone lock switched it off. */
+internal class RecoveryRecord(val box: ByteArray?, val notice: RecoveryNotice?, val digest: ByteArray? = null) {
+    fun encode(): String = listOf("1", box.text(), notice?.name ?: "-", digest.text()).joinToString(";")
+
+    private fun ByteArray?.text() = this?.let(Base64.getEncoder()::encodeToString) ?: "-"
 
     companion object {
         /** A damaged text counts as switched off. */
         fun parse(text: String): RecoveryRecord {
             val parts = text.split(';')
-            if (parts.size != 3 || parts[0] != "1") return RecoveryRecord(null, null)
-            val box = parts[1].takeIf { it != "-" }?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-            return RecoveryRecord(box, RecoveryNotice.entries.firstOrNull { it.name == parts[2] })
+            if (parts.size != 4 || parts[0] != "1") return RecoveryRecord(null, null)
+            fun bytes(part: String) = part.takeIf { it != "-" }?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+            return RecoveryRecord(bytes(parts[1]), RecoveryNotice.entries.firstOrNull { it.name == parts[2] }, bytes(parts[3]))
         }
     }
 }
@@ -65,6 +68,10 @@ internal class RecoveryRecord(val box: ByteArray?, val notice: RecoveryNotice?) 
  * pattern, password, or a strong fingerprint or face. [open] gives the content; that is the proof, a
  * prompt alone is none. Then the app lets the person set a new lock.
  *
+ * With `keepDigest` the SHA-256 of the content is kept beside the box, and only a content that matches it
+ * opens: for a random token, which the app cannot check itself. An app that seals its real key checks that
+ * key against its data instead.
+ *
  * It never touches the app's lock, and a failure of its own never makes a new key for an old box. Make one
  * per process.
  */
@@ -73,9 +80,10 @@ public class PhoneLockRecovery internal constructor(
     private val key: RecoverySeal,
     private val phoneLock: () -> PhoneLock,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val keepDigest: Boolean = false,
 ) {
-    public constructor(alias: String, storage: RecoveryStorage, context: Context) :
-        this(storage, PhoneLockKey(alias), context.applicationContext.let { app -> { phoneLock(app) } })
+    public constructor(alias: String, storage: RecoveryStorage, context: Context, keepDigest: Boolean = false) :
+        this(storage, PhoneLockKey(alias), context.applicationContext.let { app -> { phoneLock(app) } }, keepDigest = keepDigest)
 
     private val mutex = Mutex()
     private val _state = MutableStateFlow(runCatching { storage.read() }.getOrNull().toState())
@@ -107,7 +115,7 @@ public class PhoneLockRecovery internal constructor(
 
     public suspend fun noticeSeen(): Unit = locked {
         val record = runCatching { storage.read() }.getOrNull()?.let(RecoveryRecord::parse) ?: return@locked
-        save(RecoveryRecord(record.box, null))
+        save(RecoveryRecord(record.box, null, record.digest))
     }
 
     /**
@@ -116,7 +124,8 @@ public class PhoneLockRecovery internal constructor(
      */
     public suspend fun open(ask: suspend (Cipher) -> BiometricResult, use: suspend (ByteArray) -> Unit): RecoveryResult {
         val text = withContext(io) { runCatching { storage.read() } }.getOrElse { return RecoveryResult.NOT_NOW }
-        val box = text?.let(RecoveryRecord::parse)?.box
+        val record = text?.let(RecoveryRecord::parse)
+        val box = record?.box
         if (box == null || phoneLock() != PhoneLock.READY) return RecoveryResult.GONE
         val cipher = when (val c = withContext(io) { key.cipherFor(box) }) {
             is BiometricCipher.Ready -> c.cipher
@@ -127,6 +136,7 @@ public class PhoneLockRecovery internal constructor(
         return withContext(NonCancellable) {
             val content = withContext(io) { runCatching { key.open(confirmed.cipher, box) } }.getOrNull() ?: return@withContext RecoveryResult.NOT_NOW
             try {
+                if (keepDigest && !MessageDigest.isEqual(digest(content), record.digest)) return@withContext RecoveryResult.NOT_NOW
                 use(content)
             } finally {
                 content.wipe()
@@ -137,12 +147,14 @@ public class PhoneLockRecovery internal constructor(
 
     private fun prepare(secret: ByteArray, notice: RecoveryNotice?): Boolean {
         val box = try { key.seal(secret) } catch (_: Exception) { null }
-        if (box != null && save(RecoveryRecord(box, notice))) return true
+        if (box != null && save(RecoveryRecord(box, notice, if (keepDigest) digest(secret) else null))) return true
         // An earlier box, if there was one, lost its key.
         runCatching { key.destroy() }
         if (_state.value.on) save(RecoveryRecord(null, null))
         return false
     }
+
+    private fun digest(content: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(content)
 
     private fun switchOff(notice: RecoveryNotice?): Boolean {
         val destroyed = runCatching { key.destroy() }.isSuccess

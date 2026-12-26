@@ -44,7 +44,9 @@ Biometric unlock is allowed only after the secret was right in this boot (also w
 ## Forgot PIN
 Android 11 and later. Whoever forgot the app's lock confirms the phone's own PIN, pattern or password, or a strong fingerprint or face, and then sets a new app lock. The data is as before.
 
-- **The box is the proof, not the prompt.** `PhoneLockRecovery` keeps a copy of the app's key, or a random token of an app whose lock is only a gate, sealed by an RSA pair in the Android Keystore. The private half works once for each confirmation (`setUserAuthenticationParameters(0, AUTH_DEVICE_CREDENTIAL or AUTH_BIOMETRIC_STRONG)`), and the prompt is bound to its cipher. The public half seals without asking, so the recovery can be prepared at a normal unlock.
+- **The box is the proof, not the prompt.** `PhoneLockRecovery` keeps a copy of the app's key, or a random token of an app whose lock is only a gate, sealed by an RSA pair in the Android Keystore. The private half works once for each confirmation (`setUserAuthenticationParameters(0, AUTH_DEVICE_CREDENTIAL or AUTH_BIOMETRIC_STRONG)`, `setInvalidatedByBiometricEnrollment(false)`), and the prompt is bound to its cipher. The public half seals without asking, so the recovery can be prepared at a normal unlock.
+- **A random token has its SHA-256 beside the box** (`keepDigest`), compared in constant time: nothing else could tell a wrong content. An app that seals its real key leaves this off and checks the key against its data.
+- **It does not ask `Lockout.biometricAllowed()`:** it works during a wait and right after a restart, which is when it is needed.
 - **Prepared by itself** at the first unlock (`afterUnlock`) when nobody decided about it yet and the phone has a lock; `RecoveryNotice.PREPARED` is there until `noticeSeen`. Once switched off it stays off, and its key is destroyed.
 - **The phone's lock is removed:** Android destroys the key. `afterUnlock` switches the recovery off and leaves `PHONE_LOCK_REMOVED`. It is not made again by itself. Changing the phone's PIN keeps the key; so does a new fingerprint, because adding one needs the phone's PIN.
 - **Any other Keystore or storage failure is `NOT_NOW`.** Nothing is deleted and no key is made for an old box. On Android 11 a destroyed key can look like such a failure; the recovery then does not open, and switching it off and on in the app's settings makes it new.
@@ -72,7 +74,7 @@ Everything is in the app's storage, for this phone only: not in a backup (`noBac
 | Lockout record (`LockoutStorage`) | One short text, not secret. `write` returns when it is on disk as a whole, and throws if it is not; `read` returns null only when there is none. Keep the text as it is |
 | Verifier (`SecretVerifier`) | 57 bytes: `KSPV`, version 1, rounds (4 bytes, big-endian), salt (16), PBKDF2 output (32). Seal it with a Keystore key (`AndroidKeystoreKeyWrapper` of `file-engine-android`, or the app's own). Never use it as a key |
 | Salt and rounds of a derived key (`Kdf`) | Beside what the key seals. A salt of its own, not the verifier's |
-| Recovery text (`RecoveryStorage`) | One text: the box, or that it is off, and the notice. Not secret; `write` as for the lockout record |
+| Recovery text (`RecoveryStorage`) | One text: the box, or that it is off, the notice, and the digest where asked for. Not secret; `write` as for the lockout record |
 | Biometric box (`BiometricKey.seal`) | 12-byte nonce, ciphertext, tag. Delete it when the cipher is `Gone` or biometric unlock is turned off |
 
 An app that already seals a random key with the secret's key (AES-GCM) needs no verifier: opening the box is the check, inside `attempt`.

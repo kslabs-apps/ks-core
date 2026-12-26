@@ -116,6 +116,7 @@ internal class PhoneLockKey(private val alias: String) : RecoverySeal {
         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
         .setUserAuthenticationRequired(true)
         .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL or KeyProperties.AUTH_BIOMETRIC_STRONG)
+        .setInvalidatedByBiometricEnrollment(false) // the default would silently end the recovery with a new fingerprint
         .build()
 
     private companion object {
