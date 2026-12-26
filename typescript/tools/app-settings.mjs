@@ -259,7 +259,7 @@ function main(argv) {
     return 0;
   }
   const bad = report(repo ? [repo] : all, (r) => github(r).get);
-  console.log(bad ? `${bad} app(s) differ. Nothing was changed. One app is changed to the list with --app <repo> --apply, with the owner's yes.` : "Every app is as on the list. Nothing was changed.");
+  console.log(bad ? `${bad} app(s) differ. Nothing was changed. One app is changed to the list with --app <repo> --apply, with the owner's yes.` : `${repo ? "" : "Every app is as on the list. "}Nothing was changed.`);
   return bad ? 1 : 0;
 }
 
