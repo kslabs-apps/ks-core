@@ -286,93 +286,48 @@ test("a production run without a reviewer passes only as a hands-free release wi
   assert.doesNotMatch(every.out, /is the gate/, "said only by a run that goes on");
 });
 
-test("publish tells the site last with KS_SITE_DISPATCH_TOKEN, checks updates.json (D95), and never fails the release", shell, () => {
-  const steps = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
+// issue: KU-083
+test("publish tells the site last, whenever the release is public, and a rehearsal only asks whether it may", shell, () => {
+  const [kotlin, tauri] = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"].map((name) => {
     const text = workflow(name);
     assert.equal(text.match(/kslabs-apps\.github\.io/g)!.length, 1, `${name}: the address is one line`);
     assert.match(text, /\nenv:\n(  .*\n)*  KS_SITE_REPO: kslabs-apps\/kslabs-apps\.github\.io\n/, name);
+    assert.doesNotMatch(text, /scheduled run|own schedule/, `${name}: the site has no timed update`);
     const job = jobs(name).get("publish")!;
     assert.match(job, /\n    environment: production\n/, name);
     assert.match(job, name.startsWith("kotlin") ? /needs\.version\.outputs\.release == 'true' &&/ : /github\.ref_type == 'tag' && inputs\.rehearsal != 'true' &&/, name);
-    const last = job.split(/\n(?=      - )/).at(-1)!;
-    assert.match(last, /^      - name: Tell the site\n        continue-on-error: true\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_SITE_DISPATCH_TOKEN \}\}\n        run: /, name);
-    assert.equal(code(text).match(/secrets\.KS_SITE_DISPATCH_TOKEN/g)!.length, 1, `${name}: only that step has the token`);
-    return script(text, "site");
+    const steps = job.split(/\n(?=      - )/);
+    assert.equal(steps.at(-1)!.trimEnd(), [
+      "      - name: Tell the site",
+      "        if: always() && steps.public.outputs.yes == 'true'",
+      "        continue-on-error: true",
+      "        env:",
+      "          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}",
+      '        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/tell-site.mjs"',
+    ].join("\n"), name);
+    assert.match(steps.at(-2)!, /id: public\n        if: always\(\)\n[\s\S]*PUBLISHED: \$\{\{ steps\.publish\.outcome \}\}/, name);
+    assert.match(steps.find((s) => /name: Publish the draft/.test(s))!, /\n        id: publish\n/, name);
+    // The rehearsal: in a job without the environment, only with a production commit, and never a real message.
+    const check = jobs(name).get("verify-release")!.split(/\n(?=      - )/).find((s) => /tell-site/.test(s))!;
+    assert.match(check, /tell-site\.mjs" --check$/m, name);
+    assert.match(check, name.startsWith("kotlin") ? /prod == 'true' && needs\.version\.outputs\.release != 'true'/ : /inputs\.production-commit != ''/, name);
+    assert.match(jobs(name).get("verify-release")!, /verify published --rehearse\n\s+verify baseline --rehearse/, name);
+    assert.equal(code(text).match(/secrets\.KS_SITE_DISPATCH_TOKEN/g)!.length, 2, `${name}: only those two steps have the key`);
+    return script(text, "public");
   });
-  assert.equal(steps[0], steps[1], "both sides do the same");
-  const tell = (opts: { token: string; ghStatus?: number; repo?: string; tag?: string; responses?: (string | null)[]; waitSecs?: number; pollSecs?: number }) => {
+  assert.equal(kotlin, tauri, "both sides do the same");
+  const isPublic = (published: string, answer: string, status = 0) => {
     const dir = temp();
-    const responses = opts.responses ?? [];
-    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$*" > "${dir}/gh.log"\nexit ${opts.ghStatus ?? 0}\n`);
-    writeFileSync(join(dir, "count"), "0");
-    responses.forEach((body, idx) => {
-      if (body !== null) writeFileSync(join(dir, `resp${idx}`), body);
-    });
-    writeFileSync(join(dir, "curl"), `#!/bin/sh
-echo "$*" >> "${dir}/curl.log"
-n=$(cat "${dir}/count")
-echo $((n + 1)) > "${dir}/count"
-if [ -f "${dir}/resp\${n}" ]; then cat "${dir}/resp\${n}"; exit 0; fi
-exit 22
-`);
-    writeFileSync(join(dir, "sleep"), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\n`);
-    for (const f of ["gh", "curl", "sleep"]) chmodSync(join(dir, f), 0o755);
-    writeFileSync(join(dir, "gh.log"), "");
-    writeFileSync(join(dir, "curl.log"), "");
-    const r = run(steps[0], {
-      PATH: `${dir}:${process.env.PATH}`,
-      GH_TOKEN: opts.token,
-      KS_SITE_REPO: "o/site",
-      KS_REPO: opts.repo ?? "o/app",
-      KS_TAG: opts.tag ?? "mac-v1.2.3",
-      KS_UPDATES_URL: "https://example.invalid/updates.json",
-      KS_SITE_WAIT_SECONDS: String(opts.waitSecs ?? 30),
-      KS_SITE_POLL_INTERVAL: String(opts.pollSecs ?? 15),
-    });
-    return {
-      ...r,
-      ghLog: readFileSync(join(dir, "gh.log"), "utf8").trim(),
-      curlLog: readFileSync(join(dir, "curl.log"), "utf8").trim(),
-      summary: existsSync(join(r.dir, "summary")) ? readFileSync(join(r.dir, "summary"), "utf8") : "",
-    };
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho '${answer}'\nexit ${status}\n`);
+    chmodSync(join(dir, "gh"), 0o755);
+    const r = run(kotlin, { PATH: `${dir}:${process.env.PATH}`, PUBLISHED: published, KS_REPO: "o/app", KS_TAG: "v1.0.0" });
+    assert.equal(r.status, 0, r.out);
+    return readFileSync(join(r.dir, "out"), "utf8").trim();
   };
-
-  // 1. Missing token: warning + summary + exit 0, no gh or curl call.
-  const without = tell({ token: "" });
-  assert.deepEqual([without.status, without.ghLog, without.curlLog], [0, "", ""]);
-  assert.match(without.out, /::warning::KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
-  assert.match(without.summary, /KS_SITE_DISPATCH_TOKEN is not set \(organisation secret for public repositories\): /);
-
-  // 2. Dispatch failure: warning + summary + exit 0, no curl call.
-  const failed = tell({ token: "t", ghStatus: 1 });
-  assert.deepEqual([failed.status, failed.curlLog], [0, ""]);
-  assert.match(failed.out, /::warning::o\/site could not be told: the site shows mac-v1\.2\.3 after/);
-  assert.match(failed.summary, /o\/site could not be told/);
-
-  // 3. Stale then matching on platform-prefixed mac-v1.2.3.
-  const stale = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.2" }, windows: { tag: "windows-v1.2.2" } } } } });
-  const freshMac = JSON.stringify({ schema: 1, apps: { app: { app: { macos: { tag: "mac-v1.2.3" }, windows: { tag: "windows-v1.2.2" } } } } });
-  const okMac = tell({ token: "t", responses: [stale, freshMac] });
-  assert.deepEqual([okMac.status, okMac.ghLog], [0, "api repos/o/site/dispatches -f event_type=app-released -f client_payload[repo]=o/app -f client_payload[tag]=mac-v1.2.3"]);
-  assert.match(okMac.out, /Verified https:\/\/example\.invalid\/updates\.json shows app mac-v1\.2\.3\./);
-  assert.doesNotMatch(okMac.out, /::warning::/);
-
-  // 4. Multi-component griha-hub (client.* / server.*) with v* tag.
-  const freshHub = JSON.stringify({ schema: 1, apps: { "griha-hub": { client: { android: { tag: "v1.14.0" } }, server: { macos: { tag: "v1.14.0" } } } } });
-  const okHub = tell({ token: "t", repo: "o/griha-hub", tag: "v1.14.0", responses: [freshHub] });
-  assert.equal(okHub.status, 0);
-  assert.match(okHub.out, /Verified https:\/\/example\.invalid\/updates\.json shows griha-hub v1\.14\.0\./);
-
-  // 5. Stale until timeout: clear warning + summary + exit 0 (never fails release).
-  const timedOut = tell({ token: "t", responses: [stale, stale, stale], waitSecs: 30, pollSecs: 15 });
-  assert.equal(timedOut.status, 0);
-  assert.match(timedOut.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 30s \(last seen: app\.macos=mac-v1\.2\.2,app\.windows=windows-v1\.2\.2\)/);
-  assert.match(timedOut.summary, /did not show app mac-v1\.2\.3 within 30s/);
-
-  // 6. Fetch failure until timeout: clear warning + summary + exit 0.
-  const fetchFail = tell({ token: "t", responses: [null, null], waitSecs: 15, pollSecs: 15 });
-  assert.equal(fetchFail.status, 0);
-  assert.match(fetchFail.out, /::warning::https:\/\/example\.invalid\/updates\.json did not show app mac-v1\.2\.3 within 15s \(last seen: fetch-failed\)/);
+  assert.equal(isPublic("success", "", 1), "yes=true", "published in this run, whatever failed after it");
+  assert.equal(isPublic("skipped", "false"), "yes=true", "published by an earlier attempt of the job");
+  assert.equal(isPublic("skipped", '{"message":"Not Found"}', 1), "yes=false", "a draft is not found by its tag");
+  assert.equal(isPublic("failure", "true"), "yes=false");
 });
 
 // issue: KU-077

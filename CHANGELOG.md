@@ -4,6 +4,20 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **The steps after publishing are rehearsed:** a production rehearsal (Kotlin and Tauri) runs `release-verify.mjs published` and `baseline` with the new `--rehearse`, and `tell-site.mjs --check`, which asks whether the site may be told without starting anything there. Nothing is published.
+
+### Changed
+
+- **"Tell the site" is a tool of its own (`tell-site.mjs`)** and no longer a script copied into two workflows. When the site was not told, or does not show the version, the run's summary has a heading that says so and the exact command to run by hand. The text about a scheduled run is gone: the website has no timed update since 2026-12-26. `bring-back.yml` says the same.
+
+### Fixed
+
+- **"Tell the site" runs whenever the release is public** (`KU-083`), also when a check after publishing failed or the job is run again.
+- **`release-verify.mjs published` needs no `--dir`** (`KU-084`); the other commands say by name that it is missing.
+- **`release-verify.mjs` runs from `node_modules`:** Node reads no TypeScript there, so the updater is read from a copy outside.
+
 ## [0.36.0] - 2026-12-24
 
 ### Added
