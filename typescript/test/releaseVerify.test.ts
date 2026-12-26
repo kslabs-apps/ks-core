@@ -291,8 +291,8 @@ test("a production rehearsal builds only a commit of main, never publishes and m
 });
 
 test("the shared repository is named once per workflow, and the signer is the repository it runs from", () => {
-  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml"];
-  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
+  const publishes = ["kotlin-app-release.yml", "tauri-app-release-publish.yml", "own-release-publish.yml"];
+  for (const name of ["kotlin-app-release.yml", "tauri-app-release-check.yml", "tauri-app-release-publish.yml", "tauri-app-release-approve.yml", "own-release-publish.yml", "ks-utility-bump.yml", "notify-apps.yml"]) {
     const code = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/^\s*description:/.test(l)).join("\n");
     assert.deepEqual(code.match(/[^\n]*(?:kumasumit|kslabs-apps)\/[^\n]*/g) ?? [], name === "notify-apps.yml" ? [] : ["  KS_UTILITY_REPO: kslabs-apps/ks-core", ...(publishes.includes(name) ? ["  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io"] : [])], name);
   }
@@ -747,4 +747,11 @@ test("the updater is read from a copy when the tools are inside node_modules", a
   const address = importable(inside);
   assert.doesNotMatch(address, /node_modules/);
   assert.equal(typeof (await import(address)).isNewerVersion, "function");
+});
+
+test("a draft from our own computers may hold the digest of its sums, and only the right one", () => {
+  const sums = `${hex("ks-app-v1.2.0.apk")}  ks-app-v1.2.0.apk\n`;
+  const draft = (digest: string) => { const r = release("v1.2.0", ["ks-app-v1.2.0.apk"]); r.assets.push({ name: "SHA256SUMS", digest: `sha256:${hex(sums)}` } as any, { name: "files-sha256", digest: `sha256:${digest}` } as any); return r; };
+  assert.deepEqual(assetProblems(draft(hex(`${hex(sums)}\n`)), sums), []);
+  assert.match(assetProblems(draft(hex("other")), sums).join(), /files-sha256 in the release is not the verified file/);
 });

@@ -1,0 +1,319 @@
+name: Own release publish
+
+# Publishes the draft release that release-build.mjs uploaded from our own computers (D111,
+# specs/own-build.md). Called by an app's release workflow after tauri-app-release-check.yml,
+# tauri-app-release-approve.yml and release-proofs.yml, in place of its build jobs and of
+# tauri-app-release-publish.yml. Nothing is built here.
+#
+#   With a tag:         verify the draft (Linux), install its Windows package (a clean Windows runner),
+#                       then sign the update list, publish, and tell the site.
+#   With `rehearsal`:   everything of that which can be tried without a draft; publishes nothing.
+#
+# A draft that fails stays: its files were made by hand and can be looked at. Nobody sees a draft.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The check workflow's `tag` output."
+        required: true
+        type: string
+      version:
+        description: "The check workflow's `version` output."
+        required: true
+        type: string
+      platform:
+        description: "The check workflow's `platform` output: all, mac or windows."
+        type: string
+        default: "all"
+      rehearsal:
+        description: "true: try the steps around publishing with stand-ins, publish nothing."
+        type: boolean
+        default: false
+      ks-utility:
+        description: "The check workflow's `ks-utility` output, for the release notes."
+        type: string
+        default: ""
+      notes:
+        description: "Shell command that writes notes.md, with KS_TAG, KS_VERSION and KS_UTILITY set. Empty: the draft's own notes stay."
+        type: string
+        default: ""
+      windows-test:
+        description: "Shell command of the app's own look at the installed Windows package, with KS_FILE set. Empty: none."
+        type: string
+        default: ""
+      renamed-from:
+        description: "Prior production product name(s), comma-separated, as for tauri-app-release-publish.yml."
+        type: string
+        default: ""
+      update-public-keys:
+        description: "Only for an app with update keys of its own: the public keys it carries, separated by a space."
+        type: string
+        default: ""
+    # The caller passes `secrets: inherit`.
+    secrets:
+      KS_UPDATE_KEY:
+        required: false
+      KS_SITE_DISPATCH_TOKEN:
+        required: false
+
+env:
+  # The shared repository, where this workflow's own tools come from.
+  KS_UTILITY_REPO: kslabs-apps/ks-core
+  # The site that is told about a release.
+  KS_SITE_REPO: kslabs-apps/kslabs-apps.github.io
+  KS_REPO: ${{ github.repository }}
+  KS_TAG: ${{ inputs.tag }}
+  KS_VERSION: ${{ inputs.version }}
+  KS_PLATFORM: ${{ inputs.platform }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rehearse:
+    name: Rehearse
+    if: inputs.rehearsal && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
+          ref: ${{ job.workflow_sha || 'release' }}
+          path: ks-core
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: The previous release, the updater, the signature and the steps after publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ks-core/typescript/tools/release-build.mjs rehearse --at-github --version "$KS_VERSION" --platform "$KS_PLATFORM" --repo "$KS_REPO"
+      - name: May the site be told
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
+        run: node ks-core/typescript/tools/tell-site.mjs --check
+
+  # GitHub shows a draft only to a token that may write contents. This job has no secret, enters no
+  # environment, and hands the files on, so the job that runs the installer only reads.
+  verify-draft:
+    name: Verify the draft
+    if: ${{ !inputs.rehearsal && github.event_name == 'push' && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      statuses: read
+    outputs:
+      windows: ${{ steps.files.outputs.windows }}
+    steps:
+      # All commits: the status may be on a parent with the same tree.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
+          ref: ${{ job.workflow_sha || 'release' }}
+          path: ks-core
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Download the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # fetch script: begin
+          [ "$KS_TAG" = "$GITHUB_REF_NAME" ] || { echo "::error::the run is for $GITHUB_REF_NAME, not $KS_TAG"; exit 1; }
+          state="$(gh release view "$KS_TAG" --repo "$KS_REPO" --json isDraft,databaseId --jq '"\(.isDraft) \(.databaseId)"')" || { echo "::error::There is no draft release $KS_TAG: upload it with release-build.mjs upload-draft, then re-run."; exit 1; }
+          [ "${state% *}" = true ] || { echo "::error::$KS_TAG is published already: nothing is changed."; exit 1; }
+          mkdir -p draft release/files release/meta
+          gh release download "$KS_TAG" --repo "$KS_REPO" --dir draft
+          gh api "repos/$KS_REPO/releases/${state#* }" > release/meta/release.json
+          gh api "repos/$KS_REPO/releases?per_page=100" --jq '[.[] | select(.draft | not)]' > release/meta/releases.json
+          # fetch script: end
+      - name: The files are the ones we built from this tree
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # files script: begin
+          node ks-core/typescript/tools/release-build.mjs verify-draft --tag "$KS_TAG" --platform "$KS_PLATFORM" --files draft --repo "$KS_REPO" --sha "$GITHUB_SHA"
+          for f in draft/*; do
+            case "${f##*/}" in
+              SHA256SUMS) cp "$f" release/meta/ ;;
+              files-sha256) ;;
+              SHA256SUMS.sig) echo "::error::the draft holds a signature already; delete that file from the draft and re-run."; exit 1 ;;
+              *) cp "$f" release/files/ ;;
+            esac
+          done
+          windows="$(find release/files -maxdepth 1 -name '*windows-x64*' \( -name '*.msi' -o -name '*.exe' \) -exec basename {} \;)"
+          [ "$(wc -l <<< "$windows")" -eq 1 ] || { echo "::error::more than one Windows package: $windows"; exit 1; }
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          # files script: end
+      - name: Files, SHA256SUMS and the updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() { node ks-core/typescript/tools/release-verify.mjs "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"; }
+          verify files
+          verify updater
+      # The app's own command, so in this job: publish runs no code of the app.
+      - name: Release notes
+        if: inputs.notes != ''
+        env:
+          KS_UTILITY: ${{ inputs.ks-utility }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          bash -eo pipefail -c "$NOTES"
+          [ -s notes.md ] || { echo "::error::the command wrote no notes.md"; exit 1; }
+          cp notes.md release/meta/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: own-release-files
+          path: release/files/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: own-release-meta
+          path: release/meta/
+          retention-days: 7
+          if-no-files-found: error
+
+  # On a clean Windows, never on our own PC, where the released app is in use. (The Mac's package is
+  # checked where it was built.)
+  verify-windows:
+    name: Verify on Windows
+    needs: verify-draft
+    if: ${{ !cancelled() && needs.verify-draft.result == 'success' && needs.verify-draft.outputs.windows != '' }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
+          ref: ${{ job.workflow_sha || 'release' }}
+          path: ks-core
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: own-release-files
+          path: files
+      - name: The app's own look at it
+        if: inputs.windows-test != ''
+        env:
+          KS_FILE: files/${{ needs.verify-draft.outputs.windows }}
+          TEST: ${{ inputs.windows-test }}
+        run: bash -eo pipefail -c "$TEST"
+      - name: Identity, install, start, uninstall
+        uses: ./ks-core/.github/actions/verify-installer
+        with:
+          file: files/${{ needs.verify-draft.outputs.windows }}
+          tag: ${{ inputs.tag }}
+          version: ${{ inputs.version }}
+          variant: prod
+          renamed-from: ${{ inputs.renamed-from }}
+
+  publish:
+    name: Publish
+    needs: [verify-draft, verify-windows]
+    if: >-
+      ${{ !cancelled()
+      && !inputs.rehearsal
+      && github.event_name == 'push' && github.ref_type == 'tag'
+      && needs.verify-draft.result == 'success'
+      && (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && needs.verify-draft.outputs.windows == '')) }}
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || env.KS_UTILITY_REPO }}
+          ref: ${{ job.workflow_sha || 'release' }}
+          path: ks-core
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: own-release-meta
+          path: release/meta
+      - name: The draft still holds the verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ks-core/typescript/tools/release-verify.mjs unchanged --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
+      # The key and the token that uploads are in different steps. Without the key nothing is published.
+      - name: Sign SHA256SUMS
+        env:
+          KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
+          KEYS: ${{ inputs.update-public-keys }}
+        run: |
+          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."; exit 1; }
+          node ks-core/typescript/tools/update-sign.mjs sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
+      - name: Attach the signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$KS_TAG" release/meta/SHA256SUMS.sig --repo "$KS_REPO" --clobber
+      - name: Publish the draft
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # publish script: begin
+          # A plain tag is the latest release; a platform's is not (updaters read the list).
+          latest=--latest=false
+          case "$KS_TAG" in v[0-9]*) latest=--latest ;; esac
+          notes=()
+          [ ! -s release/meta/notes.md ] || notes=(--notes-file release/meta/notes.md)
+          gh release edit "$KS_TAG" --repo "$KS_REPO" --draft=false --prerelease=false "$latest" "${notes[@]}"
+          # publish script: end
+      - name: The releases API shows it published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ks-core/typescript/tools/release-verify.mjs published --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
+      - name: Record the download baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ks-core/typescript/tools/release-verify.mjs baseline --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
+      # As in tauri-app-release-publish.yml: also when a check after publishing failed.
+      - name: Is the release public
+        id: public
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ steps.publish.outcome }}
+        run: |
+          # public script: begin
+          # GitHub answers by tag only for a published release, never for a draft.
+          yes=false
+          if [ "$PUBLISHED" = success ] || [ "$(gh api "repos/$KS_REPO/releases/tags/$KS_TAG" --jq .draft 2>/dev/null || true)" = false ]; then yes=true; fi
+          echo "yes=$yes" >> "$GITHUB_OUTPUT"
+          # public script: end
+      - name: Tell the site
+        if: always() && steps.public.outputs.yes == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
+        run: node ks-core/typescript/tools/tell-site.mjs

@@ -396,7 +396,7 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 | `KEYSTORE_PASSWORD` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
 | `KEY_ALIAS` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
 | `KEY_PASSWORD` | kotlin | required | `production` | `android` of `kotlin-app-release.yml` |
-| `KS_UPDATE_KEY` | kotlin, tauri, rust-native | when the app has a macOS or Windows release, or an updater on Android (`signed-updates`); it is required then, and the release stops without it | `production` | Kotlin: `approve` and `publish` of `kotlin-app-release.yml`. Tauri: `approve` of `tauri-app-release-approve.yml`, `publish` of `tauri-app-release-publish.yml` |
+| `KS_UPDATE_KEY` | kotlin, tauri, rust-native | when the app has a macOS or Windows release, or an updater on Android (`signed-updates`); it is required then, and the release stops without it | `production` | Kotlin: `approve` and `publish` of `kotlin-app-release.yml`. Tauri: `approve` of `tauri-app-release-approve.yml`, `publish` of `tauri-app-release-publish.yml` or of `own-release-publish.yml` |
 | `KS_MAC_CERT_P12_BASE64` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
 | `KS_MAC_CERT_PASSWORD` | tauri, rust-native | when the app signs its Mac app with the suite's own certificate | `production` | the app's own Mac build job |
 | `APPLE_CERTIFICATE` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
@@ -406,7 +406,7 @@ From `v0.32.0`. Automated workers push feature branches, and a branch can carry 
 | `APPLE_PASSWORD` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `APPLE_TEAM_ID` | tauri | when the app is signed with an Apple Developer ID (all six APPLE_ secrets, or none) | `production` | the app's own Mac build job |
 | `KS_APPS_DISPATCH_TOKEN` | ks-utility, kotlin, tauri, rust-native | when hands-free tagging is on | `production` | In ks-utility: `notify` of `notify-apps.yml`, so the apps move to a new tag at once and not on their daily run. In an app: `push-tags` of `merge-to-prod.yml` (KS-Suite's template) |
-| `KS_SITE_DISPATCH_TOKEN` | kotlin, tauri, rust-native | when the site should refresh at once after a release | `organization` (public repositories) | In an app: `publish` (and, in a production rehearsal, `verify-release`) of `kotlin-app-release.yml` and of `tauri-app-release-publish.yml`, and `dispatch-site` of `bring-back.yml`, to tell the site |
+| `KS_SITE_DISPATCH_TOKEN` | kotlin, tauri, rust-native | when the site should refresh at once after a release | `organization` (public repositories) | In an app: `publish` (and, in a production rehearsal, `verify-release`) of `kotlin-app-release.yml` and of `tauri-app-release-publish.yml`, `publish` and `rehearse` of `own-release-publish.yml`, and `dispatch-site` of `bring-back.yml`, to tell the site |
 | `DEV_KEYSTORE_BASE64` | kotlin | required | none (the repository) | `android` (a DEV build). In a production rehearsal also `android`, `draft`, `verify-release` and `verify-android`, for the key that encrypts the files between them |
 | `DEV_KEYSTORE_PASSWORD` | kotlin | required | none (the repository) | `android` (a DEV build) |
 | `DEV_KEY_ALIAS` | kotlin | required | none (the repository) | `android` (a DEV build) |

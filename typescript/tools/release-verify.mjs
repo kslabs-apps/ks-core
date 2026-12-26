@@ -95,7 +95,8 @@ const SIGNATURE = "SHA256SUMS.sig";
 /**
  * A release's assets (GitHub's JSON) against the verified SHA256SUMS: nothing added, removed or
  * changed. The one file publishing may add is SHA256SUMS.sig, the update signature; where this
- * job made it (`signatureText`), the release must hold exactly that.
+ * job made it (`signatureText`), the release must hold exactly that. A draft from our own computers
+ * also has files-sha256, the digest of SHA256SUMS (release-files.mjs).
  */
 export function assetProblems(release, sumsText, signatureText = null) {
   const want = parseSums(sumsText);
@@ -106,6 +107,7 @@ export function assetProblems(release, sumsText, signatureText = null) {
   for (const a of release.assets ?? []) {
     seen.add(a.name);
     if (a.name === SIGNATURE && signatureText === null) continue;
+    if (a.name === "files-sha256" && !want.has(a.name)) want.set(a.name, createHash("sha256").update(`${want.get("SHA256SUMS")}\n`).digest("hex"));
     if (!want.has(a.name)) problems.push(`the release has an unverified file: ${a.name}`);
     else if (a.digest !== `sha256:${want.get(a.name)}`) problems.push(`${a.name} in the release is not the verified file (${a.digest ?? "no digest"})`);
   }

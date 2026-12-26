@@ -13,6 +13,7 @@
 //   warm-cache       Compiles on Windows only to fill the kept third-party code. [--variant prod|dev]
 //   rehearse         Everything of a release that can be tried without building or publishing:
 //                    --version <X.Y.Z> [--platform ...] [--win-host ...] [--keychain ...] [--no-signing]
+//                    --at-github: only what GitHub does (no computer, no key), as own-release-publish.yml
 //   checksums        --files <dir> --meta <dir>
 //   record-status    Pins the files to the commit's tree on GitHub. --commit <sha> --files <dir> --meta <dir>
 //   check-pre-tag    Is the device round there for this tree? --commit <sha> --platforms mac,windows
@@ -692,6 +693,12 @@ function parseFlags(argv) {
   return out;
 }
 
+function rehearsed(problems) {
+  for (const p of problems) console.error(`ERROR: ${p}`);
+  console.log(`release-build rehearse: ${problems.length ? `${problems.length} problem(s)` : "OK"}. Nothing was built or published.`);
+  return problems.length ? 1 : 0;
+}
+
 const NEEDS = {
   plan: ["version"], build: ["version"], rehearse: ["version"], checksums: ["files", "meta"], "record-status": ["commit", "files", "meta"],
   "check-pre-tag": ["commit", "platforms"], "upload-draft": ["tag", "title", "notes", "files", "meta"], "verify-draft": ["tag", "files"],
@@ -770,6 +777,8 @@ async function main(argv) {
     return 0;
   }
 
+  if (cmd === "rehearse" && o["at-github"]) return rehearsed(rehearse({ config, repoDir, version, platforms, repo, signing: false }));
+
   // preflight, build, warm-cache, rehearse: on this Mac, and the PC.
   const pf = runPreflight({ repoDir, commit: o.commit || "HEAD" });
   for (const p of pf.problems) console.error(`ERROR: ${p}`);
@@ -781,12 +790,7 @@ async function main(argv) {
   const refApp = o["ref-app"] || config.mac?.installed;
   const signs = platforms.includes("mac") && (cmd === "rehearse" ? !o["no-signing"] : cmd === "build" && variants.includes("prod"));
   if (signs) preflightMacSigningCert({ keychainName: keychain, refApp });
-  if (cmd === "rehearse") {
-    const problems = rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] });
-    for (const p of problems) console.error(`ERROR: ${p}`);
-    console.log(`release-build rehearse: ${problems.length ? `${problems.length} problem(s)` : "OK"}. Nothing was built or published.`);
-    return problems.length ? 1 : 0;
-  }
+  if (cmd === "rehearse") return rehearsed(rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] }));
   if (cmd !== "preflight") {
     await build({
       config, repoDir, repo, version, commit: pf.commit, platforms, variants, warm: cmd === "warm-cache", work: o.work, winHost, keychain, refApp,

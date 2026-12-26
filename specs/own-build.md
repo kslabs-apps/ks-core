@@ -50,7 +50,34 @@ Decision D112. Only on the PC, in `C:/ks-release-target-cache/<app>`: compiled t
 2. `record-status` writes the commit status `release-files`: the tree and the hash of the sums.
 3. `upload-draft` makes the draft release. A published one is never touched.
 4. `check-pre-tag` says whether the device round passed for this very tree. A round is recorded only by `test-round.mjs`; this tool cannot write one.
-5. After the tag, `verify-draft` compares the draft, the sums and the status.
+5. After the tag, the app's release workflow calls `own-release-publish.yml` in place of its build jobs and `tauri-app-release-publish.yml`:
+
+```yaml
+  publish-own:
+    needs: [version, approve, proofs]
+    if: vars.KS_BUILD_PLACE == 'own'   # and the results of the three jobs, as for `publish`
+    permissions:
+      contents: write
+      statuses: read
+    secrets: inherit
+    uses: kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      version: ${{ needs.version.outputs.version }}
+      platform: ${{ needs.version.outputs.platform }}
+      rehearsal: ${{ needs.version.outputs.rehearsal == 'true' }}
+      ks-utility: ${{ needs.version.outputs.ks-utility }}
+      notes: node scripts/release-notes.mjs "$KS_TAG" --own --ks-utility "$KS_UTILITY" > notes.md
+```
+
+| Job | Does | May write |
+|---|---|---|
+| `verify-draft` | The draft, its sums, the status `release-files`, the updater, and the app's release notes. GitHub shows a draft only to a token that may write contents; the job has no secret | no use of it |
+| `verify-windows` | Identity, install, start and uninstall on a clean Windows; optionally the app's own look (`windows-test`) | no |
+| `publish` | Environment `production`: the draft is unchanged, the update signature, publishing, the check after it, the download counts, and [the site](release-workflow.md#secrets) whenever the release is public. Runs no code of the app | the release |
+| `rehearse` | With `rehearsal: true` only this job: `rehearse --at-github` and whether the site may be told. No draft, no key, nothing is published | no |
+
+A draft that fails stays, so the files can be looked at; nobody else sees it.
 
 ## Not proven yet
-The tool was tested with stand-ins for cargo, SSH and the signing key, on macOS, Linux and a Windows runner. It has not built a real app yet, and not run on the real PC. The script it came from has. An app moves to it with a DEV build first.
+The tool was tested with stand-ins for cargo, SSH and the signing key, on macOS, Linux and a Windows runner. It has not built a real app yet, and not run on the real PC; `own-release-publish.yml` has not run at all. The script it came from has. An app moves to it with a DEV build first.
