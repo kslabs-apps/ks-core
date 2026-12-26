@@ -28,7 +28,7 @@ import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtemp
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, ownCrates, pruneTargetCacheDirs, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
+import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, readAppCertSha256, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "./mac-keychain.mjs";
 import { checkPreTagDeviceRound, checkReferencedWorkflows, normalizeHex, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseSums } from "./release-verify.mjs";
@@ -81,12 +81,16 @@ export function configProblems(c) {
       if (s.variant !== undefined && !VARIANTS.includes(s.variant)) problems.push(`${at}.variant: dev or prod`);
       if (s.platform !== undefined && !PLATFORMS.includes(s.platform)) problems.push(`${at}.platform: mac or windows`);
       if (s.in !== undefined && (typeof s.in !== "string" || isAbsolute(s.in) || s.in.split("/").includes(".."))) problems.push(`${at}.in: a folder inside the repository`);
-      for (const key of Object.keys(s)) if (!["run", "variant", "platform", "in", "warm", "rehearse"].includes(key)) problems.push(`${at}.${key}: unknown`);
+      for (const key of Object.keys(s)) if (!["run", "variant", "platform", "in", "warm", "rehearse", "beside"].includes(key)) problems.push(`${at}.${key}: unknown`);
+      if (s.beside !== undefined && (section !== "compile" || !Array.isArray(s.beside) || !s.beside.length || s.beside.some((f) => typeof f !== "string" || !/^\w[\w.-]*$/.test(f)))) problems.push(`${at}.beside: the names of the programs it makes, in a compile step`);
       for (const [, name] of s.run.join(" ").matchAll(/\{([a-z]+)\}/g)) {
         if (!PLACEHOLDERS.has(name)) problems.push(`${at}: unknown placeholder {${name}}`);
         else if (name === "identity" && section !== "mac.sign") problems.push(`${at}: {identity} is for mac.sign only, where the key is unlocked`);
       }
     });
+  }
+  if (!problems.length) for (const platform of platforms) for (const variant of VARIANTS) {
+    if (stepsOf(c, "compile", { platform, variant }).every((s) => s.beside)) problems.push(`steps.compile: no step makes the app itself for ${platform} ${variant}`);
   }
   return problems;
 }
@@ -123,6 +127,7 @@ export function stepsOf(config, section, { platform, variant, warm = false }, va
     .map((s) => ({
       in: s.in ?? ".",
       rehearse: s.rehearse === true,
+      ...(s.beside ? { beside: s.beside } : {}),
       run: values ? s.run.map((a) => a.replace(/\{([a-z]+)\}/g, (_, name) => {
         if (values[name] === undefined) throw new Error(`{${name}} has no value in ${section}`);
         return values[name];
@@ -298,6 +303,16 @@ export function runStep(platform, argv, options) {
   return execFileSync(process.env.KS_GIT_BASH || GIT_BASH_WIN, ["-c", '"$@"', "_", ...argv], { stdio: "inherit", ...options });
 }
 
+/** The same without waiting: for programs that are compiled beside the app. */
+export function startStep(platform, argv, options) {
+  const bash = platform === "windows" && process.platform === "win32";
+  return new Promise((done, fail) => {
+    const child = spawn(bash ? process.env.KS_GIT_BASH || GIT_BASH_WIN : argv[0], bash ? ["-c", '"$@"', "_", ...argv] : argv.slice(1), { stdio: "inherit", ...options });
+    child.on("error", fail);
+    child.on("close", (code) => (code === 0 ? done() : fail(new Error(`Command failed: ${argv.join(" ")}`))));
+  });
+}
+
 /** With forward slashes, which Git Bash, cargo and Node all take on Windows. */
 const slashes = (path) => (process.platform === "win32" ? path.replaceAll("\\", "/") : path);
 
@@ -322,17 +337,27 @@ export function targetCacheName(config, src, platform, variant, rustcVersion) {
  * and result.json beside it. `job`: { config, platform, variant, version, repo, cargoHome,
  * targetCacheRoot, warm, previous, keychain, refApp }.
  */
-export function buildHere(root, job, { run = runStep, exec = execFileSync, sign = withSigningKeychain } = {}) {
+export async function buildHere(root, job, { run = runStep, start = startStep, exec = execFileSync, sign = withSigningKeychain } = {}) {
   const { config, platform, variant, version, warm = false } = job;
   const src = join(root, "src"), out = join(root, "out");
-  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, steps, sizes: {} };
-  const step = (name, fn) => {
-    const start = Date.now();
+  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
+  const since = (from) => Math.round((Date.now() - from) / 100) / 10;
+  const began = Date.now();
+  const begin = (name) => {
+    const from = Date.now();
     console.log(`[${platform}] START ${name}`);
-    try { return fn(); } catch (e) { result.stop ??= { step: name, reason: String(e?.message || e).split("\n")[0].slice(0, 200) }; throw e; } finally {
-      steps[name] = Math.round((Date.now() - start) / 100) / 10;
-      console.log(`[${platform}] ${result.stop ? "STOPPED" : "DONE"} ${name} (${steps[name]}s)`);
-    }
+    return (error) => {
+      if (error) result.stop ??= { step: name, reason: String(error.message || error).split("\n")[0].slice(0, 200) };
+      steps[name] = since(from);
+      console.log(`[${platform}] ${error ? "STOPPED" : "DONE"} ${name} (${steps[name]}s)`);
+    };
+  };
+  const step = (name, fn) => {
+    const end = begin(name);
+    let value;
+    try { value = fn(); } catch (e) { end(e); throw e; }
+    end();
+    return value;
   };
   const save = () => writeFileSync(join(root, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   let link = null;
@@ -340,10 +365,12 @@ export function buildHere(root, job, { run = runStep, exec = execFileSync, sign 
     mkdirSync(out, { recursive: true });
     const lock = () => readFileSync(join(src, config.cargo.lock), "utf8");
     // Unpacked sources are made again from the checked downloads.
+    if (platform === "windows") forgetCheckedLock(job.cargoHome);
     for (const folder of ["registry/src", "git/checkouts"]) rmSync(join(job.cargoHome, folder), { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
     step("check-downloads", () => {
       const check = verifyCargoCrateCache(job.cargoHome, lock(), { pruneStale: true });
       if (!check.ok) throw new Error(`the crates do not match Cargo.lock: ${check.problems.join("; ")}`);
+      if (platform === "windows") rememberCheckedLock(job.cargoHome, lock());
     });
 
     let target = join(root, "cargo-target");
@@ -365,12 +392,35 @@ export function buildHere(root, job, { run = runStep, exec = execFileSync, sign 
     all("prepare");
     // Our own code is compiled anew every time, and no package of an earlier version may stay (D112);
     // also after a build that stopped half-way.
-    if (existsSync(join(target, "release"))) step("clean-own-code", () => {
-      rmSync(join(target, "release", "bundle"), { recursive: true, force: true });
-      run(platform, ["cargo", "clean", "--release", "--manifest-path", config.cargo.manifest, ...ownCrates(lock()).flatMap((c) => ["-p", c])], { cwd: src, env });
+    const besideTarget = join(target, "beside"), compile = stepsOf(config, "compile", { platform, variant, warm }, values);
+    const programs = compile.flatMap((s) => s.beside ?? []);
+    for (const [name, folder] of [["clean-own-code", target], ["clean-own-code-beside", besideTarget]]) if (existsSync(join(folder, "release"))) step(name, () => {
+      for (const old of ["bundle", ...programs]) rmSync(join(folder, "release", old), { recursive: true, force: true });
+      run(platform, ["cargo", "clean", "--release", "--manifest-path", config.cargo.manifest, ...ownCrates(lock()).flatMap((c) => ["-p", c])], { cwd: src, env: { ...env, CARGO_TARGET_DIR: slashes(folder) } });
     });
-    all("compile");
+    if (!programs.length) all("compile");
+    else {
+      // Neither half needs the other, and each has its own target folder, so Cargo's lock never holds
+      // one up. The app is the longer one: the others get only the processor time that it leaves
+      // ("nice" is the priority "Idle" on Windows). A failure is reported after both have ended.
+      const inside = stepsOf(config, "compile", { platform, variant, warm }, { ...values, target: slashes(besideTarget) });
+      const half = async (beside) => {
+        for (const [i, s] of (beside ? inside : compile).entries()) {
+          if (Boolean(s.beside) !== beside) continue;
+          const end = begin(`compile-${i + 1}`);
+          try { await start(platform, beside ? ["nice", "-n", "19", ...s.run] : s.run, { cwd: join(src, s.in), env: beside ? { ...env, CARGO_TARGET_DIR: slashes(besideTarget) } : env }); } catch (e) { end(e); throw e; }
+          end();
+        }
+      };
+      const failed = (await Promise.allSettled([half(false), half(true)])).find((r) => r.status === "rejected");
+      if (failed) throw failed.reason;
+      step("collect-programs", () => { for (const f of programs) copyFileSync(join(besideTarget, "release", f), join(target, "release", f)); });
+    }
     if (result.targetCache.enabled) step("prune-kept-code", () => pruneTargetCacheDirs(job.targetCacheRoot, variant, { keep: TARGET_CACHE_KEEP, activeName: result.targetCache.key }));
+    for (const f of existsSync(join(target, "release")) ? readdirSync(join(target, "release"), { withFileTypes: true }) : []) {
+      const file = join(target, "release", f.name);
+      if (f.isFile() && (platform === "windows" ? /\.exe$/i.test(f.name) : !f.name.includes(".") && statSync(file).mode & 0o111)) result.programs[f.name] = statSync(file).size;
+    }
     if (warm) return result;
 
     // The apps' packaging scripts read <target>/release in the repository.
@@ -414,6 +464,7 @@ export function buildHere(root, job, { run = runStep, exec = execFileSync, sign 
   } finally {
     // The link goes before anything removes the folder around it: what is behind it stays.
     if (link && existsSync(link)) unlinkSync(link);
+    result.seconds = since(began);
     save();
   }
 }
@@ -446,11 +497,28 @@ export function fetchedProblems(dir, sumsText) {
   ];
 }
 
+/** Goes into a command for the PC, so nothing but a plain path. */
+function plainFolder(path) {
+  if (!/^C:\/[\w./-]+$/.test(path) || path.includes("..")) throw new Error(`not a plain folder on C: ${path}`);
+  return path;
+}
+
+/**
+ * Whether the PC's release Cargo home holds the checked crates of this Cargo.lock. Any doubt means
+ * no, and they are uploaded. The PC checks every crate before the build in both cases.
+ */
+export function remoteHasCrates(host, cargoHome, lockText, exec = execFileSync) {
+  plainFolder(cargoHome);
+  try {
+    return String(remotePowershell(host, `Get-Content -Raw -LiteralPath '${cargoHome}/${CHECKED_LOCK_MARKER}' -ErrorAction SilentlyContinue`, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }, exec)).trim() === lockHash(lockText);
+  } catch { return false; }
+}
+
 /** Builds on the Windows PC and brings the checked files to `root`/out. */
 export function buildOnWindows(root, job, exec = execFileSync) {
   const { host, commit, winCargoHome, winTargetCacheRoot } = job;
   assertDedicatedReleaseCargoHome(winCargoHome);
-  for (const path of [winCargoHome, winTargetCacheRoot].filter(Boolean)) if (!/^C:\/[\w./-]+$/.test(path) || path.includes("..")) throw new Error(`not a plain folder on C: ${path}`);
+  for (const path of [winCargoHome, winTargetCacheRoot].filter(Boolean)) plainFolder(path);
   const remoteBase = `${REMOTE_BUILD_ROOT}/${job.config.app}-${job.variant}-${job.version}-${commit.slice(0, 12)}-${Date.now()}`;
   const script = remoteScript(remoteBase);
   const stage = join(root, "stage"), inherit = { stdio: "inherit" };
@@ -458,24 +526,31 @@ export function buildOnWindows(root, job, exec = execFileSync) {
   writeFileSync(join(stage, "job.json"), JSON.stringify({ ...job, cargoHome: winCargoHome, targetCacheRoot: winTargetCacheRoot || null }));
   exec("tar", ["-cf", join(root, "bundle.tar"), "-C", stage, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" }, ...inherit });
   writeFileSync(join(root, "build.sh"), script);
+  // The time around the build, which the PC does not see.
+  const times = {};
+  const timed = (name, fn) => { const from = Date.now(); try { return fn(); } finally { times[name] = Math.round((Date.now() - from) / 100) / 10; } };
   const made = [remoteBase, winCargoHome, winTargetCacheRoot].filter(Boolean).map((p) => `'${p}'`).join(",");
   try {
     remotePowershell(host, `New-Item -ItemType Directory -Force -Path ${made} | Out-Null`, inherit, exec);
-    for (const f of ["bundle.tar", "build.sh"]) exec("scp", [join(root, f), `${host}:${remoteBase}/${f}`], inherit);
+    timed("upload", () => { for (const f of ["bundle.tar", "build.sh"]) exec("scp", [join(root, f), `${host}:${remoteBase}/${f}`], inherit); });
     let failed = null;
-    try { exec("ssh", [host, `"${GIT_BASH_WIN}" -l "${remoteBase}/build.sh"`], inherit); } catch (e) { failed = e; }
+    try { timed("remote", () => exec("ssh", [host, `"${GIT_BASH_WIN}" -l "${remoteBase}/build.sh"`], inherit)); } catch (e) { failed = e; }
     // The times and the reason of a stop come along also from a failed build.
     try { exec("scp", [`${host}:${remoteBase}/result.json`, join(root, "result.json")], inherit); } catch { /* it stopped before the first step */ }
     if (failed) throw new Error("the build on the Windows PC failed");
     if (job.warm) return;
     const fetched = join(root, "fetched");
     mkdirSync(fetched, { recursive: true });
-    exec("scp", [`${host}:${remoteBase}/sums.txt`, join(root, "sums.txt")], inherit);
-    exec("scp", [`${host}:${remoteBase}/out/*`, `${fetched}/`], inherit);
+    timed("fetch", () => {
+      exec("scp", [`${host}:${remoteBase}/sums.txt`, join(root, "sums.txt")], inherit);
+      exec("scp", [`${host}:${remoteBase}/out/*`, `${fetched}/`], inherit);
+    });
     const problems = fetchedProblems(fetched, readFileSync(join(root, "sums.txt"), "utf8"));
     if (problems.length) throw new Error(problems.join("; "));
     renameSync(fetched, join(root, "out"));
   } finally {
+    const file = join(root, "result.json");
+    try { writeFileSync(file, JSON.stringify({ ...(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}), transfer: times })); } catch { /* the times are not worth a build */ }
     try {
       // First the link into the kept code, then the folder: PowerShell 5 would follow the link.
       const link = job.config.target ? `$j='${remoteBase}/src/${job.config.target}/release'; if (Test-Path -LiteralPath $j) { cmd /c rmdir ($j -replace '/','\\\\') 2>$null }; if (Test-Path -LiteralPath $j) { exit 1 }; ` : "";
@@ -532,7 +607,7 @@ function startHalf(command, root, log) {
 export function formatReleaseMetrics({ app, version, variant, commit, results, totalSeconds }) {
   return JSON.stringify({
     schema: 2, app, version, variant, commit: normalizeHex(commit).slice(0, 12),
-    platforms: Object.fromEntries(Object.entries(results).map(([p, r]) => [p, { targetCache: r.targetCache ?? null, steps: r.steps ?? {}, sizes: r.sizes ?? {}, stop: r.stop ? r.stop.step : null }])),
+    platforms: Object.fromEntries(Object.entries(results).map(([p, r]) => [p, { targetCache: r.targetCache ?? null, steps: r.steps ?? {}, ...(r.transfer ? { transfer: r.transfer } : {}), sizes: r.sizes ?? {}, programs: r.programs ?? {}, seconds: r.seconds ?? null, stop: r.stop ? r.stop.step : null }])),
     totalSeconds: Number(totalSeconds),
   });
 }
@@ -553,7 +628,9 @@ async function buildVariant(o, variant, work) {
       const stage = join(root, "stage");
       cpSync(o.src, join(stage, "src"), { recursive: true, verbatimSymlinks: true });
       cpSync(resolve(dirname(TOOL), ".."), join(stage, "tools", "typescript"), { recursive: true, filter: (f) => basename(f) !== "test" });
-      for (const f of ["registry/cache", "registry/index", "git/db"].filter((f) => existsSync(join(o.cargoHome, f)))) cpSync(join(o.cargoHome, f), join(stage, "cargo-home", f), { recursive: true });
+      const there = remoteHasCrates(o.winHost, o.winCargoHome, readFileSync(join(o.src, config.cargo.lock), "utf8"));
+      console.log(`The crates of this Cargo.lock are ${there ? "already on the PC: not uploaded again" : "not known to be on the PC: uploaded"}.`);
+      if (!there) for (const f of ["registry/cache", "registry/index", "git/db"].filter((f) => existsSync(join(o.cargoHome, f)))) cpSync(join(o.cargoHome, f), join(stage, "cargo-home", f), { recursive: true });
       if (job.previous) renameSync(join(root, "previous"), join(stage, "previous"));
       Object.assign(job, { host: o.winHost, winCargoHome: o.winCargoHome, winTargetCacheRoot: o.winTargetCacheRoot });
       writeFileSync(join(root, "job.json"), JSON.stringify(job));
@@ -720,8 +797,8 @@ async function main(argv) {
     if (cmd === "windows") { buildOnWindows(root, job); return 0; }
     // On the PC the checked downloads came along; they replace nothing that Cargo.lock does not name.
     const came = join(root, "cargo-home");
-    if (existsSync(came)) { cpSync(came, job.cargoHome, { recursive: true, force: true }); rmSync(came, { recursive: true, force: true }); }
-    buildHere(root, job);
+    if (existsSync(came)) { forgetCheckedLock(job.cargoHome); cpSync(came, job.cargoHome, { recursive: true, force: true }); rmSync(came, { recursive: true, force: true }); }
+    await buildHere(root, job);
     return 0;
   }
   if (cmd === "checksums") { console.log(`files-sha256=${writeChecksums(o.files, o.meta).filesSha256}`); return 0; }
@@ -747,7 +824,7 @@ async function main(argv) {
     for (const variant of variants) for (const platform of platforms) {
       console.log(`${platform} ${variant}: ${fileName(config, platform, variant, version)}`);
       for (const section of SECTIONS.filter((s) => !s.includes(".") || s.startsWith(`${platform}.`))) {
-        for (const s of stepsOf(config, section, { platform, variant }, { ...values, variant, file: `<out>/${fileName(config, platform, variant, version)}` })) console.log(`  ${section}: ${s.in === "." ? "" : `(in ${s.in}) `}${s.run.join(" ")}`);
+        for (const s of stepsOf(config, section, { platform, variant }, { ...values, variant, file: `<out>/${fileName(config, platform, variant, version)}` })) console.log(`  ${section}${s.beside ? " (beside the app)" : ""}: ${s.in === "." ? "" : `(in ${s.in}) `}${s.run.join(" ")}`);
       }
     }
     return 0;

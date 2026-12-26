@@ -597,6 +597,10 @@ jobs:
         env:
           KS_DEV: ${{ steps.variant.outputs.prod == 'false' }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
+          # In solo mode no workflow of the app may wait for a person (specs/suite-check.md).
+          KS_RELEASE_MODE: ${{ vars.KS_RELEASE_MODE }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # suite script: begin
           # The ks-utility version the app is built on, for the release notes: the tag of the

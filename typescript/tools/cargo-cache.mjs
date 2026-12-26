@@ -9,6 +9,16 @@ import { sha256Bytes, sha256File } from "./release-files.mjs";
 
 export const TARGET_CACHE_MARKER = ".ks-release-cache-v1";
 export const TARGET_CACHE_KEEP = 2;
+/** In a release Cargo home: the SHA-256 of the Cargo.lock whose crates were last checked there. */
+export const CHECKED_LOCK_MARKER = ".ks-cargo-cache-lock-v1";
+
+export const lockHash = (lockText) => sha256Bytes(Buffer.from(lockText, "utf8"));
+
+/** Until the crates are checked again, nothing may say that they are there. */
+export const forgetCheckedLock = (cargoHome) => rmSync(join(assertDedicatedReleaseCargoHome(cargoHome), CHECKED_LOCK_MARKER), { force: true });
+
+/** Only after every crate matched this Cargo.lock: the next build with it need not bring them again. */
+export const rememberCheckedLock = (cargoHome, lockText) => writeFileSync(join(assertDedicatedReleaseCargoHome(cargoHome), CHECKED_LOCK_MARKER), lockHash(lockText));
 
 /** Extracts `[profile.release]` and `[profile.release.*]` sections deterministically from Cargo.toml. */
 export function extractReleaseProfiles(cargoTomlText) {

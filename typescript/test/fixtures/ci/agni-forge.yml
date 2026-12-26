@@ -1,0 +1,147 @@
+# CI on every pull request and every push to main (KS-Suite specs/release-cycle.md): tests, lint, the
+# language check, a build of the DEV variant, and its self-test (specs/self-test.md), on Windows. A run by hand does the same on macOS too: no push waits
+# for a hosted Mac (D62); before a push the Mac tests run on the developer's Mac
+# (scripts/prepush.sh), and the release workflow runs them again. Windows also installs the installer
+# silently, self-tests the installed copy and uninstalls it; the unsigned DEV installer is kept
+# as an artifact for testing on a Windows machine (it installs next to the released app).
+# Runner images are named versions; actions are GitHub's own, pinned to a full commit SHA.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run by hand has its own group: a push never cancels a Mac job someone asked for.
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15", "windows-2025"]' || '["windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install
+        working-directory: shared
+        run: npm ci
+      - name: Interface (type check and build), tests, language files
+        working-directory: shared
+        run: |
+          npm run build
+          node ../scripts/check-no-selftest.mjs dist
+          npm test
+          npm run test:lang
+      - name: Release scripts
+        run: node --test scripts/test/
+      - name: Rust tests
+        working-directory: shared/src-tauri
+        run: |
+          cargo test --quiet
+          cargo test --quiet --features ks-selftest
+      - name: Clippy
+        working-directory: shared/src-tauri
+        run: |
+          cargo clippy --all-targets --quiet -- -D warnings
+          cargo clippy --all-targets --quiet --features ks-selftest -- -D warnings
+
+  dev-installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15", "windows-2025"]' || '["windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: shared/package-lock.json
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: shared/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install
+        working-directory: shared
+        run: npm ci
+      - name: Build the DEV app (macOS)
+        if: runner.os == 'macOS'
+        working-directory: shared
+        run: npm run tauri build -- --bundles app --config src-tauri/tauri.dev.conf.json --features ks-selftest
+      - name: Self-test of the built app (macOS)
+        if: runner.os == 'macOS'
+        run: node shared/node_modules/ks-utility/typescript/tools/run-selftest.mjs "shared/src-tauri/target/release/bundle/macos/Agni Forge DEV.app/Contents/MacOS/ks-forge" --app ks-forge --required selftest-required.json --timeout 300
+      - name: Build the DEV installer (Windows)
+        if: runner.os == 'Windows'
+        working-directory: shared
+        run: npm run tauri build -- --bundles nsis --config src-tauri/tauri.dev.conf.json --features ks-selftest
+      - name: Install, self-test, uninstall (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -- shared/src-tauri/target/release/bundle/nsis/*-setup.exe
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one installer, found: $*"; exit 1; }
+          mkdir -p out && cp "$1" out/ks-forge-dev-windows-x64-setup.exe
+          sh desktop/windows/test-installer.sh out/ks-forge-dev-windows-x64-setup.exe "Agni Forge DEV" KSForgeDev self-test
+      - name: Keep the unsigned installer (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-unsigned
+          path: out/ks-forge-dev-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [test, dev-installer]
+    steps:
+      - name: Check all CI jobs passed
+        env:
+          NEEDS_TEST: ${{ needs.test.result }}
+          NEEDS_INSTALLER: ${{ needs.dev-installer.result }}
+        run: |
+          # ci-pass script: begin
+          failed=0
+          if [ "$NEEDS_TEST" != "success" ]; then
+            echo "::error::test job result: ${NEEDS_TEST:-unknown}"
+            failed=1
+          fi
+          if [ "$NEEDS_INSTALLER" != "success" ]; then
+            echo "::error::dev-installer job result: ${NEEDS_INSTALLER:-unknown}"
+            failed=1
+          fi
+          exit "$failed"
+          # ci-pass script: end
