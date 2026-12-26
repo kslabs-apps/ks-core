@@ -6,6 +6,7 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ### Added
 
+- **A step of the app's own before a Mac update is swapped in (Spec 44):** Rust `install_before_swap` calls the app with the checked new app beside the running one, directly before the swap script starts. The other install functions do as before ([app-update.md](specs/app-update.md)).
 - **One list of GitHub settings for all apps:** `shared/app-settings.json` holds the common values once and each app's differences with a reason. `app-settings.mjs` compares every app with it in plain words and only reads; `--app <repo> --apply` changes one app and prints the old values ([app-settings.md](specs/app-settings.md)).
 - **`suite-check` looks at `ci-pass`:** a release stops when that job could be green although another job of `ci.yml` failed. An app without a `ci.yml` gets a notice.
 - **No click comes back by accident in solo mode (Spec 12, 3a):** with `KS_RELEASE_MODE=solo`, `suite-check.mjs` refuses a workflow that names an environment with a required reviewer, calls a release workflow while `production` has one, or uses an approval action. Apps in any other mode see no change.
