@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,9 @@ import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHo
 // @ts-ignore: a plain JavaScript module
 import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
-import { MIN_FREE_DISK_BYTES, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+import { MIN_FREE_DISK_BYTES, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+// @ts-ignore: a plain JavaScript module
+import { isLink, removeBuildFolder, removeWithoutFollowing, unlinkLink } from "../tools/remove-build-folder.mjs";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const tool = at("../tools/release-build.mjs");
@@ -52,8 +54,15 @@ test("an app's release-build.json is checked, line by line", () => {
   for (const good of [cargoApp, tauriApp]) assert.deepEqual(configProblems(good), []);
   const bad = (change: (c: any) => void) => { const c = structuredClone(cargoApp); change(c); return configProblems(c).join("; "); };
   assert.match(bad((c) => { c.app = "../x"; }), /^app:/);
-  assert.match(bad((c) => { c.cargo.lock = "../Cargo.lock"; }), /a path inside the repository/);
-  assert.match(bad((c) => { c.target = "C:\\x"; }), /a path inside the repository/);
+  // These end up in a path or a command, here and on the Windows PC.
+  for (const path of ["../x", "a/../b", "a/..", "...", "/x", "C:\\x", "C:/x", "a b", "a'b", "a;b", "$x", "a/", "a//b", "a`b", "a\nb", "", 1]) {
+    assert.match(bad((c) => { c.target = path; }), /^target: a plain path/, String(path));
+    assert.match(bad((c) => { c.cargo.lock = path; }), /^cargo\.lock: a plain path/, String(path));
+    assert.match(bad((c) => { c.cargo.config = path; }), /^cargo\.config: a plain path/, String(path));
+    assert.match(bad((c) => { c.steps.prepare[0].in = path; }), /prepare\[0\]\.in: a plain path/, String(path));
+  }
+  for (const app of ["{target}/../x.app", "/tmp/x.app", "{target}/$x.app", "{out}/x.app", "x"]) assert.match(bad((c) => { c.mac.bundle.prod = app; }), /^mac\.bundle\.prod: /, app);
+  for (const target of ["target", "shared/src-tauri/target", ".build/target-1"]) assert.equal(bad((c) => { c.target = target; }), "");
   assert.match(bad((c) => { c.files.mac.prod = "app.dmg"; }), /files\.mac\.prod: a file name with \{version\}/);
   assert.match(bad((c) => { c.mac.installed = "/tmp/x.app"; }), /mac\.installed/);
   assert.match(bad((c) => { c.steps.linux = []; }), /steps\.linux: not one of/);
@@ -210,6 +219,10 @@ test("Windows: warming compiles only, and a step that fails is named and leaves 
   const result = JSON.parse(readFileSync(join(w.root, "result.json"), "utf8"));
   assert.deepEqual(result.stop, { step: "windows.package-2", reason: "light.exe failed" });
   assert.ok(!existsSync(join(w.root, "src", "target", "release")) && existsSync(join(cache, result.targetCache.key, TARGET_CACHE_MARKER)));
+  // Also a link that leads nowhere by then.
+  const lost = workFolder("prod", { targetCacheRoot: temp() }), link = join(lost.root, "src", "target", "release");
+  await assert.rejects(buildHere(lost.root, lost.job, compile((p: string, argv: string[], o: any) => { if (!/make-msi/.test(argv.join())) return appSteps(lost.root, log)(p, argv, o); assert.ok(isLink(link)); rmSync(realpathSync(link), { recursive: true }); throw new Error("stopped"); })), /stopped/);
+  assert.ok(!isLink(link));
   const none = workFolder("prod");
   await assert.rejects(buildHere(none.root, none.job, compile((p: string, argv: string[], o: any) => { if (!/make-msi/.test(argv.join())) appSteps(none.root, log)(p, argv, o); })), /the steps made no sample-code-v1\.3\.0-windows-x64\.msi/);
 });
@@ -355,11 +368,12 @@ test("the Windows PC gets one bundle, a failed build still cleans up, and only b
   assert.ok(!script.includes("\r"));
   assert.equal(spawnSync("bash", ["-n"], { input: script }).status, 0);
 
-  const go = (fail: boolean) => {
-    const root = temp(), log: string[] = [];
+  const go = (fail: boolean, stuck = false) => {
+    const root = temp(), log: string[] = [], sent: string[] = [];
     write(join(root, "stage", "src", "Cargo.lock"), LOCK);
-    const exec = (cmd: string, args: string[]) => {
+    const exec = (cmd: string, args: string[], options: any) => {
       log.push([cmd, ...args].join(" "));
+      if (/^node /.test(args[1])) { sent.push(options.input); if (stuck) throw new Error("ssh: exit 1\nmore"); }
       if (cmd === "ssh" && /bash\.exe/.test(args[1]) && fail) throw new Error("exit 1");
       if (cmd === "scp" && /sums\.txt$/.test(args[1])) writeFileSync(args[1], `${hex("msi")}  a.msi\n`);
       if (cmd === "scp" && /\/out\/\*$/.test(args[0])) writeFileSync(join(args[1], "a.msi"), "msi");
@@ -368,7 +382,7 @@ test("the Windows PC gets one bundle, a failed build still cleans up, and only b
     const job = { config: cargoApp, variant: "prod", version: "1.3.0", commit: "abcdef123456".padEnd(40, "0"), host: "pc", winCargoHome: "C:/home/a", winTargetCacheRoot: "C:/cache/a", warm: false };
     let error = "";
     try { buildOnWindows(root, job, exec); } catch (e) { error = (e as Error).message; }
-    return { root, log, error };
+    return { root, log, error, sent };
   };
   const ok = go(false);
   assert.equal(ok.error, "");
@@ -378,16 +392,50 @@ test("the Windows PC gets one bundle, a failed build still cleans up, and only b
   const bad = go(true);
   assert.match(bad.error, /the build on the Windows PC failed/);
   assert.ok(bad.log.some((l) => /scp .*result\.json/.test(l)), "the reason comes along");
-  for (const { log } of [ok, bad]) {
-    const last = log.at(-1)!;
-    assert.match(last, /src\/target\/release.*rmdir.*Remove-Item -LiteralPath 'C:\/ks-release-build\/sample-code-prod-1\.3\.0-abcdef123456-\d+' -Recurse/, "the link first");
-    assert.doesNotMatch(last, /C:\/cache|C:\/home/);
+  for (const { log, sent } of [ok, bad]) {
+    assert.match(log.at(-1)!, /^ssh pc node --input-type=module - C:\/ks-release-build\/sample-code-prod-1\.3\.0-abcdef123456-\d+$/, "nothing of the app's file is in the command");
+    assert.ok(!log.some((l) => /Remove-Item|rmdir/.test(l)), "PowerShell 5 follows a junction");
+    assert.match(sent[0], /\nremoveBuildFolder\(process\.argv\[2\]\);\n$/);
   }
+  const warned: string[] = [], error = console.error;
+  console.error = (line: string) => { warned.push(line); };
+  try { assert.equal(go(false, true).error, "", "the package is there all the same"); } finally { console.error = error; }
+  assert.match(warned.join("\n"), /^WARNING: C:\/ks-release-build\/sample-code-prod-\S+ may still be on the Windows PC \(ssh: exit 1\)\. Remove it by hand, the link src\/target\/release first/);
+  assert.throws(() => removeOnWindows("pc", "C:/ks-release-target-cache/a", () => assert.fail("asked")), /not a build folder/);
   const dir = temp();
   writeFileSync(join(dir, "a.msi"), "changed");
   writeFileSync(join(dir, "b.msi"), "x");
   assert.deepEqual(fetchedProblems(dir, `${hex("msi")}  a.msi\n${hex("c")}  c.zip\n`).map((p: string) => p.slice(0, 5)), ["b.msi", "a.msi", "c.zip"]);
   assert.equal(fetchedProblems(dir, "").length, 1);
+});
+
+test("a build folder goes with its links, and what is behind them stays", () => {
+  const root = temp(), kept = join(root, "kept"), dir = join(root, "builds", "one");
+  const link = (to: string, from: string) => { mkdirSync(dirname(from), { recursive: true }); symlinkSync(to, from, process.platform === "win32" ? "junction" : "dir"); };
+  write(join(kept, "deps", "libdep.rlib"), "third-party");
+  write(join(dir, "src", "a.txt"), "x");
+  chmodSync(join(dir, "src", "a.txt"), 0o444);
+  link(kept, join(dir, "src", "target", "release"));
+  link(join(kept, "deps"), join(dir, "deep", "er", "another"));
+  link(join(root, "nowhere"), join(dir, "src", "broken"));
+  removeWithoutFollowing(dir);
+  assert.ok(!existsSync(dir));
+  assert.equal(readFileSync(join(kept, "deps", "libdep.rlib"), "utf8"), "third-party");
+  assert.doesNotThrow(() => removeWithoutFollowing(dir), "nothing there any more");
+  // A name that leads elsewhere is not our folder.
+  link(kept, dir);
+  assert.throws(() => removeWithoutFollowing(dir), /is a link; nothing was removed/);
+  link(kept, join(root, "through"));
+  assert.throws(() => removeWithoutFollowing(join(root, "through", "deps")), /is a link; nothing was removed/);
+  assert.ok(existsSync(join(kept, "deps", "libdep.rlib")));
+  assert.throws(() => removeBuildFolder(kept), /not a build folder/);
+  // One link: also when it leads nowhere, and never a real folder.
+  link(join(root, "nowhere"), join(root, "lost"));
+  assert.ok(isLink(join(root, "lost")) && !existsSync(join(root, "lost")));
+  unlinkLink(join(root, "lost"));
+  assert.ok(!isLink(join(root, "lost")));
+  unlinkLink(kept);
+  assert.ok(existsSync(kept));
 });
 
 test("the rehearsal tries signing, the previous release, the updater and the steps after publishing, and uploads nothing", posix, () => {
@@ -502,7 +550,7 @@ mkdir -p "$CARGO_TARGET_DIR/release"; if [ $who = extra ]; then echo x > "$CARGO
 case "$cmd" in
   *Get-Content*) cat "$(grep -oE "'[^']+'" <<< "$cmd" | tr -d "'")" 2>/dev/null;;
   *New-Item*) grep -oE "'[^']+'" <<< "$cmd" | tr -d "'" | while read -r d; do mkdir -p "$d"; done;;
-  *Remove-Item*-Recurse*) d=$(sed -E "s/.*Remove-Item -LiteralPath '([^']+)' -Recurse.*/\\1/" <<< "$cmd"); [ ! -e "$d/src/target/release" ] || exit 1; echo "removed" >> "${bin}/order"; rm -rf "\${d:?}";;
+  "node "*) d="\${cmd##* }"; [ ! -e "$d/src/target/release" ] || exit 1; sed 's#/^C:#/#' | "${process.execPath}" --input-type=module - "$d" && echo "removed" >> "${bin}/order";;
   *Remove-Item*) f=$(grep -oE "'[^']+'" <<< "$cmd" | tr -d "'"); rm -f "$f";;
   *bash.exe*) HOME="${pc}" bash "$(sed -E 's/.*-l "([^"]+)".*/\\1/' <<< "$cmd")";;
   *) exit 0;;

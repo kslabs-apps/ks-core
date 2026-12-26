@@ -24,14 +24,17 @@
 // (`worker` and `windows` are the two halves `build` starts itself.) Never prints a key or a password.
 
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, readAppCertSha256, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "./mac-keychain.mjs";
 import { checkPreTagDeviceRound, checkReferencedWorkflows, normalizeHex, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseSums } from "./release-verify.mjs";
+import { isSafeRemoteBuildDir, unlinkLink } from "./remove-build-folder.mjs";
+
+export { isSafeRemoteBuildDir };
 
 export const MIN_FREE_DISK_BYTES = 20 * 1024 * 1024 * 1024; // 20 GB
 export const MIN_BATTERY_PERCENT = 50;
@@ -50,24 +53,26 @@ const VERIFY_KIND = { mac: "macos-arm64", windows: "windows-x64" };
 const PLACEHOLDERS = new Set(["version", "variant", "target", "out", "file", "bundle", "identity"]);
 const SECTIONS = ["prepare", "compile", "mac.bundle", "mac.sign", "mac.package", "windows.package"];
 
+/** Goes into a path or a command: names of letters, digits, `_`, `-` and `.`, with `/` between them, and never up. */
+const isPlainPath = (path) => typeof path === "string" && /^[\w.-]+(?:\/[\w.-]+)*$/.test(path) && !/(?:^|\/)\.{2,}(?:\/|$)/.test(path);
+const PLAIN = "a plain path inside the repository (letters, digits, _ - . and /, without ..)";
+
 /** What is wrong with a release-build.json, one line each. */
 export function configProblems(c) {
   const problems = [];
   if (!c || typeof c !== "object" || Array.isArray(c)) return ["it is not an object"];
   if (!/^[a-z][a-z0-9-]*$/.test(c.app ?? "")) problems.push("app: a name of small letters, digits and dashes");
   if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo ?? "")) problems.push("repo: <owner>/<name>");
-  for (const key of ["lock", "manifest"]) if (typeof c.cargo?.[key] !== "string") problems.push(`cargo.${key}: a path`);
-  for (const path of [c.cargo?.lock, c.cargo?.manifest, c.cargo?.config, c.target]) {
-    if (path !== undefined && (typeof path !== "string" || isAbsolute(path) || /^[A-Za-z]:|\\/.test(path) || path.split("/").includes(".."))) problems.push(`${path}: a path inside the repository, with /`);
-  }
+  for (const key of ["lock", "manifest"]) if (!isPlainPath(c.cargo?.[key])) problems.push(`cargo.${key}: ${PLAIN}`);
+  for (const [name, path] of [["cargo.config", c.cargo?.config], ["target", c.target]]) if (path !== undefined && !isPlainPath(path)) problems.push(`${name}: ${PLAIN}`);
   const platforms = PLATFORMS.filter((p) => c.files?.[p]);
   if (!platforms.length) problems.push("files: at least one of mac and windows");
   for (const p of platforms) for (const v of VARIANTS) {
     if (!/^[\w.-]*\{version\}[\w.-]*$/.test(c.files[p][v] ?? "")) problems.push(`files.${p}.${v}: a file name with {version}`);
   }
   if (c.files?.mac) {
-    for (const v of VARIANTS) if (!/\.app$/.test(c.mac?.bundle?.[v] ?? "")) problems.push(`mac.bundle.${v}: the .app`);
-    if (!/^\/Applications\/[^/]+\.app$/.test(c.mac?.installed ?? "")) problems.push("mac.installed: the released app in /Applications, whose certificate must be the same");
+    for (const v of VARIANTS) if (!/\.app$/.test(c.mac?.bundle?.[v] ?? "") || !isPlainPath(c.mac.bundle[v].replace(/^\{target\}\//, "").replaceAll(" ", "_"))) problems.push(`mac.bundle.${v}: the .app, a plain path (spaces are allowed), {target}/ in front where it is there`);
+    if (!/^\/Applications\/\w[\w. -]*\.app$/.test(c.mac?.installed ?? "")) problems.push("mac.installed: the released app in /Applications, whose certificate must be the same");
   }
   for (const key of Object.keys(c)) if (!["app", "repo", "cargo", "target", "files", "mac", "steps", "renamedFrom"].includes(key)) problems.push(`${key}: unknown`);
   if (c.renamedFrom !== undefined && typeof c.renamedFrom !== "string") problems.push("renamedFrom: the app's earlier names, with commas between");
@@ -80,7 +85,7 @@ export function configProblems(c) {
       if (!Array.isArray(s?.run) || !s.run.length || s.run.some((a) => typeof a !== "string")) { problems.push(`${at}.run: a list of words`); return; }
       if (s.variant !== undefined && !VARIANTS.includes(s.variant)) problems.push(`${at}.variant: dev or prod`);
       if (s.platform !== undefined && !PLATFORMS.includes(s.platform)) problems.push(`${at}.platform: mac or windows`);
-      if (s.in !== undefined && (typeof s.in !== "string" || isAbsolute(s.in) || s.in.split("/").includes(".."))) problems.push(`${at}.in: a folder inside the repository`);
+      if (s.in !== undefined && !isPlainPath(s.in)) problems.push(`${at}.in: ${PLAIN}`);
       for (const key of Object.keys(s)) if (!["run", "variant", "platform", "in", "warm", "rehearse", "beside"].includes(key)) problems.push(`${at}.${key}: unknown`);
       if (s.beside !== undefined && (section !== "compile" || !Array.isArray(s.beside) || !s.beside.length || s.beside.some((f) => typeof f !== "string" || !/^\w[\w.-]*$/.test(f)))) problems.push(`${at}.beside: the names of the programs it makes, in a compile step`);
       for (const [, name] of s.run.join(" ").matchAll(/\{([a-z]+)\}/g)) {
@@ -275,11 +280,6 @@ export function assertEmptyOrNewDir(dirPath) {
   }
 }
 
-/** Strict allowlist of the folders on the Windows PC that a build may remove again. */
-export function isSafeRemoteBuildDir(path) {
-  return /^C:\/ks-release-build\/[a-z][a-z0-9-]*-(?:prod|dev)-\d+\.\d+\.\d+-[0-9a-f]{12}-\d+$/.test(String(path || ""));
-}
-
 /** Runs PowerShell on the Windows PC. */
 const remotePowershell = (host, script, options = { stdio: "inherit" }, exec = execFileSync) => exec("ssh", [host, `powershell -NoProfile -Command "${script}"`], options);
 
@@ -427,7 +427,7 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     if (config.target) {
       link = join(src, config.target, "release");
       mkdirSync(dirname(link), { recursive: true });
-      if (existsSync(link)) throw new Error(`${config.target}/release is in the repository`);
+      if (lstatSync(link, { throwIfNoEntry: false })) throw new Error(`${config.target}/release is in the repository`);
       symlinkSync(join(target, "release"), link, process.platform === "win32" ? "junction" : "dir");
     }
     if (platform === "mac") {
@@ -463,7 +463,7 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     return result;
   } finally {
     // The link goes before anything removes the folder around it: what is behind it stays.
-    if (link && existsSync(link)) unlinkSync(link);
+    if (link) unlinkLink(link);
     result.seconds = since(began);
     save();
   }
@@ -514,6 +514,17 @@ export function remoteHasCrates(host, cargoHome, lockText, exec = execFileSync) 
   } catch { return false; }
 }
 
+/**
+ * Removes a build folder there. Not with PowerShell: its version 5 follows a junction and empties the
+ * folder behind it. The PC's node gets remove-build-folder.mjs on its standard input and checks the
+ * folder's name once more.
+ */
+export function removeOnWindows(host, dir, exec = execFileSync) {
+  if (!isSafeRemoteBuildDir(dir)) throw new Error(`not a build folder: ${dir}`);
+  const script = `${readFileSync(join(dirname(TOOL), "remove-build-folder.mjs"), "utf8")}\nremoveBuildFolder(process.argv[2]);\n`;
+  exec("ssh", [host, `node --input-type=module - ${dir}`], { input: script, stdio: ["pipe", "inherit", "inherit"] });
+}
+
 /** Builds on the Windows PC and brings the checked files to `root`/out. */
 export function buildOnWindows(root, job, exec = execFileSync) {
   const { host, commit, winCargoHome, winTargetCacheRoot } = job;
@@ -552,11 +563,9 @@ export function buildOnWindows(root, job, exec = execFileSync) {
     const file = join(root, "result.json");
     try { writeFileSync(file, JSON.stringify({ ...(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}), transfer: times })); } catch { /* the times are not worth a build */ }
     try {
-      // First the link into the kept code, then the folder: PowerShell 5 would follow the link.
-      const link = job.config.target ? `$j='${remoteBase}/src/${job.config.target}/release'; if (Test-Path -LiteralPath $j) { cmd /c rmdir ($j -replace '/','\\\\') 2>$null }; if (Test-Path -LiteralPath $j) { exit 1 }; ` : "";
-      remotePowershell(host, `${link}if (Test-Path -LiteralPath '${remoteBase}') { Remove-Item -LiteralPath '${remoteBase}' -Recurse -Force }; if (Test-Path -LiteralPath '${remoteBase}') { exit 1 }`, inherit, exec);
+      removeOnWindows(host, remoteBase, exec);
     } catch (e) {
-      console.error(`WARNING: ${remoteBase} is still on the Windows PC (${e.message.split("\n")[0]}); remove it by hand, the link src/${job.config.target ?? "target"}/release first.`);
+      console.error(`WARNING: ${remoteBase} may still be on the Windows PC (${e.message.split("\n")[0]}). Remove it by hand, the link src/${job.config.target ?? "target"}/release first: behind it is the kept code.`);
     }
     rmSync(stage, { recursive: true, force: true });
     rmSync(join(root, "bundle.tar"), { force: true });

@@ -9,6 +9,7 @@ on:
       - "typescript/tools/release-build.mjs"
       - "typescript/tools/cargo-cache.mjs"
       - "typescript/tools/release-files.mjs"
+      - "typescript/tools/remove-build-folder.mjs"
       - "typescript/tools/windows-build-setup.ps1"
       - "typescript/test/releaseBuild.test.ts"
       - "typescript/test/own-build/**"

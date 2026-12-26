@@ -22,7 +22,7 @@ Run from the app's checkout, with ks-core's tools from a checkout or from `node_
 | `record-status`, `check-pre-tag`, `upload-draft`, `verify-draft`, `check-workflows` | The way from the files to the draft release (below) |
 
 ## release-build.json
-One file in the app's root. An unknown word in it stops the build.
+One file in the app's root. An unknown word in it stops the build. Every path in it is a plain one inside the repository: letters, digits, `_`, `-`, `.` and `/`, never `..` (the `.app` may have spaces). Such a value can end up in a path or a command on either computer.
 
 - `app`, `repo`, `cargo.lock`, `cargo.manifest`, `cargo.config` (optional), `renamedFrom` (optional).
 - `files.mac` and `files.windows`: the package's name for `prod` and `dev`, with `{version}`. An app with one system leaves the other out.
@@ -44,7 +44,7 @@ Two examples, one with plain Cargo and one with Tauri, are in `typescript/test/o
 If one computer fails, the other finishes, and both results are reported. Each build prints one line `release-build metrics:` with the time of every step and of each computer, the time to send and fetch, the sizes of the packages and programs, whether kept code was found, and where it stopped, without a path or a user name.
 
 ## What is kept between builds
-Decision D112. Only on the PC, in `C:/ks-release-target-cache/<app>`: compiled third-party crates, in one folder for each variant and each combination of `Cargo.lock`, compiler, Cargo settings, release profile and build steps. Any difference starts from zero. The app's own crates and those of our repositories are cleaned before every build, and so are packages of earlier versions. The two newest folders of a variant stay. The build folder itself is removed every time, the link into the kept code first. `--no-target-cache` builds from zero.
+Decision D112. Only on the PC, in `C:/ks-release-target-cache/<app>`: compiled third-party crates, in one folder for each variant and each combination of `Cargo.lock`, compiler, Cargo settings, release profile and build steps. Any difference starts from zero. The app's own crates and those of our repositories are cleaned before every build, and so are packages of earlier versions. The two newest folders of a variant stay. The build folder itself is removed every time by the PC's own node (`remove-build-folder.mjs`): it checks the folder's name once more, takes away every link in it first, also one that leads nowhere, and never touches what is behind a link. PowerShell 5 would follow it. If that fails, the build says so and the folder stays. `--no-target-cache` builds from zero.
 
 ## Speed
 The aim is a Windows build of less than 5 minutes. What helps, all without a setting unless it says so:
