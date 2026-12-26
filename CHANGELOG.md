@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **"Forgot PIN?" through the phone's own lock (`kotlin/utility-applock-android/`, `specs/applock-android.md`):** `PhoneLockRecovery`, `askPhoneLock` and `phoneLock` let an app give a new app lock to whoever confirms the phone's PIN, pattern, password, or a strong fingerprint or face. Android 11 and later. Nothing changes for an app that does not call them.
+
 ## [0.36.0] - 2026-12-24
 
 ### Added

@@ -40,6 +40,25 @@ class KeystoreAndWindowTest {
         assertTrue(runCatching { key.seal(cipher, byteArrayOf(1)) }.isFailure)
     }
 
+    /** Sealing asks nobody, opening does nothing without Android's question, and a destroyed key is not made again. */
+    @Test fun theRecoveryKeySealsFreelyAndOpensOnlyAfterTheQuestion() {
+        val recovery = PhoneLockKey("ks_applock_test_recovery")
+        assertEquals(BiometricCipher.Gone, recovery.cipherFor(ByteArray(256)))
+        if (phoneLock(context) != PhoneLock.READY) {
+            assertTrue(runCatching { recovery.seal(byteArrayOf(1)) }.isFailure)
+            return
+        }
+        try {
+            val box = recovery.seal(ByteArray(32))
+            val cipher = assertIs<BiometricCipher.Ready>(recovery.cipherFor(box)).cipher
+            assertTrue(runCatching { recovery.open(cipher, box) }.isFailure)
+            recovery.destroy()
+            assertEquals(BiometricCipher.Gone, recovery.cipherFor(box))
+        } finally {
+            recovery.destroy()
+        }
+    }
+
     @Test fun thePhonesOwnClockAndBootCountWork() = runBlocking {
         val storage = object : LockoutStorage {
             var text: String? = null
