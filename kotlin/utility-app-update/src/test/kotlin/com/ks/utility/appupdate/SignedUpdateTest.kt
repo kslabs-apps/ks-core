@@ -116,6 +116,9 @@ class SignedUpdateTest {
             assertFailsWith<DesktopInstaller.RefusedException> { installer(os).install(dmg, sums, signature, trust, null, 1) }.reason
         assertEquals(Refusal.SIGNATURE, refused(sign(list, newKey())))
         assertEquals(Refusal.SIGNATURE, refused(sign(list, newKey()), os = "Windows 11"))
+        // An unsigned release is refused on every desktop system and nothing runs.
+        assertEquals(Refusal.SIGNATURE, assertFailsWith<DesktopInstaller.RefusedException> { installer("Mac OS X").install(dmg, list, null, trust, null, 1) }.reason)
+        assertEquals(Refusal.SIGNATURE, assertFailsWith<DesktopInstaller.RefusedException> { installer("Windows 11").install(dmg, list, null, trust, null, 1) }.reason)
         // Signed, but for other contents, or for another name.
         dmg.writeText("changed")
         assertEquals(Refusal.CHECKSUM, refused(sign(list)))
@@ -136,7 +139,6 @@ class SignedUpdateTest {
             assertEquals(listOf("xattr", "open"), commands.map { it.first() })
             return result.why
         }
-        assertEquals(Why.NOT_SIGNED, handed(signature = null))
         assertEquals(Why.DEV_BUILD, handed(DesktopInstaller.Trust(trust.publicKeys, ID, "1.0.0-dev+abc1234")))
         assertEquals(Why.NOT_PACKAGED, handed())
         assertEquals(Why.TRANSLOCATED, handed(running = File("/private/var/folders/x/AppTranslocation/y/d/Player.app")))

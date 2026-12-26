@@ -51,7 +51,7 @@ impl Trust {
 pub enum Why {
     /// Windows shows its own installer.
     NotMac,
-    /// The release has no signature (made before signing).
+    /// Kept for source compatibility; unsigned updates are refused with [`Refusal::Signature`].
     NotSigned,
     /// A DEV build never updates itself.
     DevBuild,
@@ -158,7 +158,7 @@ fn precheck(
     exe: Option<&Path>,
     writable: &dyn Fn(&Path) -> bool,
 ) -> Result<Precheck, InstallError> {
-    let Some(sig) = sig else { return Ok(Precheck::Hand(Why::NotSigned)) };
+    let Some(sig) = sig else { return Err(InstallError::Refused(Refusal::Signature)) };
     let keys: Vec<&str> = trust.public_keys.iter().map(String::as_str).collect();
     if signature::check(sums, sig, &keys) != Check::Valid {
         return Err(InstallError::Refused(Refusal::Signature));

@@ -77,12 +77,13 @@ fn a_wrong_signature_or_file_is_refused_on_every_system() {
 }
 
 #[test]
-fn either_key_signs_and_no_signature_is_handed_to_the_system() {
+fn either_key_signs_and_no_signature_is_refused() {
     let ok = |sig: &str| pre("macos", DMG, Some(sig), &trust("1.0.0"), Some(RUNNING), &always);
     assert_eq!(ok(SIG_A).unwrap(), Precheck::Replace(PathBuf::from("/Applications/Player.app")));
     // B signs nothing here (its signature is over the same list, so it passes as the spare).
     assert_eq!(ok(SIG_B).unwrap(), Precheck::Replace(PathBuf::from("/Applications/Player.app")));
-    assert_eq!(pre("macos", DMG, None, &trust("1.0.0"), Some(RUNNING), &always).unwrap(), Precheck::Hand(Why::NotSigned));
+    assert_eq!(refusal(pre("macos", DMG, None, &trust("1.0.0"), Some(RUNNING), &always)), Refusal::Signature);
+    assert_eq!(refusal(pre("windows", MSI, None, &trust("1.0.0"), None, &always)), Refusal::Signature);
 }
 
 #[test]
