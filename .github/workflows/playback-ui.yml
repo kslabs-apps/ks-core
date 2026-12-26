@@ -5,9 +5,9 @@ name: Playback UI
 on:
   push:
     branches: [main]
-    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
+    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
   pull_request:
-    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
+    paths: ["kotlin/playback-ui/**", "kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", "lang/**", "typescript/tools/lang*", ".github/workflows/playback-ui.yml"]
   workflow_dispatch:
 
 permissions:

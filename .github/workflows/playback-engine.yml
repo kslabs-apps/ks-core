@@ -5,9 +5,9 @@ name: Playback engine
 on:
   push:
     branches: [main]
-    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", ".github/workflows/playback-engine.yml"]
+    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", ".github/workflows/playback-engine.yml"]
   pull_request:
-    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", ".github/workflows/playback-engine.yml"]
+    paths: ["kotlin/playback-engine/**", "kotlin/media-core/**", "kotlin/file-engine/**", "kotlin/archive-engine/**", "kotlin/utility-crypto/**", ".github/workflows/playback-engine.yml"]
   workflow_dispatch:
 
 permissions:

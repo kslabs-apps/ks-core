@@ -15,7 +15,7 @@ public fun CharArray.wipe(): Unit = fill('\u0000')
 
 /**
  * Turns a PIN, pattern or password into key bytes: PBKDF2-HMAC-SHA256 with a random salt, on
- * [Dispatchers.Default] (it takes a noticeable part of a second by design). Built into Android, no library.
+ * [Dispatchers.Default] (it takes a noticeable part of a second by design). Built into Android and the JDK, no library.
  *
  * The app keeps the salt and the iteration count beside whatever the key seals, and wipes both the
  * secret and the returned key.
@@ -27,7 +27,7 @@ public object Kdf {
     /** The rounds for a new secret (OWASP 2023). */
     public const val ITERATIONS: Int = 600_000
 
-    /** The most rounds accepted, so a damaged count cannot keep the phone busy for minutes. */
+    /** The most rounds accepted, so a damaged count cannot keep the device busy for minutes. */
     public const val MAX_ITERATIONS: Int = 10_000_000
 
     public const val SALT_BYTES: Int = 16
@@ -63,7 +63,7 @@ public object Kdf {
 }
 
 /** A stored verifier that is damaged, of another format, or weaker than this module accepts. */
-public class VerifierUnreadableException internal constructor() : Exception("The stored verifier cannot be used")
+public class VerifierUnreadableException : Exception("The stored verifier cannot be used")
 
 /**
  * Checks a secret without storing it, for an app whose lock is a gate in front of its screens. The
@@ -72,7 +72,7 @@ public class VerifierUnreadableException internal constructor() : Exception("The
  * - A short PIN has few values, so whoever can read these bytes can try them all in minutes. Keep them
  *   sealed by a Keystore key, in storage that is not backed up (specs/applock-android.md).
  * - Never use the verifier's bytes as a key: derive keys with [Kdf.derive] and another salt.
- * - Call [verify] only inside [Lockout.attempt], so that every guess is counted.
+ * - Call [verify] only inside `Lockout.attempt` (`com.ks:utility-applock-android`), so that every guess is counted.
  */
 public object SecretVerifier {
     private val MAGIC = "KSPV".toByteArray(Charsets.US_ASCII)

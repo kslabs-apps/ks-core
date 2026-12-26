@@ -6,9 +6,9 @@ name: App lock (Android)
 on:
   push:
     branches: [main]
-    paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
+    paths: ["kotlin/utility-applock-android/**", "kotlin/utility-crypto/**", ".github/workflows/applock-android.yml"]
   pull_request:
-    paths: ["kotlin/utility-applock-android/**", ".github/workflows/applock-android.yml"]
+    paths: ["kotlin/utility-applock-android/**", "kotlin/utility-crypto/**", ".github/workflows/applock-android.yml"]
   workflow_dispatch:
 
 permissions:

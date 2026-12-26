@@ -74,7 +74,7 @@ const ANDROID_ROBOT = "M31,63.928c0,0 6.4,-11 12.1,-13.1";
 const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility(\/app-update)?["']/];
 
 /** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
-export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-lang", "utility-theme", "utility-selftest"]);
+export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-crypto", "utility-lang", "utility-theme", "utility-selftest"]);
 
 function files(root) {
   const out = [];

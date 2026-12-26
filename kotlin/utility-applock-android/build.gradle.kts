@@ -28,6 +28,8 @@ android {
 kotlin { explicitApi() }
 
 dependencies {
+    // Kdf, SecretVerifier, Secrets and wipe(), in the same package as before.
+    api("com.ks:utility-crypto")
     // In the API: the composables, the suspend functions, and the FragmentActivity the prompt needs.
     api(libs.compose.ui)
     api(libs.kotlinx.coroutines.android)

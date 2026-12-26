@@ -39,7 +39,7 @@ test("archive-engine changes notify ZipExtractor and StreamFlix, which takes it 
 // issue: KU-048
 test("the module graph is read from the build files, not from a list", () => {
   const g = moduleGraph();
-  assert.deepEqual([...g.get("file-engine")], ["archive-engine"], "file-engine includes archive-engine");
+  assert.deepEqual([...g.get("file-engine")].sort(), ["archive-engine", "utility-crypto"], "file-engine includes both");
   assert.deepEqual([...g.get("playback-engine")], ["media-core"]);
   assert.ok(dependants("archive-engine", g).has("file-engine-android"), "and through file-engine, the Android renderer");
   assert.deepEqual(appsForModule("archive-engine", g), ["ks-streamflix", "ks-zipextractor"]);
@@ -75,6 +75,11 @@ test("app lock changes notify only the apps that take it, by module and by workf
   assert.deepEqual(affectedApps(["kotlin/utility-applock-android/src/main/kotlin/A.kt"]), APPLOCK_APPS);
   assert.deepEqual(affectedApps([".github/workflows/applock-android.yml", "specs/log.md"]), APPLOCK_APPS);
   assert.deepEqual(APPLOCK_APPS, ["ks-expense-manager"]);
+});
+
+test("a change to the encryption parts reaches the apps that take them, also through the app lock and the file engine", () => {
+  assert.deepEqual(affectedApps(["kotlin/utility-crypto/src/main/kotlin/A.kt"]).sort(), ["ks-expense-manager", "ks-streamflix", "ks-vault"]);
+  assert.deepEqual(affectedApps([".github/workflows/utility-crypto.yml"]).sort(), ["ks-expense-manager", "ks-streamflix", "ks-vault"]);
 });
 
 test("changes to the updater's screens notify only the apps that take them, by module and by workflow", () => {

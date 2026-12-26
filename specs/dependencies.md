@@ -33,6 +33,9 @@ PDF adds **no library** (owner-approved HomeHub plan, "PDF uses OS renderers (no
 
 The Rust feature `media` (`rust/src/media`, the Rust twin of `media-core`: probe, MP4/Matroska merge, TS to MP4; [plan](plan-media-engine.md), phase 1) adds **no crate**: `media = []` in `rust/Cargo.toml`, standard library only, so the dependency test still finds no dependency in a build with it. Written clean-room like `media-core` (`rust/src/media/SOURCES.md`); its tests use `ffprobe` only as an oracle where it is installed and skip it otherwise.
 
+## The encryption parts
+`kotlin/utility-crypto` (`com.ks:utility-crypto`; [Encryption standard](encryption-standard.md)) adds **no library** to any app: its code came from `file-engine`, `utility-applock-android` and two apps, and keeps the one library it had there, `kotlinx-coroutines-core` 1.11.0 (Apache-2.0), for key derivation off the interface thread. No Android SDK and no archive library. `RecordDatabase` uses the JDK's `java.sql`; the SQLite driver `org.xerial:sqlite-jdbc` 3.55.0.0 (Apache-2.0) is for its tests only, at the version the two apps ship, and never reaches an app through this module. It hand-writes no cryptography.
+
 ## The app lock for Android
 `kotlin/utility-applock-android` (the owner, 2026-12-15, decision D58; [App lock for Android](applock-android.md)) is an Android library with a Gradle build of its own (`com.ks:utility-applock-android`). It may use the Android SDK and:
 

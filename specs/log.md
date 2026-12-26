@@ -1,4 +1,5 @@
 # 2026-12-26
+* **Add**: [Encryption standard](encryption-standard.md) (Spec 45, untagged): the rules for keys and sealed data in every app, and the module `com.ks:utility-crypto` with frozen samples of every stored format. [Encrypted store](encrypted-store.md), [App lock for Android](applock-android.md) and [Dependencies](dependencies.md): the parts that moved there, with their packages unchanged.
 * **Update**: [App updates](app-update.md) (untagged): Rust `install_before_swap`, a step of the app's own between the checks and the swap on a Mac.
 * **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.
 * **Update**: [Release workflow](release-workflow.md) (untagged): "Tell the site" runs whenever the release is public, says plainly what to run by hand when it did not get through, and a production rehearsal tries it and the checks after publishing. [Issues](issues.md): fixed `KU-083` and `KU-084`.

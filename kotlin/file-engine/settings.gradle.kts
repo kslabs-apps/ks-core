@@ -28,3 +28,4 @@ dependencyResolutionManagement {
 rootProject.name = "file-engine"
 
 includeBuild("../archive-engine")
+includeBuild("../utility-crypto")

@@ -14,7 +14,7 @@ public object Secrets {
         pattern.size >= MIN_PATTERN_DOTS && pattern.all { it in '1'..'9' } && pattern.distinct().size == pattern.size
 
     /** Dots 0 to 8 (left to right, top to bottom) as the characters '1' to '9'. */
-    internal fun patternChars(dots: List<Int>): CharArray {
+    public fun patternChars(dots: List<Int>): CharArray {
         require(dots.all { it in 0..8 } && dots.distinct().size == dots.size) { "Not a pattern" }
         return CharArray(dots.size) { '1' + dots[it] }
     }
@@ -24,7 +24,7 @@ public object Secrets {
      * or diagonal) first, as on Android's own lock screen. The drawn pad and the button pad both use
      * it, so one pattern gives the same characters either way.
      */
-    internal fun addPatternDot(dots: MutableList<Int>, i: Int) {
+    public fun addPatternDot(dots: MutableList<Int>, i: Int) {
         if (i in dots) return
         val last = dots.lastOrNull()
         if (last != null) {

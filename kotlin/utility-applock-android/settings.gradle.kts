@@ -1,6 +1,6 @@
 // The shared app lock for Android (specs/applock-android.md), a standalone Gradle build: a host adds
 // includeBuild("ks-utility/kotlin/utility-applock-android") and depends on
-// "com.ks:utility-applock-android" from its Android code. It needs no other module of this repository.
+// "com.ks:utility-applock-android" from its Android code (it brings com.ks:utility-crypto with it).
 pluginManagement {
     repositories {
         google()
@@ -29,3 +29,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "utility-applock-android"
+
+includeBuild("../utility-crypto")

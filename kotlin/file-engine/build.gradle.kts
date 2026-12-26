@@ -50,6 +50,8 @@ dependencies {
     api("com.ks:archive-engine") {
         capabilities { requireCapability("com.ks:archive-engine-no-unrar") }
     }
+    // Device keys and the OS secure stores (com.ks.utility.file.crypto), which lived here before.
+    api("com.ks:utility-crypto")
     api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))

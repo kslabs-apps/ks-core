@@ -46,6 +46,13 @@ export const APPLOCK_APPS = [
   "ks-expense-manager",
 ];
 
+// The encryption parts (specs/encryption-standard.md): what the two desktop apps share. Everybody else gets
+// them through the file engine or the app lock.
+export const CRYPTO_APPS = [
+  "ks-vault",
+  "ks-expense-manager",
+];
+
 // The shared updater's screens (D67): an app joins when it moves from its own copy.
 export const UPDATE_UI_APPS = [
   "ks-jaiplayer",
@@ -93,6 +100,7 @@ export const MODULE_APPS = {
   "file-engine": FILE_APPS,
   "file-engine-android": FILE_APPS,
   "utility-applock-android": APPLOCK_APPS,
+  "utility-crypto": CRYPTO_APPS,
 };
 
 /** Workflows whose file is not named after the standalone module they build. */

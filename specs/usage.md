@@ -30,6 +30,7 @@ Every app pins one version tag of this repository (`vMAJOR.MINOR.PATCH`). Lock f
   | `com.ks:utility-lang` | Languages, `com.ks.utility.lang` |
   | `com.ks:utility-theme` | The System, Light and Dark mode, `com.ks.utility.theme` (on `dev`, untagged) |
   | `com.ks:utility-selftest` | The dev-only self-test helpers, `com.ks.utility.selftest`; not in `com.ks:utility`, only a test, `androidTest` or dev configuration may take it ([spec](self-test-kotlin.md); on `dev`, untagged) |
+  | `com.ks:utility-crypto` | The OS secure stores, device keys, key derivation, the desktop lock and the sealed record database; a build of its own, with `includeBuild("ks-utility/kotlin/utility-crypto")` ([spec](encryption-standard.md); untagged) |
   | `com.ks:utility-json` | Internal to the helpers; apps don't name it |
 - The Kotlin version in `kotlin/gradle/libs.versions.toml` is kept in step with the apps.
 - `kotlin/settings.gradle.kts` resolves plugins and dependencies from Maven Central, the Gradle plugin portal and, from `v0.18.3`, Google's mirror of Maven Central (`maven-central.storage-download.googleapis.com/maven2/`), a second source for GitHub runners that Central intermittently does not answer (HTTP 429). The mirror is listed before Central everywhere: Gradle ends a lookup at the first repository that fails, and goes on to the next only after a 404 (`KU-077`). An app's own settings may add the same mirror; they cannot change an included build's plugin repositories.
