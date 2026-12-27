@@ -165,6 +165,10 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.SubtitleLater -> PlayerEvent.SetSubtitleDelay(playback.subtitleDelayMs + DELAY_STEP_MS)
     PlayerAction.AudioEarlier -> PlayerEvent.SetAudioDelay(playback.audioDelayMs - DELAY_STEP_MS)
     PlayerAction.AudioLater -> PlayerEvent.SetAudioDelay(playback.audioDelayMs + DELAY_STEP_MS)
+    PlayerAction.FrameBack -> PlayerEvent.StepFrameBack
+    PlayerAction.FrameForward -> PlayerEvent.StepFrameForward
+    PlayerAction.CycleAbRepeat -> PlayerEvent.CycleAbRepeat
+    PlayerAction.SaveSnapshot -> PlayerEvent.SaveSnapshot
     PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.Help -> null
 }
 
@@ -517,6 +521,8 @@ private fun Player(
         if (action == PlayerAction.Back) { send(PlayerEvent.UserInput); back(); return true }
         val isTiming = action in setOf(PlayerAction.SubtitleEarlier, PlayerAction.SubtitleLater, PlayerAction.AudioEarlier, PlayerAction.AudioLater)
         if (isTiming && !config.delayControls) return false
+        if ((action == PlayerAction.FrameBack || action == PlayerAction.FrameForward) && !config.frameStepControls) return false
+        if (action == PlayerAction.SaveSnapshot && !config.snapshotControls) return false
         if (form == PlayerFormFactor.Tv && !tvControlsShown && !controlsShown &&
             action in setOf(PlayerAction.SeekBack, PlayerAction.SeekForward, PlayerAction.SeekBackLong, PlayerAction.SeekForwardLong)
         ) focusSeekBar = true

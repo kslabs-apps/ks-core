@@ -33,6 +33,10 @@ internal enum class PlayerAction {
     SubtitleLater,
     AudioEarlier,
     AudioLater,
+    FrameBack,
+    FrameForward,
+    CycleAbRepeat,
+    SaveSnapshot,
     Help,
 
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */

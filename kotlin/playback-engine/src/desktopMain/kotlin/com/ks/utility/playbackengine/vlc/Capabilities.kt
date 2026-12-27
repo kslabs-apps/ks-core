@@ -17,4 +17,6 @@ internal fun desktopCapabilities(platformHdr: Boolean) = PlaybackCapabilities(
     // Through the module's local route (PinnedProxy).
     pinnedStreams = true,
     supportsDelays = true,
+    supportsFrameStep = true,
+    supportsSnapshot = true,
 )

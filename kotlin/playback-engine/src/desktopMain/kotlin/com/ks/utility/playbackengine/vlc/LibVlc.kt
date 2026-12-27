@@ -100,6 +100,10 @@ internal interface LibVlc : Library {
     fun libvlc_video_set_spu(player: Pointer, id: Int): Int
     /** Subtitle delay in microseconds (negative shows subtitles earlier). */
     fun libvlc_video_set_spu_delay(player: Pointer, delay: Long): Int
+    /** Pauses and displays the next video frame. */
+    fun libvlc_media_player_next_frame(player: Pointer)
+    /** Saves a snapshot of the current video frame to [filepath]; 0 on success. */
+    fun libvlc_video_take_snapshot(player: Pointer, num: Int, filepath: String, width: Int, height: Int): Int
     fun libvlc_track_description_list_release(list: Pointer)
 
     /** [type] 0 is a subtitle; [uri] is a `file:///` URI; [select] is a C bool (0 or 1). */

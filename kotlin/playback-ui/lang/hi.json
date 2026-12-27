@@ -138,5 +138,12 @@
   "player.chapterNumber": "चैप्टर {number}",
   "player.chapterPrevious": "पिछला चैप्टर",
   "player.chapterNext": "अगला चैप्टर",
-  "player.keyChapters": "चैप्टर: PageUp / PageDown"
+  "player.keyChapters": "चैप्टर: PageUp / PageDown",
+  "player.frameBack": "पिछला फ़्रेम",
+  "player.frameForward": "अगला फ़्रेम",
+  "player.abSetA": "A–B दोहराएं: A तय करें",
+  "player.abSetB": "A–B दोहराएं: B तय करें",
+  "player.abClear": "A–B दोहराना बंद करें",
+  "player.savePicture": "तस्वीर सेव करें",
+  "player.keyExtra": "फ़्रेम: , / . · A–B: L · तस्वीर सेव: T"
 }

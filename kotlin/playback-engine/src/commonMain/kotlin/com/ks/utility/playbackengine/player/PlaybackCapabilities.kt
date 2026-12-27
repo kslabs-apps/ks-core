@@ -13,6 +13,10 @@ data class PlaybackCapabilities(
     val pinnedStreams: Boolean = false,
     /** Whether the engine supports adjusting subtitle and audio delay in milliseconds (desktop libVLC). */
     val supportsDelays: Boolean = false,
+    /** Whether the engine supports stepping one frame at a time (desktop libVLC). */
+    val supportsFrameStep: Boolean = false,
+    /** Whether the engine can save the current video frame to a local image file (desktop libVLC). */
+    val supportsSnapshot: Boolean = false,
 )
 
 /** A video codec the engine decodes. [maxWidth] and [maxHeight] are 0 when there is no fixed limit. */

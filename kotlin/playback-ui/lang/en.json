@@ -138,5 +138,12 @@
   "player.chapterNumber": "Chapter {number}",
   "player.chapterPrevious": "Previous chapter",
   "player.chapterNext": "Next chapter",
-  "player.keyChapters": "Chapters: PageUp / PageDown"
+  "player.keyChapters": "Chapters: PageUp / PageDown",
+  "player.frameBack": "Previous frame",
+  "player.frameForward": "Next frame",
+  "player.abSetA": "Repeat A–B: Set A",
+  "player.abSetB": "Repeat A–B: Set B",
+  "player.abClear": "Clear A–B repeat",
+  "player.savePicture": "Save picture",
+  "player.keyExtra": "Frame: , / . · A–B: L · Save picture: T"
 }

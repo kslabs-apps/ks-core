@@ -31,6 +31,9 @@ public class FakeEngine(initial: PlaybackState = PlaybackState()) : PlayerEngine
     override fun addSubtitle(uri: String): Unit = update("addSubtitle $uri") { this }
     override fun setSubtitleDelay(delayMs: Long): Unit = update("subDelay $delayMs") { copy(subtitleDelayMs = delayMs) }
     override fun setAudioDelay(delayMs: Long): Unit = update("audioDelay $delayMs") { copy(audioDelayMs = delayMs) }
+    override fun stepFrameForward(): Unit { calls += "frameForward" }
+    override fun stepFrameBack(): Unit { calls += "frameBack" }
+    override fun takeSnapshot(filePath: String): Boolean { calls += "snapshot $filePath"; return true }
     override fun stop(): Unit = update("stop") { PlaybackState() }
     override fun release(): Unit = update("release") { this }
 }

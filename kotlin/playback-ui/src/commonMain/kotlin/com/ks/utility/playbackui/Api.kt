@@ -78,6 +78,10 @@ public class PlayerConfig(
     public val rotation: PlayerRotation? = null,
     /** Shows subtitle and audio timing offset rows (±0.1 s, Reset) in track panels when the engine supports them. */
     public val delayControls: Boolean = false,
+    /** Shows frame-step forward/back actions inside More when the engine supports them. */
+    public val frameStepControls: Boolean = false,
+    /** Shows "Save picture" inside More when the engine and host support local snapshots. */
+    public val snapshotControls: Boolean = false,
 )
 
 /**
@@ -179,6 +183,8 @@ public data class PlayerUiState(
     public val outsideSubtitles: List<ExternalSubtitle> = emptyList(),
     /** The outside file each loaded subtitle track came from, by the track's id. */
     public val loadedSubtitles: Map<Int, ExternalSubtitle> = emptyMap(),
+    /** Active A–B repeat segment, if any. */
+    public val abRepeat: AbRepeat = AbRepeat(),
 )
 
 /**
@@ -235,4 +241,14 @@ public sealed interface PlayerEvent {
     public data class SetSubtitleDelay(public val delayMs: Long) : PlayerEvent
     /** Sets audio timing offset in milliseconds (negative plays audio earlier). */
     public data class SetAudioDelay(public val delayMs: Long) : PlayerEvent
+    /** Cycles A–B repeat (set A → set B → clear). */
+    public data object CycleAbRepeat : PlayerEvent
+    /** Clears any active A–B repeat segment. */
+    public data object ClearAbRepeat : PlayerEvent
+    /** Pauses and steps forward one video frame (where supported). */
+    public data object StepFrameForward : PlayerEvent
+    /** Pauses and steps back approximately one video frame (where supported). */
+    public data object StepFrameBack : PlayerEvent
+    /** Asks the host to save the current video frame to the system's Pictures folder (never sent). */
+    public data object SaveSnapshot : PlayerEvent
 }

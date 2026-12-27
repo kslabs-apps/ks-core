@@ -43,6 +43,10 @@ internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boo
         Key.H -> PlayerAction.SubtitleLater
         Key.J -> PlayerAction.AudioEarlier
         Key.K -> PlayerAction.AudioLater
+        Key.Comma -> PlayerAction.FrameBack
+        Key.Period -> PlayerAction.FrameForward
+        Key.L -> PlayerAction.CycleAbRepeat
+        Key.T -> PlayerAction.SaveSnapshot
         Key.Slash -> PlayerAction.Help
         else -> null
     }

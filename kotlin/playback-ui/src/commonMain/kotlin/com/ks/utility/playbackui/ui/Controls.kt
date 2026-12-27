@@ -811,6 +811,28 @@ private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
             close(); setFill(!fill)
         }
     }
+    if (config.frameStepControls && picture) {
+        MoreMenuRow(PlayerIcons.Previous, stringResource(Res.string.player_frame_back), trailing = ",") {
+            close(); send(PlayerEvent.StepFrameBack)
+        }
+        MoreMenuRow(PlayerIcons.Next, stringResource(Res.string.player_frame_forward), trailing = ".") {
+            close(); send(PlayerEvent.StepFrameForward)
+        }
+    }
+    val ab = state.abRepeat
+    val abLabel = when {
+        ab.startMs == null -> stringResource(Res.string.player_ab_set_a)
+        ab.endMs == null -> stringResource(Res.string.player_ab_set_b)
+        else -> stringResource(Res.string.player_ab_clear)
+    }
+    MoreMenuRow(PlayerIcons.Back10, abLabel, trailing = "L") {
+        close(); send(PlayerEvent.CycleAbRepeat)
+    }
+    if (config.snapshotControls && picture) {
+        MoreMenuRow(PlayerIcons.Film, stringResource(Res.string.player_save_picture), trailing = "T") {
+            close(); send(PlayerEvent.SaveSnapshot)
+        }
+    }
     // Host-supplied controls (e.g. JaiPlayer Picture-in-Picture) stay reachable inside More.
     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.14f))
     Row(
@@ -1001,6 +1023,17 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                                 val at = (chapter.startMs.toFloat() / duration).coerceIn(0f, 1f)
                                 drawRect(Color.White.copy(alpha = 0.72f), Offset(size.width * at - tickW / 2f, 0f), Size(tickW, size.height))
                             }
+                        }
+                        val ab = this@SeekBar.state.abRepeat
+                        if (ab.startMs != null) {
+                            val aAt = (ab.startMs.toFloat() / duration).coerceIn(0f, 1f)
+                            val markerW = 3.dp.toPx()
+                            if (ab.endMs != null && ab.endMs > ab.startMs) {
+                                val bAt = (ab.endMs.toFloat() / duration).coerceIn(0f, 1f)
+                                drawRect(Color(0x66FFD166), Offset(size.width * aAt, 0f), Size(size.width * (bAt - aAt), size.height))
+                                drawRect(Color(0xFFFFD166), Offset(size.width * bAt - markerW / 2f, -2.dp.toPx()), Size(markerW, size.height + 4.dp.toPx()))
+                            }
+                            drawRect(Color(0xFFFFD166), Offset(size.width * aAt - markerW / 2f, -2.dp.toPx()), Size(markerW, size.height + 4.dp.toPx()))
                         }
                         drawRoundRect(accent, size = Size(size.width * fraction, size.height), cornerRadius = round)
                     },

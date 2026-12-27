@@ -706,6 +706,32 @@ class VlcPlayerEngine private constructor(
         call { mp -> libvlc_audio_set_delay(mp, clamped * 1_000L) }
     }
 
+    override fun stepFrameForward() {
+        stayAwake()
+        call { mp ->
+            libvlc_media_player_next_frame(mp)
+        }
+    }
+
+    override fun stepFrameBack() {
+        // libVLC 3.x has no previous-frame API; pause and step back ~1 frame (24 fps).
+        val target = (_state.value.positionMs - FRAME_BACK_MS).coerceAtLeast(0L)
+        stayAwake()
+        _state.update { it.copy(positionMs = target) }
+        call { mp ->
+            libvlc_media_player_set_pause(mp, 1)
+            libvlc_media_player_set_time(mp, target)
+        }
+    }
+
+    override fun takeSnapshot(filePath: String): Boolean {
+        if (lib == null || filePath.isBlank()) return false
+        val target = File(filePath)
+        target.parentFile?.mkdirs()
+        call { mp -> libvlc_video_take_snapshot(mp, 0, target.absolutePath, 0, 0) }
+        return true
+    }
+
     override fun stop() {
         dropOpen()
         wantedSubtitleDelayMs = 0L
@@ -1011,6 +1037,7 @@ class VlcPlayerEngine private constructor(
         private const val TRACK_LANGUAGE_OFFSET = 40L
         private const val TRACK_TEXT = 2
         private const val MAX_DELAY_MS = 60_000L
+        private const val FRAME_BACK_MS = 42L
     }
 }
 
