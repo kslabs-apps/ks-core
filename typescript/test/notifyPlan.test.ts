@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 // @ts-ignore: a plain JavaScript module
 import { compareTags, planNotification, stableTags } from "../tools/notify-plan.mjs";
 // @ts-ignore: a plain JavaScript module
-import { ALL_APPS, DEFAULT_OWNER, KOTLIN_APPS, PLAYBACK_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { ALL_APPS, DEFAULT_OWNER, KOTLIN_APPS, PLAYBACK_APPS, RUST_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { fileURLToPath } from "node:url";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e.com" };
@@ -83,7 +83,7 @@ test("a retry for an old tag is compared with its own predecessor, never with a 
   assert.equal(old.prev, "v0.9.0", "not the highest tag that is not v0.10.0, which is v0.12.0");
   assert.equal(old.newest, "v0.12.0");
   assert.equal(old.mode, "historical");
-  assert.deepEqual(old.apps, TAURI_APPS, "what v0.10.0 changed: the Rust crate");
+  assert.deepEqual(old.apps, [...TAURI_APPS, ...RUST_APPS], "what v0.10.0 changed: the Rust crate");
   const mid = plan(d, { event: "push", ref: "v0.11.0" });
   assert.equal(mid.prev, "v0.10.0");
   assert.equal(mid.mode, "historical");
@@ -109,7 +109,7 @@ test("a manual run: empty tag means the newest, `all` tells everyone, a chosen o
   assert.deepEqual(oldAll.apps, ALL_APPS);
   const oldPath = plan(d, { event: "workflow_dispatch", inputTag: "v0.10.0", all: false });
   assert.equal(oldPath.prev, "v0.9.0");
-  assert.deepEqual(oldPath.apps, TAURI_APPS);
+  assert.deepEqual(oldPath.apps, [...TAURI_APPS, ...RUST_APPS]);
 });
 
 // issue: KU-049

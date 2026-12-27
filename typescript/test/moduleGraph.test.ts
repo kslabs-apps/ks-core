@@ -95,7 +95,7 @@ test("changes route to the apps through the graph: playback-ui alone never selec
   assert.deepEqual(affectedApps(["kotlin/utility-json/src/A.kt"]), KOTLIN_APPS);
   assert.deepEqual(affectedApps(["mystery/file.bin"]), ALL_APPS);
   assert.deepEqual(affectedApps(["package-lock.json"]), ALL_APPS);
-  assert.deepEqual(affectedApps(["rust/Cargo.lock"]), ["ks-download-manager", "ks-forge"]);
+  assert.deepEqual(affectedApps(["rust/Cargo.lock"]), ["ks-download-manager", "ks-forge", "ks-code"]);
 });
 
 // issue: KU-051

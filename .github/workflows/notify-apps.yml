@@ -89,7 +89,7 @@ jobs:
           historical=false; [ "$KS_MODE" != historical ] || historical=true
           failed=0; first=true
           while IFS= read -r repo; do
-            # One app a minute: told all at once, nine moves start together, share Maven Central's rate
+            # One app a minute: told all at once, eleven moves start together, share Maven Central's rate
             # limit (429) and queue for the same few macOS runners (KU-077).
             [ "$first" = true ] || sleep 60
             first=false

@@ -16,6 +16,7 @@ import { dependantsOf, edgesAt, edgesAtRev, graphOf, SHIPPED } from "./module-gr
 export const KOTLIN_APPS = [
   "ks-beam",
   "ks-jaiplayer",
+  "ks-ludo",
   "ks-streamflix",
   "ks-tv-launcher",
   "ks-vault",
@@ -26,6 +27,10 @@ export const KOTLIN_APPS = [
 export const TAURI_APPS = [
   "ks-download-manager",
   "ks-forge",
+];
+
+export const RUST_APPS = [
+  "ks-code",
 ];
 
 export const PLAYBACK_APPS = [
@@ -49,9 +54,13 @@ export const APPLOCK_APPS = [
 // The shared updater's screens (D67): an app joins when it moves from its own copy.
 export const UPDATE_UI_APPS = [
   "ks-jaiplayer",
+  "ks-ludo",
+  "ks-vault",
+  "ks-expense-manager",
+  "ks-zipextractor",
 ];
 
-export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS];
+export const ALL_APPS = [...KOTLIN_APPS, ...TAURI_APPS, ...RUST_APPS];
 
 export const DEFAULT_OWNER = process.env.GITHUB_REPOSITORY_OWNER || "kslabs-apps";
 
@@ -61,10 +70,12 @@ export const APP_OWNERS = {};
 /** The repository of each app id (D60). The ids stay: they are in package names, issue ids and file names. */
 export const APP_SLUGS = {
   "ks-beam": "kiran-beam",
+  "ks-code": "karya-code",
   "ks-download-manager": "garuda-downloader",
-  "ks-expense-manager": "dhan-book",
+  "ks-expense-manager": "dhan-khata",
   "ks-forge": "agni-forge",
   "ks-jaiplayer": "jaiplayer",
+  "ks-ludo": "pachisi-ludo",
   "ks-streamflix": "griha-hub",
   "ks-tv-launcher": "sushma-tv",
   "ks-vault": "kavach-vault",
@@ -149,8 +160,12 @@ export function appsForPath(rawPath, graph = moduleGraph()) {
   if (p.startsWith("kotlin/") || p === ".github/workflows/kotlin-app-release.yml") {
     return KOTLIN_APPS;
   }
-  // Rust crate, TypeScript library (shipped to Tauri apps), Tauri release workflows and caches.
-  if (p.startsWith("rust/") || p.startsWith("typescript/src/") ||
+  // Rust crate (used by Tauri apps and native Rust apps like Karya Code).
+  if (p.startsWith("rust/")) {
+    return [...TAURI_APPS, ...RUST_APPS];
+  }
+  // TypeScript library (shipped to Tauri apps), Tauri release workflows and caches.
+  if (p.startsWith("typescript/src/") ||
       p.startsWith(".github/workflows/tauri-") || p.startsWith(".github/actions/tauri-")) {
     return TAURI_APPS;
   }
