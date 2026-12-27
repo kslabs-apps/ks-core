@@ -33,7 +33,11 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class UpdateScreensTest {
-    private class Fake(first: UpdatesState, override val lastHandedReason: String? = null) : AppUpdates {
+    private class Fake(
+        first: UpdatesState,
+        override val lastHandedReason: String? = null,
+        override val rolledBackReason: String? = null,
+    ) : AppUpdates {
         override val state = MutableStateFlow(first)
         val calls = mutableListOf<String>()
         override fun setAutomatic(on: Boolean) { calls += "automatic $on"; state.value = state.value.copy(automatic = on) }
@@ -251,5 +255,18 @@ class UpdateScreensTest {
                 }
             }
         }
+    }
+
+    @Test fun cancelledAndInstallFailedMessagesShowInEnAndHi() = runComposeUiTest {
+        val cancelled = Fake(UpdatesState("1.17.1", rolledBack = ""), rolledBackReason = "cancelled")
+        setContent { MaterialTheme { UpdatesSection(cancelled) } }
+        onNodeWithText("The update was cancelled, so the previous version was kept.").assertExists()
+    }
+
+    @Test fun installFailedWithVersionShowsInHindi() = runComposeUiTest {
+        Locale.setDefault(Locale.forLanguageTag("hi"))
+        val failed = Fake(UpdatesState("1.17.1", rolledBack = "1.18.0"), rolledBackReason = "move_old_failed")
+        setContent { MaterialTheme { UpdatesSection(failed) } }
+        onNodeWithText("वर्ज़न 1.18.0 इंस्टॉल नहीं हो पाया, इसलिए पिछला वर्ज़न रखा गया।").assertExists()
     }
 }

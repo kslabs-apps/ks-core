@@ -45,10 +45,13 @@ import com.ks.utility.appupdate.ui.resources.common_app_update_checking
 import com.ks.utility.appupdate.ui.resources.common_app_update_check_busy
 import com.ks.utility.appupdate.ui.resources.common_app_update_could_not_check
 import com.ks.utility.appupdate.ui.resources.common_app_update_dismiss
+import com.ks.utility.appupdate.ui.resources.common_app_update_install_cancelled_kept
+import com.ks.utility.appupdate.ui.resources.common_app_update_install_failed_kept
 import com.ks.utility.appupdate.ui.resources.common_app_update_rolled_back
 import com.ks.utility.appupdate.ui.resources.common_app_update_store_hint
 import com.ks.utility.appupdate.ui.resources.common_app_update_title
 import com.ks.utility.appupdate.ui.resources.common_app_update_up_to_date_short
+import com.ks.utility.appupdate.ui.resources.common_app_update_update_install_failed_kept
 import com.ks.utility.appupdate.ui.resources.common_app_update_version
 import com.ks.utility.appupdate.ui.resources.update_dev_build
 import org.jetbrains.compose.resources.stringResource
@@ -83,7 +86,7 @@ public fun UpdatesSection(updates: AppUpdates, modifier: Modifier = Modifier) {
     }
     SectionFrame(state.version, modifier) {
         state.rolledBack?.let { version ->
-            Text(stringResource(Res.string.common_app_update_rolled_back, version), style = MaterialTheme.typography.bodyMedium)
+            Text(rolledBackText(version, updates.rolledBackReason), style = MaterialTheme.typography.bodyMedium)
             QuietButton(stringResource(Res.string.common_app_update_dismiss), UpdateTags.DISMISS, updates::dismissRolledBack)
         }
         AutomaticSwitch(state.automatic, updates::setAutomatic)
@@ -151,6 +154,17 @@ private fun AutomaticSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
         }
         Switch(checked = on, onCheckedChange = null)
     }
+}
+
+@Composable
+private fun rolledBackText(version: String, reason: String?): String = when (reason) {
+    "cancelled" -> stringResource(Res.string.common_app_update_install_cancelled_kept)
+    "app_still_running", "move_old_failed", "move_new_failed", "failed" ->
+        if (version.isNotEmpty()) stringResource(Res.string.common_app_update_install_failed_kept, version)
+        else stringResource(Res.string.common_app_update_update_install_failed_kept)
+    else ->
+        if (version.isNotEmpty()) stringResource(Res.string.common_app_update_rolled_back, version)
+        else stringResource(Res.string.common_app_update_update_install_failed_kept)
 }
 
 @Composable

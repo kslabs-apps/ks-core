@@ -39,6 +39,9 @@ object UpdateConfirm {
     /** The record of an update that was rolled back: the version, the sha256 of its disk image, when (UTC, ISO 8601). */
     data class FailedUpdate(val version: String, val sha256: String, val at: String)
 
+    /** The record of a Windows update that was cancelled or failed (`failed-install.json`). */
+    data class FailedInstall(val reason: String, val code: Int, val at: String, val version: String = "")
+
     /** What [onStart] removed. */
     data class Cleaned(val staging: Boolean, val previous: Boolean, val state: Boolean)
 
@@ -58,9 +61,24 @@ object UpdateConfirm {
     /** The update that was rolled back, if it is the one recorded for [bundleId]; null when none. */
     fun failedUpdate(bundleId: String): FailedUpdate? = failedUpdate(failedFile(bundleId, userHome()))
 
+    /** The optional `reason` field recorded in macOS `failed-update.json` for [bundleId]; null when absent or missing. */
+    fun failedUpdateReason(bundleId: String): String? = failedUpdateReason(failedFile(bundleId, userHome()))
+
     /** Forgets the recorded failure of [bundleId], so [DesktopInstaller.install] offers that file again. */
     fun clearFailedUpdate(bundleId: String) {
         failedFile(bundleId, userHome()).delete()
+    }
+
+    /** Path to Windows `failed-install.json` for [bundleId] under `%LOCALAPPDATA%\KS-Suite\updates\<safeId>\` (falling back to `%TEMP%`). */
+    fun failedInstallFile(bundleId: String): File =
+        failedInstallFile(bundleId, System.getenv("LOCALAPPDATA"), System.getenv("TEMP"))
+
+    /** The Windows install failure/cancellation record for [bundleId]; null when none or unreadable. */
+    fun failedInstall(bundleId: String): FailedInstall? = failedInstall(failedInstallFile(bundleId))
+
+    /** Removes the Windows install failure/cancellation marker for [bundleId]. */
+    fun clearFailedInstall(bundleId: String) {
+        failedInstallFile(bundleId).delete()
     }
 
     // ---- The pieces, with the app and the clock given, for the tests. ----
@@ -74,6 +92,12 @@ object UpdateConfirm {
     internal fun stateFile(app: File) = File(app.parentFile, ".${app.name}.update-state")
     internal fun userHome() = File(System.getProperty("user.home").orEmpty())
     internal fun failedFile(bundleId: String, home: File) = File(home, "Library/Application Support/$bundleId/failed-update.json")
+
+    internal fun failedInstallFile(bundleId: String, localAppData: String?, tempDir: String?): File {
+        val safe = bundleId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val base = localAppData?.takeIf { it.isNotBlank() } ?: tempDir?.takeIf { it.isNotBlank() } ?: System.getProperty("java.io.tmpdir").orEmpty()
+        return File(base, "KS-Suite/updates/$safe/failed-install.json")
+    }
 
     internal fun newNonce(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
@@ -146,10 +170,38 @@ object UpdateConfirm {
     }.getOrDefault(false)
 
     internal fun failedUpdate(file: File): FailedUpdate? {
-        val text = runCatching { file.readText() }.getOrNull() ?: return null
+        val text = runCatching { file.readText().removePrefix("\uFEFF") }.getOrNull() ?: return null
         fun field(name: String) = Regex("\"$name\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1)
         return FailedUpdate(field("version") ?: return null, field("sha256") ?: return null, field("at") ?: return null)
     }
+
+    internal fun failedUpdateReason(file: File): String? {
+        val text = runCatching { file.readText().removePrefix("\uFEFF") }.getOrNull() ?: return null
+        return Regex("\"reason\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * True only when [file] records a rollback caused by the new app failing to start (`dead`, `timeout`,
+     * `open_failed`, or a legacy record without `reason`). Transient swap errors (`app_still_running`,
+     * `move_old_failed`, `move_new_failed`) never permanently block a healthy version.
+     */
+    internal fun isStartupRollback(file: File): Boolean {
+        if (failedUpdate(file) == null) return false
+        val reason = failedUpdateReason(file)
+        return reason == null || reason in STARTUP_ROLLBACK_REASONS
+    }
+
+    internal fun failedInstall(file: File): FailedInstall? {
+        val text = runCatching { file.readText().removePrefix("\uFEFF") }.getOrNull() ?: return null
+        fun field(name: String) = Regex("\"$name\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1)
+        val reason = field("reason") ?: return null
+        val code = Regex("\"code\"\\s*:\\s*(-?\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val at = field("at") ?: return null
+        val version = field("version").orEmpty()
+        return FailedInstall(reason, code, at, version)
+    }
+
+    private val STARTUP_ROLLBACK_REASONS = setOf("dead", "timeout", "open_failed")
 
     /** When the folder last changed its name or place (a renamed folder keeps its contents' times). */
     private fun ctime(file: File): Long = runCatching {

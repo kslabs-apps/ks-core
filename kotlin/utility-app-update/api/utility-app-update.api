@@ -242,9 +242,13 @@ public final class com/ks/utility/appupdate/UpdateConfirm {
 	public static final field INSTANCE Lcom/ks/utility/appupdate/UpdateConfirm;
 	public static final field STALE_AFTER_MS J
 	public static final field STALE_PENDING_AFTER_MS J
+	public final fun clearFailedInstall (Ljava/lang/String;)V
 	public final fun clearFailedUpdate (Ljava/lang/String;)V
 	public final fun confirmStartup ()Z
+	public final fun failedInstall (Ljava/lang/String;)Lcom/ks/utility/appupdate/UpdateConfirm$FailedInstall;
+	public final fun failedInstallFile (Ljava/lang/String;)Ljava/io/File;
 	public final fun failedUpdate (Ljava/lang/String;)Lcom/ks/utility/appupdate/UpdateConfirm$FailedUpdate;
+	public final fun failedUpdateReason (Ljava/lang/String;)Ljava/lang/String;
 	public final fun onStart ()Lcom/ks/utility/appupdate/UpdateConfirm$Cleaned;
 }
 
@@ -259,6 +263,24 @@ public final class com/ks/utility/appupdate/UpdateConfirm$Cleaned {
 	public final fun getPrevious ()Z
 	public final fun getStaging ()Z
 	public final fun getState ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/appupdate/UpdateConfirm$FailedInstall {
+	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)Lcom/ks/utility/appupdate/UpdateConfirm$FailedInstall;
+	public static synthetic fun copy$default (Lcom/ks/utility/appupdate/UpdateConfirm$FailedInstall;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/appupdate/UpdateConfirm$FailedInstall;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAt ()Ljava/lang/String;
+	public final fun getCode ()I
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

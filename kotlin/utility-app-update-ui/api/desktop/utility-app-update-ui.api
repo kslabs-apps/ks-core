@@ -2,6 +2,7 @@ public abstract interface class com/ks/utility/appupdate/ui/AppUpdates {
 	public abstract fun checkNow ()V
 	public abstract fun dismissRolledBack ()V
 	public fun getLastHandedReason ()Ljava/lang/String;
+	public fun getRolledBackReason ()Ljava/lang/String;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun install ()V
 	public abstract fun notNow ()V
@@ -13,6 +14,7 @@ public abstract interface class com/ks/utility/appupdate/ui/AppUpdates {
 
 public final class com/ks/utility/appupdate/ui/AppUpdates$DefaultImpls {
 	public static fun getLastHandedReason (Lcom/ks/utility/appupdate/ui/AppUpdates;)Ljava/lang/String;
+	public static fun getRolledBackReason (Lcom/ks/utility/appupdate/ui/AppUpdates;)Ljava/lang/String;
 }
 
 public final class com/ks/utility/appupdate/ui/DesktopUpdateInstall : com/ks/utility/appupdate/ui/UpdateInstall {
@@ -28,6 +30,8 @@ public final class com/ks/utility/appupdate/ui/DesktopUpdateInstall : com/ks/uti
 	public fun openInstallSettings ()V
 	public fun openLink (Ljava/lang/String;)V
 	public fun rolledBack ()Ljava/lang/String;
+	public fun rolledBackReason ()Ljava/lang/String;
+	public fun setForegroundListener (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/HandedTo : java/lang/Enum {
@@ -55,6 +59,7 @@ public final class com/ks/utility/appupdate/ui/SharedAppUpdates : com/ks/utility
 	public fun checkNow ()V
 	public fun dismissRolledBack ()V
 	public fun getLastHandedReason ()Ljava/lang/String;
+	public fun getRolledBackReason ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun install ()V
 	public fun notNow ()V
@@ -78,6 +83,8 @@ public abstract interface class com/ks/utility/appupdate/ui/UpdateInstall {
 	public fun openInstallSettings ()V
 	public abstract fun openLink (Ljava/lang/String;)V
 	public fun rolledBack ()Ljava/lang/String;
+	public fun rolledBackReason ()Ljava/lang/String;
+	public fun setForegroundListener (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/UpdateInstall$DefaultImpls {
@@ -88,6 +95,8 @@ public final class com/ks/utility/appupdate/ui/UpdateInstall$DefaultImpls {
 	public static fun lastHandedReason (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
 	public static fun openInstallSettings (Lcom/ks/utility/appupdate/ui/UpdateInstall;)V
 	public static fun rolledBack (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
+	public static fun rolledBackReason (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
+	public static fun setForegroundListener (Lcom/ks/utility/appupdate/ui/UpdateInstall;Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/UpdateNews {

@@ -107,6 +107,7 @@ class EveryAddressTest {
             val c = openUpdateConnection(uri) as HttpsURLConnection
             assertEquals(listOf(uri), seen)
             assertTrue(c.usingProxy(), "connection must honor the configured proxy")
+            assertEquals("true", System.getProperty("java.net.useSystemProxies"))
         } finally {
             ProxySelector.setDefault(previous)
         }

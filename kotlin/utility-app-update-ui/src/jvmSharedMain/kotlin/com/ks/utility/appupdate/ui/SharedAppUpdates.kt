@@ -45,6 +45,13 @@ public class SharedAppUpdates(
     @Volatile private var handedReason: String? = null
     override val lastHandedReason: String? get() = handedReason
 
+    @Volatile private var rolledBackReasonValue: String? = null
+    override val rolledBackReason: String? get() = rolledBackReasonValue
+
+    init {
+        system.setForegroundListener { onForeground() }
+    }
+
     private val working = AtomicBoolean()
 
     /** "Not now" / Stop during a download: ends the download and keeps partial bytes for resume. */
@@ -106,8 +113,14 @@ public class SharedAppUpdates(
 
     private fun rolledBack() {
         val version = system.rolledBack() ?: return
-        // A later version runs by now: the old failure is of no interest.
-        if (AppUpdate.isNewer(version, engine.currentVersion)) flow.update { it.copy(rolledBack = version) } else system.forgetRolledBack()
+        val reason = system.rolledBackReason()
+        // Empty version (e.g. a Windows failed-install.json without version) is still shown once.
+        if (version.isEmpty() || AppUpdate.isNewer(version, engine.currentVersion)) {
+            rolledBackReasonValue = reason
+            flow.update { it.copy(rolledBack = version) }
+        } else {
+            system.forgetRolledBack()
+        }
     }
 
     private fun present(offer: UpdateOffer) {
@@ -267,6 +280,7 @@ public class SharedAppUpdates(
 
     override fun dismissRolledBack() {
         system.forgetRolledBack()
+        rolledBackReasonValue = null
         flow.update { it.copy(rolledBack = null) }
     }
 }

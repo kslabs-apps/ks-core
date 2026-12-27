@@ -50,7 +50,18 @@ public class DesktopUpdateInstall(
         runCatching { Desktop.getDesktop().browse(URI(url)) }
     }
 
-    override fun rolledBack(): String? = UpdateConfirm.failedUpdate(bundleId)?.version
+    override fun rolledBack(): String? =
+        UpdateConfirm.failedUpdate(bundleId)?.version ?: UpdateConfirm.failedInstall(bundleId)?.version
 
-    override fun forgetRolledBack(): Unit = UpdateConfirm.clearFailedUpdate(bundleId)
+    override fun rolledBackReason(): String? =
+        if (UpdateConfirm.failedUpdate(bundleId) != null) {
+            UpdateConfirm.failedUpdateReason(bundleId)
+        } else {
+            UpdateConfirm.failedInstall(bundleId)?.reason
+        }
+
+    override fun forgetRolledBack() {
+        UpdateConfirm.clearFailedUpdate(bundleId)
+        UpdateConfirm.clearFailedInstall(bundleId)
+    }
 }
