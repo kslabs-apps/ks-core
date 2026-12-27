@@ -842,7 +842,7 @@ public final class com/ks/utility/playbackui/ui/ComposableSingletons$ControlsKt 
 public final class com/ks/utility/playbackui/ui/ComposableSingletons$PlayerScreenKt {
 	public static final field INSTANCE Lcom/ks/utility/playbackui/ui/ComposableSingletons$PlayerScreenKt;
 	public fun <init> ()V
-	public final fun getLambda$1247875372$com_ks_playback_ui ()Lkotlin/jvm/functions/Function2;
+	public final fun getLambda$-342158753$com_ks_playback_ui ()Lkotlin/jvm/functions/Function2;
 }
 
 public final class com/ks/utility/playbackui/ui/ListedTrack {

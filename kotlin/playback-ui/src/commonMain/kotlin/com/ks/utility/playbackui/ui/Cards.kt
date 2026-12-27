@@ -138,7 +138,8 @@ internal fun StillWatching(episode: EpisodeItem?, send: (PlayerEvent) -> Unit, f
 
 /** Skip intro or recap: a white button, and under it how far the stretch has played. */
 @Composable
-internal fun SkipButton(mark: PlaybackMark, positionMs: Long, send: (PlayerEvent) -> Unit, focus: FocusRequester, modifier: Modifier) {
+internal fun SkipButton(mark: PlaybackMark, clock: PlaybackClock, send: (PlayerEvent) -> Unit, focus: FocusRequester, modifier: Modifier) {
+    recordRecomposition("skipButton")
     Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.px)) {
         Pressable({ send(PlayerEvent.Skip) }, Modifier.height(64.px).focusRequester(focus), corner = 12.px, filled = true) {
             Row(Modifier.padding(horizontal = 28.px), horizontalArrangement = Arrangement.spacedBy(12.px), verticalAlignment = Alignment.CenterVertically) {
@@ -149,8 +150,14 @@ internal fun SkipButton(mark: PlaybackMark, positionMs: Long, send: (PlayerEvent
                 Icon(PlayerIcons.Next, null, Modifier.size(26.px), tint = LocalContentColor.current)
             }
         }
-        Progress((positionMs - mark.startMs).toFloat() / (mark.endMs - mark.startMs).coerceAtLeast(1), Modifier.width(180.px), 4, Color.White)
+        SkipProgress(mark, clock)
     }
+}
+
+@Composable
+private fun SkipProgress(mark: PlaybackMark, clock: PlaybackClock) {
+    recordRecomposition("skipProgress")
+    Progress((clock.positionMs - mark.startMs).toFloat() / (mark.endMs - mark.startMs).coerceAtLeast(1), Modifier.width(180.px), 4, Color.White)
 }
 
 @Composable

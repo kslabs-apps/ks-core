@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +129,8 @@ internal class ControlsScope(
     val setFill: (Boolean) -> Unit = {},
     /** Upright on a phone that turns: the controls stand in a 16:9 picture on top of the screen. */
     val inline: Boolean = false,
+    /** Live playback position read strictly by the seek bar and clock readouts. */
+    val clock: PlaybackClock = PlaybackClock(state.playback.positionMs),
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -152,6 +155,7 @@ private fun Modifier.measured(height: (Dp) -> Unit): Modifier {
 
 @Composable
 internal fun ControlsScope.Controls() {
+    recordRecomposition("controls")
     // A phone's picture darkens to the screen's edges, past a camera cutout; the controls keep clear.
     val dim = if (config.formFactor == PlayerFormFactor.Phone && !cover) Modifier.background(Overlay.dim.copy(alpha = 0.55f)) else Modifier
     Box(Modifier.fillMaxSize().then(dim).windowInsetsPadding(controlInsets(config.formFactor))) {
@@ -185,8 +189,8 @@ private fun ControlsScope.TvControls() {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(horizontal = 48.px)) {
             SeekBar(trackHeight = 8, thumb = 20)
             Row(Modifier.fillMaxWidth().padding(top = 8.px), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 20.text)
-                Text(remainingText(), color = Overlay.soft, fontSize = 20.text)
+                ElapsedTimeText(clock, Overlay.soft, 20.text)
+                RemainingTimeText(clock, playback.durationMs, playback.speed, Overlay.soft, 20.text)
             }
             Spacer(Modifier.height(36.px))
             // Apart, as drawn: the app's buttons, the transport, the choices; the transport moves
@@ -313,6 +317,7 @@ private fun ControlsScope.Transport(
     modifier: Modifier, small: Int, smallIcon: Int, large: Int, largeIcon: Int, gap: Int, largeFilled: Boolean,
     sides: Color = Overlay.button, ends: Color = Overlay.button, seconds: String? = "10",
 ) {
+    recordRecomposition("transport")
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap.px), verticalAlignment = Alignment.CenterVertically) {
         // The first episode has no Previous button; the last has no Next.
         if (list?.previous != null) {
@@ -408,9 +413,12 @@ private fun ControlsScope.PhoneControls() {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
             SeekBar(trackHeight = 6, thumb = 18)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
+                ElapsedTimeText(clock, Overlay.soft, 13.text)
                 Spacer(Modifier.weight(1f))
-                Text(remainingText(), Modifier.weight(1f, fill = false), color = Overlay.soft, fontSize = 13.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RemainingTimeText(
+                    clock, playback.durationMs, playback.speed, Overlay.soft, 13.text,
+                    modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 // Sideways on a phone that turns: back to the upright screen with the details.
                 if (!upright && config.rotation != null) {
                     PlayerControlButton(PlayerIcons.ExitFullScreen, stringResource(Res.string.player_exit_full_screen), { send(PlayerEvent.ToggleFullScreen) }, Modifier.probe("exitFullScreen"))
@@ -459,12 +467,9 @@ private fun ControlsScope.InlineControls() {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(start = 16.dp, end = 4.dp, bottom = 0.dp)) {
             Box(Modifier.padding(end = 12.dp)) { SeekBar(trackHeight = 5, thumb = 16) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 12.text, maxLines = 1)
+                ElapsedTimeText(clock, Overlay.soft, 12.text, maxLines = 1)
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "−" + formatPlaybackTime((playback.durationMs - playback.positionMs).coerceAtLeast(0)),
-                    Modifier.weight(1f, fill = false), color = Overlay.soft, fontSize = 12.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                InlineRemainingTimeText(clock, playback.durationMs, Overlay.soft, 12.text, Modifier.weight(1f, fill = false))
                 PlayerControlButton(PlayerIcons.Rotate, stringResource(Res.string.player_rotate), { send(PlayerEvent.Rotate) }, Modifier.probe("rotate"))
                 PlayerControlButton(PlayerIcons.FullScreen, stringResource(Res.string.player_full_screen), { send(PlayerEvent.ToggleFullScreen) }, Modifier.probe("fullScreen"))
             }
@@ -529,9 +534,9 @@ private fun ControlsScope.DesktopControlsAt(stacked: Boolean, compact: Boolean) 
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(formatPlaybackTime(playback.positionMs), color = Overlay.soft, fontSize = 13.text)
+                ElapsedTimeText(clock, Overlay.soft, 13.text)
                 Box(Modifier.weight(1f)) { SeekBar(trackHeight = 5, thumb = 14) }
-                Text(remainingText(), color = Overlay.soft, fontSize = 13.text)
+                RemainingTimeText(clock, playback.durationMs, playback.speed, Overlay.soft, 13.text)
             }
             if (stacked) {
                 // Two lines: play and volume (and the app's own buttons) above, the choices below, wrapping.
@@ -620,22 +625,68 @@ internal fun msToNextMinute(shownMs: Long): Long = MINUTE_MS - shownMs.mod(MINUT
 
 /** When playback would end if it went on from [now] at this speed; null without a length. */
 internal fun endTimeMs(now: Long, state: PlaybackState): Long? =
-    if (state.durationMs <= 0 || state.speed <= 0f) null
-    else now + ((state.durationMs - state.positionMs).coerceAtLeast(0) / state.speed).toLong()
+    endTimeMs(now, state.durationMs, state.positionMs, state.speed)
 
-/** "−22:06 · Ends at 10:03 PM"; the length alone where there is no end to tell. */
+internal fun endTimeMs(now: Long, durationMs: Long, positionMs: Long, speed: Float): Long? =
+    if (durationMs <= 0 || speed <= 0f) null
+    else now + ((durationMs - positionMs).coerceAtLeast(0) / speed).toLong()
+
+/** Elapsed playback clock readout; recomposes at most once per second instead of every tick. */
 @Composable
-private fun ControlsScope.remainingText(): String {
-    // Paused, "ends at" moves with the clock; playing, it stays where it is, and the position redraws the rest.
-    val now = rememberNow { endTimeMs(it, playback) ?: it }
-    val end = endTimeMs(now, playback) ?: return formatPlaybackTime(playback.durationMs)
-    return stringResource(Res.string.player_remaining, formatPlaybackTime(playback.durationMs - playback.positionMs), clockText(end))
+private fun ElapsedTimeText(clock: PlaybackClock, color: Color, fontSize: TextUnit, maxLines: Int = Int.MAX_VALUE) {
+    val second by remember(clock) { derivedStateOf { clock.positionMs.coerceAtLeast(0L) / 1_000L } }
+    recordRecomposition("elapsed")
+    Text(formatPlaybackTime(second * 1_000L), color = color, fontSize = fontSize, maxLines = maxLines)
+}
+
+/** "−22:06 · Ends at 10:03 PM"; recomposes at most once per second (or minute when paused). */
+@Composable
+private fun RemainingTimeText(
+    clock: PlaybackClock,
+    durationMs: Long,
+    speed: Float,
+    color: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val second by remember(clock) { derivedStateOf { clock.positionMs.coerceAtLeast(0L) / 1_000L } }
+    recordRecomposition("remaining")
+    val positionMs = second * 1_000L
+    // Paused, "ends at" moves with the clock; playing, it stays where it is, and the second redraws the rest.
+    val now = rememberNow { endTimeMs(it, durationMs, positionMs, speed) ?: it }
+    val end = endTimeMs(now, durationMs, positionMs, speed)
+    val text = if (end == null) {
+        formatPlaybackTime(durationMs)
+    } else {
+        stringResource(Res.string.player_remaining, formatPlaybackTime((durationMs - positionMs).coerceAtLeast(0L)), clockText(end))
+    }
+    Text(text, modifier, color = color, fontSize = fontSize, maxLines = maxLines, overflow = overflow)
+}
+
+/** Inline phone remaining time readout; recomposes at most once per second. */
+@Composable
+private fun InlineRemainingTimeText(
+    clock: PlaybackClock,
+    durationMs: Long,
+    color: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    val second by remember(clock) { derivedStateOf { clock.positionMs.coerceAtLeast(0L) / 1_000L } }
+    recordRecomposition("remaining")
+    Text(
+        "−" + formatPlaybackTime((durationMs - second * 1_000L).coerceAtLeast(0L)),
+        modifier, color = color, fontSize = fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** The bar: the part played, the marks, the thumb. On a computer a hover names the time under the pointer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
+    recordRecomposition("seekBar")
     val form = config.formFactor
     val state = playback
     val focusManager = LocalFocusManager.current
@@ -647,15 +698,16 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
     var hover by remember { mutableStateOf<Float?>(null) }
     var focused by remember { mutableStateOf(false) }
     val duration = state.durationMs.coerceAtLeast(1)
-    val awaited = released?.takeIf { abs(state.positionMs - (it * duration).toLong()) > CAUGHT_UP_MS }
+    val livePositionMs = clock.positionMs
+    val awaited = released?.takeIf { abs(livePositionMs - (it * duration).toLong()) > CAUGHT_UP_MS }
     LaunchedEffect(released, awaited == null) {
         if (released == null) return@LaunchedEffect
         if (awaited != null) delay(CATCH_UP_WAIT_MS)
         released = null
     }
     val asked = dragging ?: awaited
-    val fraction = asked ?: (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    val shownMs = asked?.let { (it * duration).toLong() } ?: state.positionMs
+    val fraction = asked ?: (livePositionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val shownMs = asked?.let { (it * duration).toLong() } ?: livePositionMs
     val phone = form == PlayerFormFactor.Phone
     // Controls going while the finger is down on the bar must not leave it held.
     DisposableEffect(Unit) { onDispose { scrubbing(false) } }

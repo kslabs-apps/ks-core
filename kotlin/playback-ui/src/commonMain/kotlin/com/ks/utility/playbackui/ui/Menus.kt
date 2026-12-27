@@ -98,6 +98,7 @@ internal fun BoxScope.MenuPanel(
     menu: Menu, state: PlayerUiState, config: PlayerConfig, send: (PlayerEvent) -> Unit,
     equalizer: Boolean, showEqualizer: (Boolean) -> Unit, close: () -> Unit,
 ) {
+    recordRecomposition("menu")
     // A touch or a click beside the list closes it.
     Box(Modifier.fillMaxSize().background(Overlay.dim.copy(alpha = 0.45f)).pointerInput(Unit) { detectTapGestures { close() } })
     if (menu == Menu.Sound) {
