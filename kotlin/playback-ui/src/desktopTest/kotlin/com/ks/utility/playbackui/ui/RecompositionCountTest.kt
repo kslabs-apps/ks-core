@@ -39,8 +39,10 @@ import kotlin.test.assertEquals
  */
 @OptIn(InternalComposeUiApi::class)
 class RecompositionCountTest {
+    // Use Paused so the real-time 3 s auto-hide timer cannot fire mid-loop on slow CI runners;
+    // positionMs tick isolation is identical for seek bar, clocks, skip progress, menus, and slots.
     private val basePlayback = PlaybackState(
-        status = PlaybackStatus.Playing,
+        status = PlaybackStatus.Paused,
         media = MediaRef("file:///e4.mkv", "e4.mkv"),
         positionMs = 754_000L,
         durationMs = 2_080_000L,
@@ -78,6 +80,7 @@ class RecompositionCountTest {
         form: PlayerFormFactor,
         initialState: PlayerUiState,
         menu: Menu? = null,
+        moreOpen: Boolean = false,
         ticks: Int = 25,
         stepMs: Long = 200L,
     ): Map<String, Int> {
@@ -111,6 +114,7 @@ class RecompositionCountTest {
                     modifier = rootModifier,
                     theme = theme,
                     initialMenu = menu,
+                    initialMoreOpen = moreOpen,
                 )
             }
         }
@@ -143,6 +147,7 @@ class RecompositionCountTest {
     @Test
     fun positionTicksDoNotRebuildScreenOrMenus() {
         val controls = runTicks("desktop-controls", PlayerFormFactor.Desktop, baseState)
+        val moreOpen = runTicks("desktop-more-open", PlayerFormFactor.Desktop, baseState, moreOpen = true)
         val tvSkip = runTicks("tv-skip-button", PlayerFormFactor.Tv, baseState.copy(skippable = intro))
         val menuOpen = runTicks("desktop-subtitles-menu", PlayerFormFactor.Desktop, baseState, menu = Menu.Subtitles)
         val soundMenu = runTicks("tv-sound-menu", PlayerFormFactor.Tv, baseState, menu = Menu.Sound)
@@ -152,14 +157,19 @@ class RecompositionCountTest {
         assertEquals(0, controls["transport"] ?: 0, "transport rebuilt on ticks: $controls")
         assertEquals(0, controls["videoSlot"] ?: 0, "videoSlot rebuilt on ticks: $controls")
         assertEquals(0, controls["extrasSlot"] ?: 0, "extrasSlot rebuilt on ticks: $controls")
-        // Seek bar updates on every tick; clock labels update only once per whole second (5s -> 5 updates, not 25).
+        // Seek bar updates on every tick; elapsed clock updates 1x/sec; desktop total length never changes (0).
         assertEquals(25, controls["seekBar"] ?: 0, "seekBar should track position ticks: $controls")
         assertEquals(5, controls["elapsed"] ?: 0, "elapsed clock should update 1x/sec: $controls")
-        assertEquals(5, controls["remaining"] ?: 0, "remaining clock should update 1x/sec: $controls")
+        assertEquals(0, controls["remaining"] ?: 0, "desktop total length stays static on ticks: $controls")
+
+        assertEquals(0, moreOpen["player"] ?: 0, "player rebuilt with More open: $moreOpen")
+        assertEquals(0, moreOpen["controls"] ?: 0, "controls rebuilt with More open: $moreOpen")
+        assertEquals(0, moreOpen["extrasSlot"] ?: 0, "extrasSlot rebuilt with More open: $moreOpen")
 
         assertEquals(0, tvSkip["player"] ?: 0, "tv player body rebuilt on ticks: $tvSkip")
         assertEquals(0, tvSkip["skipButton"] ?: 0, "skipButton pill rebuilt on ticks: $tvSkip")
         assertEquals(25, tvSkip["skipProgress"] ?: 0, "skipProgress bar should track position ticks: $tvSkip")
+        assertEquals(5, tvSkip["remaining"] ?: 0, "tv remaining clock should update 1x/sec: $tvSkip")
 
         assertEquals(0, menuOpen["player"] ?: 0, "player rebuilt while subtitles menu open: $menuOpen")
         assertEquals(0, menuOpen["menu"] ?: 0, "subtitles menu rebuilt on ticks: $menuOpen")

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -172,12 +174,70 @@ private fun FocusOnce(focus: FocusRequester) {
     }
 }
 
+/** Formats a timing offset in tenths of a second: "0.0 s", "+0.3 s", "−0.2 s". */
+internal fun formatDelaySeconds(delayMs: Long): String {
+    val tenths = kotlin.math.round(delayMs / 100.0).toInt()
+    val sign = when {
+        tenths > 0 -> "+"
+        tenths < 0 -> "−"
+        else -> ""
+    }
+    val absT = kotlin.math.abs(tenths)
+    return "$sign${absT / 10}.${absT % 10} s"
+}
+
+/**
+ * Compact timing offset row (±0.1 s and one-press Reset to 0) shown only where the engine supports it.
+ * Reset sits to the left of `−` and the readout keeps a fixed width, so `−` and `+` never shift
+ * horizontally when Reset appears or when the offset widens from `0.0 s` to `−10.0 s`.
+ */
 @Composable
-internal fun AudioPanel(tracks: List<ListedTrack>, selected: String?, onSelect: (String) -> Unit, modifier: Modifier) {
+internal fun TimingRow(delayMs: Long, onChange: (Long) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.px, vertical = 4.px),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.px),
+    ) {
+        Text(
+            stringResource(Res.string.player_timing),
+            Modifier.weight(1f),
+            color = Overlay.soft,
+            fontSize = 15.text,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        if (delayMs != 0L) {
+            Pill(stringResource(Res.string.player_delay_reset), { onChange(0L) }, height = 36.px, fontSize = 13.text, padding = 10.px)
+        }
+        Pill("−", { onChange(delayMs - DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_earlier), height = 36.px, fontSize = 18.text, padding = 10.px)
+        Text(
+            formatDelaySeconds(delayMs),
+            Modifier.width(64.px),
+            color = Color.White,
+            fontSize = 15.text,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+        )
+        Pill("+", { onChange(delayMs + DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_later), height = 36.px, fontSize = 18.text, padding = 10.px)
+    }
+}
+
+@Composable
+internal fun AudioPanel(
+    tracks: List<ListedTrack>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier,
+    delayMs: Long? = null,
+    onDelayChange: ((Long) -> Unit)? = null,
+) {
     val names = audioNames(tracks.map { it.language }, unnamedTrack())
     val start = tracks.indexOfFirst { it.id == selected }.coerceAtLeast(0)
     val focus = remember { FocusRequester() }
     ListPanel(stringResource(Res.string.player_audio), count = null, modifier, footer = null) {
+        if (delayMs != null && onDelayChange != null) TimingRow(delayMs, onDelayChange)
         tracks.forEachIndexed { i, track ->
             ListLine(names[i], track.id == selected, { onSelect(track.id) }, if (i == start) inSight().focusRequester(focus) else Modifier)
         }
@@ -190,6 +250,8 @@ internal fun AudioPanel(tracks: List<ListedTrack>, selected: String?, onSelect: 
 internal fun SubtitlePanel(
     tracks: List<ListedTrack>, selected: String?, onSelect: (String?) -> Unit, languages: List<String>, modifier: Modifier,
     add: (() -> Unit)? = null,
+    delayMs: Long? = null,
+    onDelayChange: ((Long) -> Unit)? = null,
 ) {
     val yours = languages.ifEmpty { listOf(Locale.current.language, "en") }
     val unnamed = unnamedTrack()
@@ -217,6 +279,7 @@ internal fun SubtitlePanel(
         },
         footer = if (grouped && LocalFormFactor.current == PlayerFormFactor.Tv) stringResource(Res.string.player_list_hint) else null,
     ) {
+        if (delayMs != null && onDelayChange != null) TimingRow(delayMs, onDelayChange)
         lines.forEachIndexed { i, line ->
             val sight = if (i == first) inSight() else Modifier
             val here = sight.focusRequester(focus.getOrPut(i) { FocusRequester() }).onFocusChanged { if (it.isFocused || it.hasFocus) at = i }

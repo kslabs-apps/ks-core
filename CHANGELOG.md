@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **Compact desktop floating bar and controls (`playback-ui`, `playback-engine`, desktop only):** translucent floating bar (no live blur/veil), `More` menu with labeled host rows (`PlayerControlButton` inside `LocalInMoreMenu`), distinct diagonal-arrow Full screen icon (Fit/Fill keeps corner-marked square), hover-hold, idle cursor hide, single-click play/pause, top-right corner HUD hints, title drop shadow for bright frames, seek hover preview lifted above the compact bar, mouse-wheel volume on the volume button, subtitle/audio timing offsets (`±0.1 s`), chapters (list, ticks, prev/next), frame step forward/back, A–B repeat, verified disk snapshot (`takeSnapshot` + `lastSnapshotError()`), `--no-osd` in libVLC args, and fixed `TimingRow` button positions. Phone and TV stay unchanged; unsupported capabilities hide cleanly.
+
 ## [0.38.1] - 2026-12-27
 
 ### Fixed

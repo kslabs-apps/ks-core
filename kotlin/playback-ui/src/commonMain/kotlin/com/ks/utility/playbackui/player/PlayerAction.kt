@@ -21,12 +21,22 @@ internal enum class PlayerAction {
     Faster,
     NextItem,
     PreviousItem,
+    NextChapter,
+    PreviousChapter,
 
     /** Skip the intro or recap playing now. */
     Skip,
 
     /** Open the subtitle list; show the keys. Handled by the interface. */
     Subtitles,
+    SubtitleEarlier,
+    SubtitleLater,
+    AudioEarlier,
+    AudioLater,
+    FrameBack,
+    FrameForward,
+    CycleAbRepeat,
+    SaveSnapshot,
     Help,
 
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */

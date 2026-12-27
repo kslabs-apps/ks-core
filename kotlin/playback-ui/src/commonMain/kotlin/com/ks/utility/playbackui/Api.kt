@@ -76,11 +76,21 @@ public class PlayerConfig(
      * for. Null: the player is as before (the picture fills the screen, held either way).
      */
     public val rotation: PlayerRotation? = null,
+    /** Shows subtitle and audio timing offset rows (±0.1 s, Reset) in track panels when the engine supports them. */
+    public val delayControls: Boolean = false,
+    /** Shows frame-step forward/back actions inside More when the engine supports them. */
+    public val frameStepControls: Boolean = false,
+    /** Shows "Save picture" inside More when the engine and host support local snapshots. */
+    public val snapshotControls: Boolean = false,
 )
 
 /**
  * The places an app fills with its own things. [video] draws the picture, usually the engine's
  * `VideoSurface(engine, modifier, fill)`. App logic stays in the app.
+ *
+ * Note: to keep fast-moving position ticks from recomposing host slots, [top], [extras],
+ * [overlay], and [details] receive `playback.positionMs = 0`. Read live position from the
+ * engine's `StateFlow` when a slot genuinely needs it.
  */
 @Immutable
 public class PlayerSlots(
@@ -173,6 +183,8 @@ public data class PlayerUiState(
     public val outsideSubtitles: List<ExternalSubtitle> = emptyList(),
     /** The outside file each loaded subtitle track came from, by the track's id. */
     public val loadedSubtitles: Map<Int, ExternalSubtitle> = emptyMap(),
+    /** Active A–B repeat segment, if any. */
+    public val abRepeat: AbRepeat = AbRepeat(),
 )
 
 /**
@@ -225,4 +237,18 @@ public sealed interface PlayerEvent {
     /** Phone, sideways: the lock button. The app gives it to [PlayerRotation.handle]. */
     public data object ToggleRotationLock : PlayerEvent
     public data object AddSubtitle : PlayerEvent
+    /** Sets subtitle timing offset in milliseconds (negative shows subtitles earlier). */
+    public data class SetSubtitleDelay(public val delayMs: Long) : PlayerEvent
+    /** Sets audio timing offset in milliseconds (negative plays audio earlier). */
+    public data class SetAudioDelay(public val delayMs: Long) : PlayerEvent
+    /** Cycles A–B repeat (set A → set B → clear). */
+    public data object CycleAbRepeat : PlayerEvent
+    /** Clears any active A–B repeat segment. */
+    public data object ClearAbRepeat : PlayerEvent
+    /** Pauses and steps forward one video frame (where supported). */
+    public data object StepFrameForward : PlayerEvent
+    /** Pauses and steps back approximately one video frame (where supported). */
+    public data object StepFrameBack : PlayerEvent
+    /** Asks the host to save the current video frame to the system's Pictures folder (never sent). */
+    public data object SaveSnapshot : PlayerEvent
 }

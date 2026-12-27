@@ -146,9 +146,21 @@ internal fun Pill(
     }
 }
 
+/** True while rendering inside the desktop More dropdown so [PlayerControlButton] renders as a labeled menu row. */
+internal val LocalInMoreMenu = androidx.compose.runtime.compositionLocalOf { false }
+
 /** A button of the control bar for an app's own use, which looks and behaves like the screen's. */
 @Composable
 public fun PlayerControlButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalInMoreMenu.current) {
+        androidx.compose.material3.DropdownMenuItem(
+            text = { Text(label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = Overlay.soft) },
+            onClick = onClick,
+            modifier = modifier,
+        )
+        return
+    }
     val form = LocalFormFactor.current
     RoundButton(
         icon, label, onClick, modifier,

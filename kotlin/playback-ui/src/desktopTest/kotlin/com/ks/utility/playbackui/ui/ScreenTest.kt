@@ -45,6 +45,9 @@ import com.ks.utility.playbackui.SongDetails
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.player.PlayerAction
+import com.ks.utility.playbackui.resources.Res
+import com.ks.utility.playbackui.resources.player_picture_in_picture
+import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -661,7 +664,6 @@ class ScreenTest {
         // Where the button stands on each screen.
         val places = listOf(
             Triple(PlayerFormFactor.Phone, Triple(844, 390, 1f), Offset(808f, 32f)),
-            Triple(PlayerFormFactor.Desktop, Triple(1280, 800, 1f), Offset(1174f, 742f)),
             Triple(PlayerFormFactor.Tv, Triple(1280, 720, 4f / 3), Offset(1204f, 636f)),
         )
         for ((form, size, place) in places) {
@@ -919,8 +921,9 @@ class ScreenTest {
                 // and, on a phone held upright, of the white play button above it.
                 val accent = 0xFF4C8DFF.toInt()
                 val upright = name == "phone-upright"
+                val minRun = if (form == PlayerFormFactor.Desktop) (20 * density).toInt() else width / 8
                 val top = (height / 2 until height).first { y ->
-                    (0 until width / 2).count { pixels.getColor(it, y) == accent } > width / 8 ||
+                    (0 until width * 3 / 4).count { pixels.getColor(it, y) == accent } > minRun ||
                         upright && (width * 3 / 8 until width * 5 / 8).count { pixels.getColor(it, y) == 0xFFFFFFFF.toInt() } > 20
                 }
                 scene.close()
@@ -1016,17 +1019,18 @@ class ScreenTest {
                     repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
                     save("compact-controls-$language-$scale", scene.render(time))
                     scene.close()
-                    val parts = listOf("back", "title", "left", "volume", "extras", "audio", "right").filter { it in bounds }
-                    assertTrue("volume" in bounds && "audio" in bounds && "title" in bounds, "$language $scale: parts seen ${bounds.keys}")
+                    val parts = listOf("back", "title", "left", "volume", "more", "fullscreen").filter { it in bounds }
+                    assertTrue("volume" in bounds && "more" in bounds && "title" in bounds && "bar" in bounds, "$language $scale: parts seen ${bounds.keys}")
                     val width = 480 * scale
+                    val bar = bounds.getValue("bar")
+                    assertTrue(bar.width <= width * 0.88f + 2f, "$language $scale: floating bar ${bar.width} > 88% of $width")
+                    assertTrue(bar.left >= 0f && bar.right <= width + 1f, "$language $scale: bar leaves window: $bar")
                     for (name in parts) assertTrue(bounds.getValue(name).left >= 0f && bounds.getValue(name).right <= width + 1, "$language $scale: $name leaves the window: ${bounds[name]}")
-                    // Nothing covers another part, except a part inside the group that holds it.
-                    val inside = setOf("volume" to "left", "audio" to "right")
                     for (a in parts) for (b in parts) {
-                        if (a >= b || a to b in inside || b to a in inside) continue
+                        if (a >= b) continue
                         assertFalse(bounds.getValue(a).overlaps(bounds.getValue(b)), "$language $scale: $a ${bounds[a]} covers $b ${bounds[b]}")
                     }
-                    assertTrue(bounds.getValue("volume").right <= bounds.getValue("left").right + 1, "$language $scale: volume inside its group")
+                    assertTrue(bounds.getValue("volume").left >= bar.left - 1f && bounds.getValue("volume").right <= bar.right + 1f, "$language $scale: volume inside floating bar")
                 }
             }
         } finally {
@@ -1079,6 +1083,53 @@ class ScreenTest {
                 assertTrue(topTitle.left >= 0f && topTitle.right <= width + 1f, "$scale '$title': top title leaves window: $topTitle")
                 assertTrue(centerTitle.left >= 0f && centerTitle.right <= width + 1f, "$scale '$title': center title leaves window: $centerTitle")
             }
+        }
+    }
+
+    // Spec 51: desktop playing, paused (no veil), More open (EN/HI), volume popover, white frame, corner HUD.
+    @Test fun spec51DesktopRenders() {
+        val before = Locale.getDefault()
+        try {
+            fun renderDesktop(name: String, shown: PlayerUiState, bg: Color = Color(0xFF45546A), moreOpen: Boolean = false, volumeOpen: Boolean = false) {
+                val scene = ImageComposeScene(1280, 720, Density(1f)) {
+                    ThemedPlayer(
+                        shown, {}, PlayerConfig(PlayerFormFactor.Desktop, reduceMotion = true, fullScreenButton = true, episodeMenu = true),
+                        PlayerSlots(
+                            video = { m, _ -> Box(m.background(bg)) },
+                            extras = {
+                                PlayerControlButton(
+                                    PlayerIcons.PictureInPicture,
+                                    stringResource(Res.string.player_picture_in_picture),
+                                    {},
+                                )
+                            },
+                        ),
+                        Modifier.fillMaxSize(), initialMoreOpen = moreOpen, initialVolumeOpen = volumeOpen,
+                    )
+                }
+                var time = 0L
+                repeat(40) { time += 16_000_000; scene.render(time); Thread.sleep(5) }
+                save(name, scene.render(time))
+                scene.close()
+            }
+            val paused = state.copy(playback = playing.copy(status = PlaybackStatus.Paused))
+            Locale.setDefault(Locale.ENGLISH)
+            renderDesktop("desktop-spec51-playing-en", state)
+            renderDesktop("desktop-spec51-paused-en", paused)
+            renderDesktop("desktop-spec51-more-en", paused, moreOpen = true)
+            renderDesktop("desktop-spec51-volume-en", paused, volumeOpen = true)
+            renderDesktop("desktop-spec51-white-bg-en", paused, bg = Color.White)
+            // Corner HUD without raising the full bar.
+            Screen(PlayerFormFactor.Desktop, state).use { s ->
+                s.frames(800)
+                s.press(Key.DirectionUp)
+                save("desktop-spec51-corner-hud-en", s.frames(4))
+            }
+            Locale.setDefault(Locale.forLanguageTag("hi"))
+            renderDesktop("desktop-spec51-playing-hi", state)
+            renderDesktop("desktop-spec51-more-hi", paused, moreOpen = true)
+        } finally {
+            Locale.setDefault(before)
         }
     }
 }
