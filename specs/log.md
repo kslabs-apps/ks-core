@@ -1,3 +1,6 @@
+# 2026-12-27
+* **Update**: [GitHub settings of the apps](app-settings.md) (untagged): Kavach Vault and Sushma TV are in solo mode too, so no release of any app waits for a click at GitHub.
+
 # 2026-12-26
 * **Update**: [Releases built on our own computers](own-build.md) (untagged), after a review: the draft is addressed by its number and compared again before and after publishing, the tag must be on the checked commit, paths in `release-build.json` are plain, and the build folder on the PC is removed without following a link. [GitHub settings](app-settings.md): `--apply` only by the owner at a terminal. [App lock for Android](applock-android.md#forgot-pin): switched off is off once it is saved.
 * **Update**: [Issues](issues.md) (untagged): fixed `KU-085` (a stream opened over a playing one lost its time limit on the desktop).

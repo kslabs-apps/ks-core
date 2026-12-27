@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- **No app waits for a click at GitHub any more:** Kavach Vault and Sushma TV are in solo mode in `shared/app-settings.json`, like the other nine ([app-settings.md](specs/app-settings.md)).
+
 ## [0.37.0] - 2026-12-26
 
 ### Added

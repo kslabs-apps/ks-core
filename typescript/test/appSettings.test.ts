@@ -13,6 +13,8 @@ import { LIST, apply, compare, listProblems, readLive, report, wantedFor } from 
 const TAGS = ["v*", "android-v*", "google-tv-v*", "mac-v*", "windows-v*", "chrome-v*"];
 const CI = readFileSync(new URL("fixtures/ci/pachisi-ludo.yml", import.meta.url), "utf8");
 const repo = "kslabs-apps/pachisi-ludo", kavach = "kslabs-apps/kavach-vault", karya = "kslabs-apps/karya-code";
+/** The list with one app that still waits for the owner's click: today none does, and the tool still knows how. */
+const WITH_CLICK = { ...LIST, apps: { ...LIST.apps, [kavach]: { solo: false, check: false, why: "a test" } } };
 const check = { context: "ci-pass", integration_id: 15368 };
 const required = (...checks: object[]) => ({ type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, do_not_enforce_on_create: false, required_status_checks: checks } });
 const rule = (type: string) => ({ type });
@@ -61,7 +63,7 @@ function github(state: any) {
   };
   return { get, request, log, state };
 }
-const differs = (state: any, app = repo) => compare(wantedFor(app), readLive(github(state).get)).say;
+const differs = (state: any, app = repo) => compare(wantedFor(app, WITH_CLICK), readLive(github(state).get)).say;
 function applied(state: any, app = repo) {
   const g = github(state), out: string[] = [];
   apply(wantedFor(app), { ...g, log: (l: string) => out.push(l) });
@@ -71,6 +73,7 @@ function applied(state: any, app = repo) {
 test("the list: common values once, a reason for each app that differs, and no secret", () => {
   assert.deepEqual(listProblems(LIST), []);
   assert.equal(Object.keys(LIST.apps).length, 11);
+  for (const app of Object.keys(LIST.apps)) assert.equal(wantedFor(app).solo, true, `${app} waits for a click at GitHub (owner, 2026-12-27: none does)`);
   const text = readFileSync(new URL("../../shared/app-settings.json", import.meta.url), "utf8");
   for (const s of JSON.parse(readFileSync(new URL("../../shared/release-secrets.json", import.meta.url), "utf8")).secrets) assert.ok(!text.includes(s.name), `${s.name} is in release-secrets.json`);
   assert.deepEqual(wantedFor(karya).variables, { KS_BUILD_PLACE: "own", KS_RELEASE_MODE: "solo" });
@@ -121,7 +124,7 @@ test("the report reads only, says what a release would do, and goes on after an 
   const g = { [repo]: github({ ...solo(), variables: {}, env: { ...solo().env, patterns: [] } }), [karya]: github(solo()), [kavach]: github(clicked()) };
   const out: string[] = [];
   const getFor = (r: string) => (r === karya ? () => { throw new Error("HTTP 403"); } : g[r].get);
-  assert.equal(report([repo, karya, kavach], getFor, { log: (l: string) => out.push(l) }), 2);
+  assert.equal(report([repo, karya, kavach], getFor, { list: WITH_CLICK, log: (l: string) => out.push(l) }), 2);
   const text = out.join("\n");
   assert.match(text, /pachisi-ludo: 8 difference\(s\) \(solo\)/);
   assert.match(text, /a release would stop: the environment production: it names no branch or tag/);

@@ -17,7 +17,7 @@ The settings that decide how an app is released are in GitHub, one set for each 
 | `production` | Only from `main` and the release tags. These are in [`shared/release-secrets.json`](../shared/release-secrets.json), and are not repeated |
 | Variables | Those the list names, for example `KS_BUILD_PLACE=own` |
 
-Two apps are not in solo mode yet: Kavach Vault, whose release runs ended red after publishing, and Sushma TV, which has no `ci.yml`. Secrets are not in this list: [Secrets](release-workflow.md#secrets) has their names, and `scripts/sync-prod-secrets.sh` of KS-Suite compares them.
+Every app is in solo mode (owner, 2026-12-27). This repository is no app and is not in the list; its environment `production`, which holds only the token of `notify-apps.yml`, has no reviewer either (`solo-mode-switch.mjs`), so the apps hear of a new tag without a click. Secrets are not in this list: [Secrets](release-workflow.md#secrets) has their names, and `scripts/sync-prod-secrets.sh` of KS-Suite compares them.
 
 ## Compare
 ```bash
