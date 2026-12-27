@@ -187,7 +187,7 @@ class LoopbackUpdatesTest {
     }
 
     @Test fun slowLineStreamsWithProgressAndCompletes() {
-        val payload = ByteArray(4 * 1024) { (it % 97).toByte() }
+        val payload = ByteArray(64 * 1024) { (it % 97).toByte() }
         stageSignedRelease(payload)
         val offer = (engine().checkNow() as UpdateAnswer.Available).offer
         customHandlers["/asset"] = { x ->
@@ -196,10 +196,10 @@ class LoopbackUpdatesTest {
             x.responseBody.use { out ->
                 var offset = 0
                 while (offset < payload.size) {
-                    val end = minOf(offset + 512, payload.size)
+                    val end = minOf(offset + 4096, payload.size)
                     out.write(payload, offset, end - offset)
                     out.flush()
-                    Thread.sleep(5)
+                    Thread.sleep(25)
                     offset = end
                 }
             }

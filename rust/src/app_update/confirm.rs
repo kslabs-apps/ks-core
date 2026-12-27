@@ -163,7 +163,7 @@ pub fn user_home() -> PathBuf {
 }
 
 pub fn failed_path(bundle_id: &str, home: &Path) -> PathBuf {
-    home.join("Library/Application Support").join(bundle_id).join("failed-update.json")
+    home.join("Library").join("Application Support").join(bundle_id).join("failed-update.json")
 }
 
 /// A random 128-bit nonce as 32 hex digits (from `/dev/urandom`; the clock and process id when that cannot be read).
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(failed_update_in(&file), Some(FailedUpdate { version: "1.1.0".into(), sha256: "a".repeat(64), at: "2026-12-14T20:00:00Z".into() }));
         fs::write(&file, "{\"version\":\"1.1.0\"").unwrap();
         assert_eq!(failed_update_in(&file), None);
-        assert_eq!(file, f.0.join("Library/Application Support/com.example.player/failed-update.json"));
+        assert_eq!(file, f.0.join("Library").join("Application Support").join("com.example.player").join("failed-update.json"));
     }
 
     #[test]
