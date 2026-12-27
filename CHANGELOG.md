@@ -4,6 +4,12 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-27
+
+### Fixed
+
+- **`suite-check` accepts `com.ks:utility-sync`:** an app that pairs or syncs adds this module itself ([sync.md](specs/sync.md)), but the list of modules that apps may use did not name it, so the release check refused the first app that did (Kiran Beam 1.9.0).
+
 ## [0.38.0] - 2026-12-27
 
 ### Added
