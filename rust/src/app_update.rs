@@ -10,6 +10,9 @@
 //! [`crate::sha256`].
 
 pub mod confirm;
+#[cfg(feature = "curl-transport")]
+pub mod curl;
+pub mod engine;
 mod json;
 pub mod manifest;
 pub mod install;
@@ -65,7 +68,7 @@ pub fn still_busy(until: SystemTime, now: SystemTime) -> bool {
 
 /// The version in a downloaded file's name: `ks-app-v1.15.0-macos-arm64.dmg` is `1.15.0`
 /// (two to four numeric parts after the first `-v`).
-fn version_in_name(name: &str) -> Option<String> {
+pub(crate) fn version_in_name(name: &str) -> Option<String> {
     let rest = &name[name.find("-v")? + 2..];
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
     let v = rest[..end].trim_end_matches('.');

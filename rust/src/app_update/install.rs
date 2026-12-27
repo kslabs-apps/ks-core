@@ -74,6 +74,24 @@ pub fn windows_relaunch_script(installer: &Path, app: Option<&Path>, pid: u32) -
     )
 }
 
+pub(crate) fn windows_relaunch_script_with_failed(
+    installer: &Path,
+    app: Option<&Path>,
+    pid: u32,
+    failed: Option<&Path>,
+    version: &str,
+) -> String {
+    let app = app.map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
+    let failed = failed.map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    format!(
+        "$AppPid = {pid}\r\n$Installer = {}\r\n$App = {}\r\n$Failed = {}\r\n$Version = {}\r\n{WINDOWS_RELAUNCH_SCRIPT}",
+        powershell_literal(&installer.to_string_lossy()),
+        powershell_literal(&app),
+        powershell_literal(&failed),
+        powershell_literal(version),
+    )
+}
+
 /// `script` as PowerShell's `-EncodedCommand` takes it: base64 of its UTF-16LE bytes.
 pub fn powershell_encoded(script: &str) -> String {
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -114,6 +132,24 @@ pub fn windows_relaunch_command(installer: &Path, app: Option<&Path>, pid: u32) 
         "Hidden".into(),
         "-EncodedCommand".into(),
         powershell_encoded(&windows_relaunch_script(installer, app, pid)),
+    ]
+}
+
+pub(crate) fn windows_relaunch_command_with_failed(
+    installer: &Path,
+    app: Option<&Path>,
+    pid: u32,
+    failed: Option<&Path>,
+    version: &str,
+) -> Vec<String> {
+    vec![
+        powershell_exe(),
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-WindowStyle".into(),
+        "Hidden".into(),
+        "-EncodedCommand".into(),
+        powershell_encoded(&windows_relaunch_script_with_failed(installer, app, pid, failed, version)),
     ]
 }
 
