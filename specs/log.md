@@ -1,4 +1,6 @@
 # 2026-12-27
+* **Fix**: [App updates](app-update.md) (untagged): an update downloads when one address of the server is silent (`KU-086`, `openUpdateConnection`).
+* **Update**: [ks-suite-check](suite-check.md) (untagged): a Mac app's update installs itself; an app's updater opens no connection of its own.
 * **Fix**: [ks-suite-check](suite-check.md) (v0.38.1): `com.ks:utility-sync` is a module that apps may use.
 * **Update**: [Releases built on our own computers](own-build.md) (0.38.0): Gradle apps with submodules, a Gradle home of their own, and one named first signed Mac version.
 * **Update**: [Shared player](playback-ui.md) (0.38.0): the position redraws only the seek bar and the time labels.

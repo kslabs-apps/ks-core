@@ -73,6 +73,39 @@ const ANDROID_ROBOT = "M31,63.928c0,0 6.4,-11 12.1,-13.1";
 
 const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility(\/app-update)?["']/];
 
+/**
+ * The three ways into ks-utility's Mac update that installs itself: it checks the signature, takes the
+ * download mark off and replaces the app, so macOS does not ask again. `DesktopInstaller.open` and
+ * `app_update::install::open` only open the image, and macOS blocks what the person drags out of it.
+ */
+const MAC_IN_PLACE = [
+  (t) => /\bDesktopUpdateInstall\s*\(/.test(t),
+  (t) => /\bDesktopInstaller\.Trust\s*\(/.test(t) && /\.\s*install\s*\(/.test(t),
+  (t) => /\bapp_update\b/.test(t) && /\binstall::install(?:_\w+)?\s*\(/.test(t),
+];
+
+/** What is wrong with the Mac update of the app whose card (ks-suite.json) is `card`; `sources` are its files, `{ path, text }`. */
+export function macUpdateProblems(card, sources) {
+  let platforms = [];
+  try { platforms = JSON.parse(card || "{}").platforms ?? []; } catch { return ["ks-suite.json is not valid JSON"]; }
+  if (!Array.isArray(platforms) || !platforms.includes("macos")) return [];
+  const own = sources.filter((s) => /\.(kt|rs)$/.test(s.path) && !/(^|\/)(\w*[tT]ests?|\w*Test)\/|(Test\.kt|_test\.rs|(^|\/)tests?\.rs)$/.test(s.path));
+  const code = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, " ").replace(/\s\/\/ .*$/gm, " ");
+  if (own.some((s) => { const t = code(s.text); return MAC_IN_PLACE.some((uses) => uses(t)); })) return [];
+  return ["the Mac app's update does not install itself, so macOS blocks each new version: use ks-utility's DesktopUpdateInstall, DesktopInstaller.install or app_update::install::install, not open (specs/app-update.md)"];
+}
+
+/**
+ * Update code of an app that opens its own connection: Java then tries only the server's first address (KU-086).
+ * The updater's file is one that uses com.ks.utility.appupdate; `sources` as above.
+ */
+export function updateDownloadProblems(sources) {
+  return sources
+    .filter((s) => /\.kt$/.test(s.path) && !/Test\//.test(s.path) && !/(^|\/)test\//.test(s.path) && !/Test\.kt$/.test(s.path))
+    .filter((s) => /\bcom\.ks\.utility\.appupdate\b/.test(s.text) && /\.\s*openConnection\s*\(/.test(s.text.replace(/^\s*(?:\/\/|\*).*$/gm, "")))
+    .map((s) => `${s.path}: the updater opens its own connection, so one silent address of GitHub stops every update: use ks-utility's HttpsUpdates or openUpdateConnection (specs/app-update.md)`);
+}
+
 /** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
 export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-lang", "utility-theme", "utility-sync", "utility-selftest"]);
 
@@ -567,6 +600,10 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
   if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
     problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
+  }
+  if (!noUpdater) {
+    const texts = sources.map((f) => ({ path: rel(f).replaceAll("\\", "/"), text: read(f) }));
+    problems.push(...macUpdateProblems(read(join(root, "ks-suite.json")), texts), ...updateDownloadProblems(texts));
   }
 
   // 6b. The issue ledger and its regression-test markers.

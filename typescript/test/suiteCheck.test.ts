@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
+import { macUpdateProblems, updateDownloadProblems, suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -189,6 +189,44 @@ test("the same rules hold under the suite's new owner", () => {
   assert.deepEqual(check(root), []);
   write(root, ".gitmodules", '[submodule "x"]\n\tpath = x\n\turl = https://github.com/kslabs-apps/ks-jaiplayer.git\n');
   assert.match(check(root).join(" | "), /jaiplayer is another app's repository/);
+});
+
+test("a Mac app's update installs itself", () => {
+  const mac = '{"platforms": ["android", "macos"]}';
+  const of = (text: string, path = "shared/src/desktopMain/kotlin/Updates.kt", card = mac) => macUpdateProblems(card, [{ path, text }]) as string[];
+  const opens = "import com.ks.utility.appupdate.DesktopInstaller\nval i = DesktopInstaller(name, quit)\nfun go(f: File) = i.open(f)\n"; // Kiran Beam 1.8.1
+  assert.match(of(opens).join(), /macOS blocks each new version/);
+  assert.match(of("use ks_utility::app_update::install;\nfn go() { install::open(f, NAME) }", "src/updates.rs").join(), /macOS blocks/);
+  assert.deepEqual(of("val i = DesktopUpdateInstall(id, version, dir, DesktopInstaller(name, quit))"), []);
+  assert.deepEqual(of("installer.install(file, sums, sig, DesktopInstaller.Trust(id, version))"), []);
+  for (const call of ["install::install(f, NAME, s, g, t)", "app_update::install::install_retrying(&f, NAME)", "install::install_before_swap(&f)"]) {
+    assert.deepEqual(of(`use ks_utility::app_update;\nfn go() { ${call} }`, "shared/src-tauri/src/updates.rs"), [], call);
+  }
+  // A comment or a test is no update; an app that does not ship for the Mac needs none.
+  assert.equal(of(`${opens}// later: DesktopUpdateInstall(id)\n/* DesktopUpdateInstall(id) */`).length, 1);
+  assert.equal(of("DesktopUpdateInstall(id)", "shared/src/desktopTest/kotlin/UpdatesTest.kt").length, 1);
+  assert.deepEqual(of(opens, "a.kt", '{"platforms": ["android"]}'), []);
+  assert.deepEqual(of(opens, "a.kt", ""), []);
+  // The whole check asks it, unless the app says it has no updater.
+  const root = goodApp();
+  write(root, "ks-suite.json", mac);
+  assert.match(check(root).join(), /macOS blocks/);
+  write(root, "ks-suite-check.json", '{"no-updater": "offline by design"}');
+  assert.deepEqual(check(root), []);
+});
+
+test("an updater tries every address of the server", () => {
+  const own = "import com.ks.utility.appupdate.AppUpdate\nval c = URI(url).toURL().openConnection() as HttpURLConnection\n";
+  assert.match(updateDownloadProblems([{ path: "shared/src/GitHubUpdater.kt", text: own }]).join(), /GitHubUpdater\.kt: the updater opens its own connection/);
+  assert.deepEqual(updateDownloadProblems([
+    { path: "shared/src/A.kt", text: own.replace("URI(url).toURL().openConnection() as HttpURLConnection", "openUpdateConnection(URI(url))") },
+    { path: "shared/src/Weather.kt", text: "val c = url.openConnection()" }, // not the updater
+    { path: "shared/src/desktopTest/kotlin/UpdaterTest.kt", text: own },
+    { path: "shared/src/B.kt", text: "import com.ks.utility.appupdate.AppUpdate\n// never url.openConnection()\n" },
+  ]), []);
+  const root = goodApp();
+  write(root, "shared/src/GitHubUpdater.kt", own);
+  assert.match(check(root).join(), /opens its own connection/);
 });
 
 test("an app without an updater says so, with a reason", () => {

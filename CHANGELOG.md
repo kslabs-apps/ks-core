@@ -7,6 +7,11 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 ### Added
 
 - **Compact desktop floating bar and controls (`playback-ui`, `playback-engine`, desktop only):** translucent floating bar (no live blur/veil), `More` menu with labeled host rows (`PlayerControlButton` inside `LocalInMoreMenu`), distinct diagonal-arrow Full screen icon (Fit/Fill keeps corner-marked square), hover-hold, idle cursor hide, single-click play/pause, top-right corner HUD hints, title drop shadow for bright frames, seek hover preview lifted above the compact bar, mouse-wheel volume on the volume button, subtitle/audio timing offsets (`±0.1 s`), chapters (list, ticks, prev/next), frame step forward/back, A–B repeat, verified disk snapshot (`takeSnapshot` + `lastSnapshotError()`), `--no-osd` in libVLC args, and fixed `TimingRow` button positions. Phone and TV stay unchanged; unsupported capabilities hide cleanly.
+- **`suite-check` stops a Mac app whose update does not install itself:** an app that lists `macos` in its `ks-suite.json` must use ks-utility's Mac update that checks the signature and replaces the app. Kiran Beam 1.8.1 only opened the image, so macOS blocked 1.9.0 until its owner allowed it.
+
+### Fixed
+
+- **An update downloads even when one of GitHub's addresses is silent** (`KU-086`, Kotlin, Mac and Windows): the updater tries every address of the server, not only the first. An app with its own download code must open its connections with `openUpdateConnection`, or better use `HttpsUpdates`; `suite-check` stops one that does neither.
 
 ## [0.38.1] - 2026-12-27
 
