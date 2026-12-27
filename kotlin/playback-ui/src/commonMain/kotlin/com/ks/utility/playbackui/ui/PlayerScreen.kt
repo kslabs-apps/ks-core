@@ -734,8 +734,13 @@ private fun Player(
                     NextCard(card, slots.artwork, send, offerFocus, corner.padding(bottom = if (form == PlayerFormFactor.Phone) 16.dp else 48.px))
                 } else if (skipShown) {
                     state.skippable?.let {
-                        // Above the control bar while it shows.
-                        SkipButton(it, clock, send, offerFocus, corner.padding(bottom = if (showControls) bar else 40.px))
+                        // Above the control bar (and clear of bottom subtitles on desktop) while shown.
+                        val skipBottom = when {
+                            form == PlayerFormFactor.Desktop && showControls -> bar + 48.dp
+                            showControls -> bar
+                            else -> 40.px
+                        }
+                        SkipButton(it, clock, send, offerFocus, corner.padding(bottom = skipBottom))
                     }
                 }
                 if (help && form == PlayerFormFactor.Desktop && !modal) KeyboardHelp(Modifier.align(Alignment.TopEnd).padding(end = 28.dp, top = 64.dp))
