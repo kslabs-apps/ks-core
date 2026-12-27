@@ -559,4 +559,55 @@ public class AndroidUpdateEmulatorTest {
         val badEngine = UpdateEngine(repo, "demo", "app", UpdatePlatform.ANDROID, "1.0.0", store, badHttp, listOf(publicKey), now = { clock })
         assertEquals(UpdateAnswer.CouldNotCheck, badEngine.checkNow())
     }
+
+    // 7. Automatic ActivityLifecycleCallbacks background -> foreground resume (no manual onBackground/onForeground calls)
+    @Test
+    public fun lifecycleCallbacksAutoResumeQueuedInstall() {
+        val payload = ByteArray(6 * 1024) { (it % 59).toByte() }
+        stageSignedRelease(payload)
+        val system = CapturingInstall()
+        // SharedAppUpdates init registers foregroundListener on androidInstall automatically.
+        var autoListener: (() -> Unit)? = null
+        val wrappedSystem = object : UpdateInstall {
+            override fun downloadDir(): File = system.downloadDir()
+            override fun canInstall(): Boolean = system.canInstall()
+            override fun isInForeground(): Boolean = androidInstall.isInForeground()
+            override fun setForegroundListener(onForeground: () -> Unit) {
+                autoListener = onForeground
+                androidInstall.setForegroundListener(onForeground)
+            }
+            override fun install(update: VerifiedUpdate): HandedTo = system.install(update)
+            override fun openLink(url: String) = system.openLink(url)
+        }
+        val updates = shared(wrappedSystem)
+        assertNotNull(autoListener, "SharedAppUpdates must register foreground listener automatically")
+        updates.checkNow()
+
+        var activity: android.app.Activity? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            activity = object : android.app.Activity() {}
+        }
+        val act = assertNotNull(activity)
+        androidInstall.lifecycleCallbacks.onActivityStarted(act)
+        assertTrue(androidInstall.isInForeground())
+
+        handlers["/asset"] = { _, out ->
+            writeHead(out, 200, emptyMap(), payload.size.toLong())
+            out.write(payload, 0, 1024)
+            out.flush()
+            androidInstall.lifecycleCallbacks.onActivityStopped(act)
+            assertFalse(androidInstall.isInForeground())
+            out.write(payload, 1024, payload.size - 1024)
+            out.flush()
+        }
+        updates.install()
+        assertTrue(system.installed.isEmpty(), "must defer install when activity stopped automatically")
+
+        // Returning to started automatically resumes and installs without calling updates.onForeground() manually.
+        androidInstall.lifecycleCallbacks.onActivityStarted(act)
+        assertTrue(androidInstall.isInForeground())
+        assertEquals(1, system.installed.size)
+        assertEquals(shaOf(payload), Sha256.hex(system.installed.single()))
+        androidInstall.lifecycleCallbacks.onActivityDestroyed(act)
+    }
 }

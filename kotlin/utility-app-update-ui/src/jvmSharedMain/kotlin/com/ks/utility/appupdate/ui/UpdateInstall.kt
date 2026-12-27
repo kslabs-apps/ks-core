@@ -15,6 +15,9 @@ public interface UpdateInstall {
     /** False while the app is in the background, so the installer waits until the person returns. */
     public fun isInForeground(): Boolean = true
 
+    /** Registers a callback fired automatically when the app returns from background (Android). */
+    public fun setForegroundListener(onForeground: () -> Unit) {}
+
     /** Why the last update was handed to the system instead of installed in place (e.g. `QUARANTINE_REMAINS`). */
     public fun lastHandedReason(): String? = null
 
@@ -25,7 +28,10 @@ public interface UpdateInstall {
     public fun openLink(url: String)
     public val opensLinks: Boolean get() = true
 
-    /** The version that was rolled back because it could not start (macOS). */
+    /** The version that was rolled back or failed to install (macOS / Windows); `""` when unknown version. */
     public fun rolledBack(): String? = null
+
+    /** The reason recorded for [rolledBack] (e.g. `cancelled`, `dead`, `timeout`, `move_old_failed`). */
+    public fun rolledBackReason(): String? = null
     public fun forgetRolledBack() {}
 }

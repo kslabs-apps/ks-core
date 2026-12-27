@@ -61,17 +61,21 @@ class SharedAppUpdatesTest {
         var allowed = true
         var foreground = true
         var failed: String? = null
+        var failedReason: String? = null
         var reason: String? = null
+        var foregroundCallback: (() -> Unit)? = null
         val installed = mutableListOf<String>()
         val links = mutableListOf<String>()
         override fun downloadDir() = File(folder, "update")
         override fun canInstall() = allowed
         override fun isInForeground() = foreground
+        override fun setForegroundListener(onForeground: () -> Unit) { foregroundCallback = onForeground }
         override fun lastHandedReason() = reason
         override fun install(update: VerifiedUpdate): HandedTo { installed += update.file.name; return HandedTo.AndroidInstaller }
         override fun openLink(url: String) { links += url }
         override fun rolledBack() = failed
-        override fun forgetRolledBack() { failed = null }
+        override fun rolledBackReason() = failedReason
+        override fun forgetRolledBack() { failed = null; failedReason = null }
     }
     private val system = System()
     private var busy = false
@@ -282,6 +286,31 @@ class SharedAppUpdatesTest {
         )
         u.install()
         assertEquals(UpdateStep.Failed(UpdateProblem.Download, "denied"), u.state.value.step)
+    }
+
+    @Test fun rolledBackReasonAndEmptyVersionWindowsMarkerArePreserved() {
+        system.failed = ""
+        system.failedReason = "cancelled"
+        val updates = start("1.0.0")
+        updates.onAppOpened()
+        assertEquals("", updates.state.value.rolledBack)
+        assertEquals("cancelled", updates.rolledBackReason)
+        updates.dismissRolledBack()
+        assertNull(updates.state.value.rolledBack)
+        assertNull(updates.rolledBackReason)
+        assertNull(system.failed)
+    }
+
+    @Test fun foregroundListenerAutoResumesQueuedInstall() {
+        val updates = start()
+        updates.checkNow()
+        duringDownload = { system.foreground = false }
+        updates.install()
+        assertEquals(emptyList(), system.installed)
+        duringDownload = {}
+        system.foreground = true
+        system.foregroundCallback!!.invoke()
+        assertEquals(listOf("demo-v1.1.0.apk"), system.installed)
     }
 
     private companion object {

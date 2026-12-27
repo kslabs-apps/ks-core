@@ -62,6 +62,7 @@ public data class UpdatesState(
 public interface AppUpdates {
     public val state: StateFlow<UpdatesState>
     public val lastHandedReason: String? get() = null
+    public val rolledBackReason: String? get() = null
     public fun setAutomatic(on: Boolean)
     public fun checkNow()
 
