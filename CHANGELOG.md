@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- **An update downloads even when one of GitHub's addresses is silent** (`KU-086`, Kotlin, Mac and Windows): the updater tries every address of the server, not only the first. An app with its own download code must open its connections with `openUpdateConnection`, or better use `HttpsUpdates`; `suite-check` stops one that does neither.
+
 ### Added
 
 - **`suite-check` stops a Mac app whose update does not install itself:** an app that lists `macos` in its `ks-suite.json` must use ks-utility's Mac update that checks the signature and replaces the app. Kiran Beam 1.8.1 only opened the image, so macOS blocked 1.9.0 until its owner allowed it.

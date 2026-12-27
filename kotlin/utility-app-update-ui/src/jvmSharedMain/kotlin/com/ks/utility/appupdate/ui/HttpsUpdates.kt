@@ -2,6 +2,7 @@ package com.ks.utility.appupdate.ui
 
 import com.ks.utility.appupdate.HttpAnswer
 import com.ks.utility.appupdate.UpdateHttp
+import com.ks.utility.appupdate.openUpdateConnection
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -11,7 +12,7 @@ import java.net.URI
 
 /** The updater's requests, with the system's own HTTP client: HTTPS only, also after a redirect. No cookies, no cache. */
 public class HttpsUpdates internal constructor(private val connect: (URI) -> HttpURLConnection) : UpdateHttp {
-    public constructor() : this({ it.toURL().openConnection() as HttpURLConnection })
+    public constructor() : this(::openUpdateConnection)
 
     override fun get(url: String, headers: Map<String, String>, maxBytes: Int): HttpAnswer = request(url, headers) { c ->
         val status = c.responseCode

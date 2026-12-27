@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { macUpdateProblems, suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
+import { macUpdateProblems, updateDownloadProblems, suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -213,6 +213,20 @@ test("a Mac app's update installs itself", () => {
   assert.match(check(root).join(), /macOS blocks/);
   write(root, "ks-suite-check.json", '{"no-updater": "offline by design"}');
   assert.deepEqual(check(root), []);
+});
+
+test("an updater tries every address of the server", () => {
+  const own = "import com.ks.utility.appupdate.AppUpdate\nval c = URI(url).toURL().openConnection() as HttpURLConnection\n";
+  assert.match(updateDownloadProblems([{ path: "shared/src/GitHubUpdater.kt", text: own }]).join(), /GitHubUpdater\.kt: the updater opens its own connection/);
+  assert.deepEqual(updateDownloadProblems([
+    { path: "shared/src/A.kt", text: own.replace("URI(url).toURL().openConnection() as HttpURLConnection", "openUpdateConnection(URI(url))") },
+    { path: "shared/src/Weather.kt", text: "val c = url.openConnection()" }, // not the updater
+    { path: "shared/src/desktopTest/kotlin/UpdaterTest.kt", text: own },
+    { path: "shared/src/B.kt", text: "import com.ks.utility.appupdate.AppUpdate\n// never url.openConnection()\n" },
+  ]), []);
+  const root = goodApp();
+  write(root, "shared/src/GitHubUpdater.kt", own);
+  assert.match(check(root).join(), /opens its own connection/);
 });
 
 test("an app without an updater says so, with a reason", () => {

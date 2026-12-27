@@ -117,6 +117,10 @@ public final class com/ks/utility/appupdate/DesktopInstaller$Why : java/lang/Enu
 	public static fun values ()[Lcom/ks/utility/appupdate/DesktopInstaller$Why;
 }
 
+public final class com/ks/utility/appupdate/EveryAddressKt {
+	public static final fun openUpdateConnection (Ljava/net/URI;)Ljava/net/HttpURLConnection;
+}
+
 public final class com/ks/utility/appupdate/GitHubRepo {
 	public static final field Companion Lcom/ks/utility/appupdate/GitHubRepo$Companion;
 	public static final field RELEASES_PER_PAGE I
