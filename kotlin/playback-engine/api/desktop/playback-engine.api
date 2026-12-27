@@ -350,20 +350,26 @@ public final class com/ks/utility/playbackengine/player/MediaRef {
 public final class com/ks/utility/playbackengine/player/PlaybackCapabilities {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;Z)V
-	public synthetic fun <init> (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZZZZ)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Ljava/util/List;
 	public final fun component3 ()Ljava/util/List;
 	public final fun component4 ()Lcom/ks/utility/playbackengine/player/HdrOutput;
 	public final fun component5 ()Z
-	public final fun copy (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;Z)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
-	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
+	public final fun component6 ()Z
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun copy (Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZZZZ)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Lcom/ks/utility/playbackengine/player/HdrOutput;ZZZZILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAudio ()Ljava/util/List;
 	public final fun getContainers ()Ljava/util/Set;
 	public final fun getHdrOutput ()Lcom/ks/utility/playbackengine/player/HdrOutput;
 	public final fun getPinnedStreams ()Z
+	public final fun getSupportsDelays ()Z
+	public final fun getSupportsFrameStep ()Z
+	public final fun getSupportsSnapshot ()Z
 	public final fun getVideo ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -380,8 +386,8 @@ public final class com/ks/utility/playbackengine/player/PlaybackSpeedKt {
 public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public static final field $stable I
 	public fun <init> ()V
-	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZ)V
-	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZJJ)V
+	public synthetic fun <init> (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/ks/utility/playbackengine/player/PlaybackStatus;
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Ljava/lang/Integer;
@@ -398,6 +404,8 @@ public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public final fun component21 ()I
 	public final fun component22 ()Z
 	public final fun component23 ()Z
+	public final fun component24 ()J
+	public final fun component25 ()J
 	public final fun component3 ()J
 	public final fun component4 ()J
 	public final fun component5 ()I
@@ -405,9 +413,10 @@ public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public final fun component7 ()F
 	public final fun component8 ()Z
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZ)Lcom/ks/utility/playbackengine/player/PlaybackState;
-	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackState;
+	public final fun copy (Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZJJ)Lcom/ks/utility/playbackengine/player/PlaybackState;
+	public static synthetic fun copy$default (Lcom/ks/utility/playbackengine/player/PlaybackState;Lcom/ks/utility/playbackengine/player/PlaybackStatus;Lcom/ks/utility/playbackengine/player/MediaRef;JJIZFZLjava/util/List;Ljava/util/List;Ljava/lang/Integer;Ljava/lang/Integer;Lcom/ks/utility/playbackengine/player/PlayerError;ZLcom/ks/utility/playbackengine/player/AudioNotice;ZZLjava/util/List;Lcom/ks/utility/playbackengine/audio/AudioOutput;ZIZZJJILjava/lang/Object;)Lcom/ks/utility/playbackengine/player/PlaybackState;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAudioDelayMs ()J
 	public final fun getAudioNotice ()Lcom/ks/utility/playbackengine/player/AudioNotice;
 	public final fun getAudioOutput ()Lcom/ks/utility/playbackengine/audio/AudioOutput;
 	public final fun getAudioPassthrough ()Z
@@ -427,6 +436,7 @@ public final class com/ks/utility/playbackengine/player/PlaybackState {
 	public final fun getSeekable ()Z
 	public final fun getSpeed ()F
 	public final fun getStatus ()Lcom/ks/utility/playbackengine/player/PlaybackStatus;
+	public final fun getSubtitleDelayMs ()J
 	public final fun getSubtitleTrackId ()Ljava/lang/Integer;
 	public final fun getSubtitleTracks ()Ljava/util/List;
 	public final fun getTimedOut ()Z
@@ -455,6 +465,7 @@ public abstract interface class com/ks/utility/playbackengine/player/PlayerEngin
 	public fun compareOriginal (Z)V
 	public fun getAudioSupport ()Lcom/ks/utility/playbackengine/audio/AudioSupport;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun lastSnapshotError ()Ljava/lang/String;
 	public fun open (Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;J)V
 	public abstract fun open (Lcom/ks/utility/playbackengine/player/MediaRef;J)V
 	public static synthetic fun open$default (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;JILjava/lang/Object;)V
@@ -466,11 +477,16 @@ public abstract interface class com/ks/utility/playbackengine/player/PlayerEngin
 	public abstract fun seekTo (J)V
 	public abstract fun selectAudioTrack (I)V
 	public abstract fun selectSubtitleTrack (Ljava/lang/Integer;)V
+	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
 	public abstract fun setMuted (Z)V
 	public abstract fun setSpeed (F)V
+	public fun setSubtitleDelay (J)V
 	public abstract fun setVolume (I)V
+	public fun stepFrameBack ()V
+	public fun stepFrameForward ()V
 	public abstract fun stop ()V
+	public fun takeSnapshot (Ljava/lang/String;)Z
 	public fun unregisterEncryptedSource (Ljava/lang/String;)V
 }
 
@@ -478,11 +494,17 @@ public final class com/ks/utility/playbackengine/player/PlayerEngine$DefaultImpl
 	public static fun capabilities (Lcom/ks/utility/playbackengine/player/PlayerEngine;)Lcom/ks/utility/playbackengine/player/PlaybackCapabilities;
 	public static fun compareOriginal (Lcom/ks/utility/playbackengine/player/PlayerEngine;Z)V
 	public static fun getAudioSupport (Lcom/ks/utility/playbackengine/player/PlayerEngine;)Lcom/ks/utility/playbackengine/audio/AudioSupport;
+	public static fun lastSnapshotError (Lcom/ks/utility/playbackengine/player/PlayerEngine;)Ljava/lang/String;
 	public static fun open (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;J)V
 	public static synthetic fun open$default (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;JILjava/lang/Object;)V
 	public static synthetic fun open$default (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/MediaRef;JILjava/lang/Object;)V
 	public static fun registerEncryptedSource (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;)V
+	public static fun setAudioDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
 	public static fun setAudioEffects (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public static fun setSubtitleDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
+	public static fun stepFrameBack (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
+	public static fun stepFrameForward (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
+	public static fun takeSnapshot (Lcom/ks/utility/playbackengine/player/PlayerEngine;Ljava/lang/String;)Z
 	public static fun unregisterEncryptedSource (Lcom/ks/utility/playbackengine/player/PlayerEngine;Ljava/lang/String;)V
 }
 
@@ -664,6 +686,7 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public fun getAudioSupport ()Lcom/ks/utility/playbackengine/audio/AudioSupport;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getVlcVersion ()Ljava/lang/String;
+	public fun lastSnapshotError ()Ljava/lang/String;
 	public fun open (Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;J)V
 	public fun open (Lcom/ks/utility/playbackengine/player/MediaRef;J)V
 	public fun pause ()V
@@ -673,11 +696,16 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public fun seekTo (J)V
 	public fun selectAudioTrack (I)V
 	public fun selectSubtitleTrack (Ljava/lang/Integer;)V
+	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
 	public fun setMuted (Z)V
 	public fun setSpeed (F)V
+	public fun setSubtitleDelay (J)V
 	public fun setVolume (I)V
+	public fun stepFrameBack ()V
+	public fun stepFrameForward ()V
 	public fun stop ()V
+	public fun takeSnapshot (Ljava/lang/String;)Z
 	public fun unregisterEncryptedSource (Ljava/lang/String;)V
 }
 

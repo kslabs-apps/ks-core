@@ -397,8 +397,8 @@ private fun Player(
     val systemEdges = WindowInsets.systemGestures
     // A song without a picture leaves nothing to clear the screen for: the controls stay.
     val cover = showsCover(state)
-    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover, controlsHovered) {
-        if (playback.isPlaying && !appMenuOpen && !scrubbing && !cover && !controlsHovered) {
+    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover, controlsHovered, menu) {
+        if (playback.isPlaying && !appMenuOpen && !scrubbing && !cover && !controlsHovered && menu == null) {
             delay(HIDE_AFTER_MS)
             controlsShown = false
         } else {
