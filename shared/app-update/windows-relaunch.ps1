@@ -11,6 +11,7 @@
 # 4. Start the app again from the same path whether the installer succeeded, was cancelled, or failed.
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Variable -Name Failed -ErrorAction SilentlyContinue)) { $Failed = '' }
+if (-not (Get-Variable -Name Version -ErrorAction SilentlyContinue)) { $Version = '' }
 try {
     $running = [System.Diagnostics.Process]::GetProcessById([int]$AppPid)
     [void]$running.WaitForExit(60000)
@@ -53,8 +54,9 @@ if ($code -eq 0 -or $code -eq 3010) {
                 [void][System.IO.Directory]::CreateDirectory($failDir)
             }
             $at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-            $json = '{"reason":"' + $reason + '","code":' + $code + ',"at":"' + $at + '"}'
-            [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
+            $safeVer = ($Version -replace '[^A-Za-z0-9._+-]', '_')
+            $json = '{"reason":"' + $reason + '","code":' + $code + ',"at":"' + $at + '","version":"' + $safeVer + '"}'
+            [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
             Move-Item -LiteralPath $tmp -Destination $Failed -Force
         } catch {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue

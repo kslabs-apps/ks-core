@@ -122,7 +122,7 @@ class DesktopInstaller(
         graceSeconds: Int = UpdateConfirm.GRACE_SECONDS,
         ceilingSeconds: Int = UpdateConfirm.CEILING_SECONDS,
     ): Installation {
-        fun hand(why: Why) = Installation.Handed(open(file), why)
+        fun hand(why: Why) = Installation.Handed(open(file, if (windows) UpdateConfirm.failedInstallFile(trust.bundleId) else null, versionFromFileName(file.name)), why)
         // An unsigned update is never handed on: nothing shows that the release workflow made it.
         if (signature == null) throw RefusedException(Refusal.SIGNATURE)
         when (UpdateSignature.check(sums, signature, trust.publicKeys)) {
@@ -149,7 +149,9 @@ class DesktopInstaller(
         val sha256 = UpdateSignature.checksum(sums, file.name).orEmpty()
         val failedFile = UpdateConfirm.failedFile(trust.bundleId, home)
         if (retryFailed) failedFile.delete()
-        else if (UpdateConfirm.failedUpdate(failedFile)?.sha256.equals(sha256, ignoreCase = true)) throw RefusedException(Refusal.PREVIOUSLY_FAILED)
+        else if (UpdateConfirm.isStartupRollback(failedFile) && UpdateConfirm.failedUpdate(failedFile)?.sha256.equals(sha256, ignoreCase = true)) {
+            throw RefusedException(Refusal.PREVIOUSLY_FAILED)
+        }
         var newVersion = ""
         withAppIn(file, trust.bundleId) { source, info ->
             newVersion = info.version
@@ -199,12 +201,14 @@ class DesktopInstaller(
     private val mac get() = osName.lowercase().let { it.contains("mac") || it.contains("darwin") }
 
     /** Opens [file] (a `.dmg`, `.msi` or `.exe`); throws for another system or file, so the app shows `openFailed`. */
-    fun open(file: File): Opened {
+    fun open(file: File): Opened = open(file, failed = null, version = "")
+
+    internal fun open(file: File, failed: File?, version: String): Opened {
         val name = file.name.lowercase()
         if (windows) {
             require(name.endsWith(".msi") || name.endsWith(".exe")) { "not a Windows installer: ${file.name}" }
             markFromInternet(file)
-            run(windowsRelaunchCommand(file, ProcessHandle.current().pid(), program()), false)
+            run(windowsRelaunchCommand(file, ProcessHandle.current().pid(), program(), failed, version), false)
             beforeQuit()
             exit()
             return Opened.WINDOWS
@@ -291,6 +295,19 @@ class DesktopInstaller(
             "\$AppPid = $pid\r\n\$Installer = ${powershellLiteral(installer.path)}\r\n" +
                 "\$App = ${powershellLiteral(app?.path.orEmpty())}\r\n$WINDOWS_RELAUNCH_SCRIPT"
 
+        internal fun windowsRelaunchScript(installer: File, pid: Long, app: File?, failed: File?, version: String): String =
+            if (failed == null && version.isEmpty()) {
+                windowsRelaunchScript(installer, pid, app)
+            } else {
+                "\$AppPid = $pid\r\n\$Installer = ${powershellLiteral(installer.path)}\r\n" +
+                    "\$App = ${powershellLiteral(app?.path.orEmpty())}\r\n" +
+                    "\$Failed = ${powershellLiteral(failed?.path.orEmpty())}\r\n" +
+                    "\$Version = ${powershellLiteral(version)}\r\n$WINDOWS_RELAUNCH_SCRIPT"
+            }
+
+        internal fun versionFromFileName(name: String): String =
+            Regex("""-v(\d{1,9}(?:\.\d{1,9}){1,3})(?![\d.]*\d)""").find(name)?.groupValues?.get(1).orEmpty()
+
         /** [script] as PowerShell's `-EncodedCommand` takes it: base64 of its UTF-16LE bytes. */
         fun powershellEncoded(script: String): String =
             java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
@@ -304,6 +321,11 @@ class DesktopInstaller(
         fun windowsRelaunchCommand(installer: File, pid: Long, app: File?): List<String> = listOf(
             powershellExe(), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
             "-EncodedCommand", powershellEncoded(windowsRelaunchScript(installer, pid, app)),
+        )
+
+        internal fun windowsRelaunchCommand(installer: File, pid: Long, app: File?, failed: File?, version: String): List<String> = listOf(
+            powershellExe(), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+            "-EncodedCommand", powershellEncoded(windowsRelaunchScript(installer, pid, app, failed, version)),
         )
 
         private fun powershellExe(): String =

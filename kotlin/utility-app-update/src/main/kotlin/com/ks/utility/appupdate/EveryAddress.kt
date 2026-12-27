@@ -17,15 +17,18 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
 /**
- * A request for an update that honors the system proxy ([ProxySelector.getDefault]) and, for direct
- * HTTPS connections on desktop JVMs, tries every address of the server (KU-086). GitHub's download
- * servers have four addresses; Java's own client only ever takes the first, so one silent address
- * stopped every update ("Connect timed out") while a browser went on with the next. Android's
- * client already tries them all and stays as it is.
+ * A request for an update that honors the JVM's [ProxySelector.getDefault] (enabling
+ * `java.net.useSystemProxies=true` on desktop JVMs when unset, so OS proxies apply if set before
+ * `DefaultProxySelector` initializes) and, for direct HTTPS connections on desktop JVMs, tries
+ * every address of the server (KU-086). GitHub's download servers have four addresses; Java's own
+ * client only ever takes the first, so one silent address stopped every update ("Connect timed
+ * out") while a browser went on with the next. Android's client already tries them all and stays
+ * as it is.
  *
  * Only the address changes: the TLS connection, the certificate and the host name are checked as before.
  */
 public fun openUpdateConnection(address: URI): HttpURLConnection {
+    systemProxiesEnabled
     val proxy = runCatching { ProxySelector.getDefault()?.select(address)?.firstOrNull() }.getOrNull() ?: Proxy.NO_PROXY
     val connection = address.toURL().openConnection(proxy) as HttpURLConnection
     if (!android && connection is HttpsURLConnection && proxy.type() == Proxy.Type.DIRECT) {
@@ -35,6 +38,12 @@ public fun openUpdateConnection(address: URI): HttpURLConnection {
 }
 
 private val android = System.getProperty("java.vendor").orEmpty().contains("Android", ignoreCase = true)
+
+private val systemProxiesEnabled: Unit by lazy {
+    if (!android && System.getProperty("java.net.useSystemProxies") == null) {
+        runCatching { System.setProperty("java.net.useSystemProxies", "true") }
+    }
+}
 
 /** Java's own TLS, over a connection to the first address that answers. */
 internal object EveryAddress : SSLSocketFactory() {

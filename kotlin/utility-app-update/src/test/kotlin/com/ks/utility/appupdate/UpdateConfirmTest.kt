@@ -160,6 +160,38 @@ class UpdateConfirmTest {
         assertEquals(File(home, "Library/Application Support/com.example.player/failed-update.json"), file)
     }
 
+    @Test fun failedUpdateReasonAndStartupRollbackClassification() {
+        val file = UpdateConfirm.failedFile("com.example.player", File(folder, "home")).apply { parentFile.mkdirs() }
+        val sha = "a".repeat(64)
+        // Legacy record (no reason) counts as startup rollback, even with a UTF-8 BOM.
+        file.writeText("\uFEFF{\"version\":\"1.1.0\",\"sha256\":\"$sha\",\"at\":\"2026-12-27T00:00:00Z\"}\n")
+        assertNull(UpdateConfirm.failedUpdateReason(file))
+        assertTrue(UpdateConfirm.isStartupRollback(file))
+        for (reason in listOf("dead", "timeout", "open_failed")) {
+            file.writeText("\uFEFF{\"version\":\"1.1.0\",\"sha256\":\"$sha\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"$reason\"}\n")
+            assertEquals(reason, UpdateConfirm.failedUpdateReason(file))
+            assertTrue(UpdateConfirm.isStartupRollback(file), "$reason must count as startup rollback")
+        }
+        for (reason in listOf("app_still_running", "move_old_failed", "move_new_failed")) {
+            file.writeText("{\"version\":\"1.1.0\",\"sha256\":\"$sha\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"$reason\"}\n")
+            assertEquals(reason, UpdateConfirm.failedUpdateReason(file))
+            assertFalse(UpdateConfirm.isStartupRollback(file), "$reason must not permanently block a healthy version")
+        }
+    }
+
+    @Test fun windowsFailedInstallIsParsedWithOrWithoutBomAndVersion() {
+        val target = UpdateConfirm.failedInstallFile("com.example.player", folder.path, null)
+        assertEquals(File(folder, "KS-Suite/updates/com.example.player/failed-install.json"), target)
+        assertNull(UpdateConfirm.failedInstall(target))
+        target.parentFile.mkdirs()
+        target.writeText("\uFEFF{\"reason\":\"cancelled\",\"code\":1602,\"at\":\"2026-12-27T12:00:00Z\",\"version\":\"1.4.0\"}")
+        assertEquals(UpdateConfirm.FailedInstall("cancelled", 1602, "2026-12-27T12:00:00Z", "1.4.0"), UpdateConfirm.failedInstall(target))
+        target.writeText("{\"reason\":\"failed\",\"code\":1603,\"at\":\"2026-12-27T12:00:00Z\"}")
+        assertEquals(UpdateConfirm.FailedInstall("failed", 1603, "2026-12-27T12:00:00Z", ""), UpdateConfirm.failedInstall(target))
+        target.delete()
+        assertNull(UpdateConfirm.failedInstall(target))
+    }
+
     // issue: KU-067
     @Test fun theSwapScriptStartsInAGroupOfItsOwnAndIgnoresHangUp() {
         if (!mac) return
