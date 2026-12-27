@@ -47,9 +47,25 @@ public suspend fun askBiometric(
     lockout: Lockout,
 ): BiometricResult = withContext(Dispatchers.Main.immediate) {
     if (!lockout.biometricAllowed()) return@withContext BiometricResult.SecretNeeded
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setNegativeButtonText(negative)
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        .setConfirmationRequired(false)
+        .build()
+    val confirmed = showPrompt(activity, info, cipher)
+    when {
+        confirmed == null -> BiometricResult.Closed
+        !lockout.biometricAllowed() -> BiometricResult.SecretNeeded
+        else -> BiometricResult.Confirmed(confirmed)
+    }
+}
+
+/** Android's prompt bound to [cipher], on the main thread; the confirmed cipher, or null when it closed without success. */
+internal suspend fun showPrompt(activity: FragmentActivity, info: BiometricPrompt.PromptInfo, cipher: Cipher): Cipher? {
     // AndroidX shows no prompt then and calls nobody back.
-    if (activity.isFinishing || activity.supportFragmentManager.isStateSaved) return@withContext BiometricResult.Closed
-    val confirmed = suspendCancellableCoroutine<Cipher?> { waiting ->
+    if (activity.isFinishing || activity.supportFragmentManager.isStateSaved) return null
+    return suspendCancellableCoroutine { waiting ->
         val executor = ContextCompat.getMainExecutor(activity)
         val prompt = BiometricPrompt(
             activity,
@@ -64,18 +80,7 @@ public suspend fun askBiometric(
                 }
             },
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setNegativeButtonText(negative)
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setConfirmationRequired(false)
-            .build()
         waiting.invokeOnCancellation { executor.execute { prompt.cancelAuthentication() } }
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
-    }
-    when {
-        confirmed == null -> BiometricResult.Closed
-        !lockout.biometricAllowed() -> BiometricResult.SecretNeeded
-        else -> BiometricResult.Confirmed(confirmed)
     }
 }

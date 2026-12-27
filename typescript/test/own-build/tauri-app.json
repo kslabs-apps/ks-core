@@ -1,0 +1,32 @@
+{
+  "app": "sample-forge",
+  "repo": "o/sample-forge",
+  "cargo": { "lock": "shared/src-tauri/Cargo.lock", "manifest": "shared/src-tauri/Cargo.toml" },
+  "target": "shared/src-tauri/target",
+  "files": {
+    "mac": { "prod": "sample-forge-v{version}-macos-arm64.dmg", "dev": "sample-forge-dev-{version}-macos-arm64.dmg" },
+    "windows": { "prod": "sample-forge-v{version}-windows-x64-setup.exe", "dev": "sample-forge-dev-{version}-windows-x64-setup.exe" }
+  },
+  "mac": {
+    "bundle": { "prod": "{target}/release/bundle/macos/Sample Forge.app", "dev": "{target}/release/bundle/macos/Sample Forge DEV.app" },
+    "installed": "/Applications/Sample Forge.app"
+  },
+  "steps": {
+    "prepare": [
+      { "run": ["npm", "ci"], "in": "shared" },
+      { "run": ["node", "scripts/set-version.mjs", "v{version}"], "warm": false }
+    ],
+    "compile": [
+      { "run": ["npm", "run", "tauri", "build", "--", "--bundles", "app"], "in": "shared", "platform": "mac", "variant": "prod" },
+      { "run": ["npm", "run", "tauri", "build", "--", "--bundles", "app", "--config", "src-tauri/tauri.dev.conf.json", "--features", "ks-selftest"], "in": "shared", "platform": "mac", "variant": "dev" },
+      { "run": ["npm", "run", "tauri", "build", "--", "--bundles", "nsis"], "in": "shared", "platform": "windows", "variant": "prod" },
+      { "run": ["npm", "run", "tauri", "build", "--", "--bundles", "nsis", "--config", "src-tauri/tauri.dev.conf.json", "--features", "ks-selftest"], "in": "shared", "platform": "windows", "variant": "dev" }
+    ],
+    "mac.sign": [
+      { "run": ["sh", "scripts/mac/sign-app.sh", "{bundle}", "{identity}"], "rehearse": true },
+      { "run": ["sh", "scripts/mac/verify-signed.sh", "{bundle}", "{identity}"], "rehearse": true }
+    ],
+    "mac.package": [{ "run": ["sh", "desktop/mac/make-dmg.sh", "{bundle}", "{file}"] }],
+    "windows.package": [{ "run": ["sh", "-c", "cp \"$1\"/*-setup.exe \"$2\"", "_", "{target}/release/bundle/nsis", "{file}"] }]
+  }
+}

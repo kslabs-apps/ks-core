@@ -4,9 +4,79 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **Compact desktop floating bar and controls (`playback-ui`, `playback-engine`, desktop only):** translucent floating bar (no live blur/veil), `More` menu with labeled host rows (`PlayerControlButton` inside `LocalInMoreMenu`), distinct diagonal-arrow Full screen icon (Fit/Fill keeps corner-marked square), hover-hold, idle cursor hide, single-click play/pause, top-right corner HUD hints, title drop shadow for bright frames, seek hover preview lifted above the compact bar, mouse-wheel volume on the volume button, subtitle/audio timing offsets (`±0.1 s`), chapters (list, ticks, prev/next), frame step forward/back, A–B repeat, and verified disk snapshot (`takeSnapshot` + `lastSnapshotError()`). Phone and TV stay unchanged; unsupported capabilities hide cleanly.
+
+## [0.38.0] - 2026-12-27
+
+### Added
+
+- **Mac and Windows packages on our own computers for Kotlin (Gradle) apps too:** `release-build.json` may set `submodules` (pinned Git submodules come along), `gradle.isolatedHome` (a Gradle home of its own, never `~/.gradle`) and `cargo.cleanOwn: false`, and may name a `.app` inside the build folder. Tauri and Cargo apps build as before ([own-build.md](specs/own-build.md)).
+- **`mac.firstSigned`:** allows one named version to follow an older Mac app that had no certificate yet. It never replaces a real certificate, and only the named version pair passes.
+- **`kotlin-app-release.yml` installs Rust's Android targets** when the app's own Gradle files name them.
+
 ### Changed
 
-- **`playback-ui` slots receive `playback.positionMs = 0`:** `PlayerSlots.top`, `extras`, `overlay`, and `details` receive a position-stripped `PlaybackState` (`positionMs = 0`) so 4–5 Hz playback ticks only redraw the seek bar and 1 Hz clocks, never host slots. Read live position from the engine's `StateFlow` when a slot needs it.
+- **A lighter player while a film plays:** the time no longer redraws the whole player 4 to 5 times a second, only the seek bar and, once a second, the time labels. Buttons, open menus and the app's own parts stay untouched. The app's own parts (`PlayerSlots`) get `positionMs` = 0 in the state; the position is for the player's seek bar and labels only.
+- **No app waits for a click at GitHub any more:** Kavach Vault and Sushma TV are in solo mode in `shared/app-settings.json`, like the other nine ([app-settings.md](specs/app-settings.md)).
+
+## [0.37.0] - 2026-12-26
+
+### Added
+
+- **"Forgot PIN?" through the phone's own lock (`kotlin/utility-applock-android/`, `specs/applock-android.md`):** `PhoneLockRecovery`, `askPhoneLock` and `phoneLock` let an app give a new app lock to whoever confirms the phone's PIN, pattern, password, or a strong fingerprint or face. Android 11 and later. Switching it off counts as done once it is saved; a key that the Keystore did not destroy just then goes at the next unlock. Nothing changes for an app that does not call them.
+- **A step of the app's own before a Mac update is swapped in (Spec 44):** Rust `install_before_swap` calls the app with the checked new app beside the running one, directly before the swap script starts. The other install functions do as before ([app-update.md](specs/app-update.md)).
+- **Mac and Windows packages built on our own computers, for every desktop app (D111, D112):** `release-build.mjs` builds on the Mac and on the Windows PC at the same time, from a small `release-build.json` of the app, keeps compiled third-party crates on the PC, compiles extra programs beside the app, sends crates only once, signs only while the keychain is open, and hands the files to a draft release. A path in that file must be a plain one inside the repository, and the build folder on the PC is removed without ever following a link into the kept code. `rehearse` tries signing, the previous release, the updater and the steps after publishing without building or publishing. An app without the file is not affected ([own-build.md](specs/own-build.md)).
+- **`own-release-publish.yml`** checks that draft, installs its Windows package on a clean Windows, signs the update list, publishes and tells the site. It addresses the draft by its number, stops when a tag has two drafts or is not on the checked commit, and compares the public release with the verified files and the signature. With `rehearsal: true` it tries all that needs no draft.
+- **The steps after publishing are rehearsed:** a production rehearsal (Kotlin and Tauri) runs `release-verify.mjs published` and `baseline` with the new `--rehearse`, and `tell-site.mjs --check`, which asks whether the site may be told without starting anything there. Nothing is published.
+- **One list of GitHub settings for all apps:** `shared/app-settings.json` holds the common values once and each app's differences with a reason. `app-settings.mjs` compares every app with it in plain words and only reads; `--app <repo> --apply` changes one app and prints the old values; it and `solo-mode-switch.mjs --apply` are refused in a workflow, to an AI coding tool, and without a terminal ([app-settings.md](specs/app-settings.md)).
+- **`suite-check` looks at `ci-pass`:** a release stops when that job could be green although another job of `ci.yml` failed. An app without a `ci.yml` gets a notice.
+- **No click comes back by accident in solo mode (Spec 12, 3a):** with `KS_RELEASE_MODE=solo`, `suite-check.mjs` refuses a workflow that names an environment with a required reviewer, calls a release workflow while `production` has one, or uses an approval action. Apps in any other mode see no change.
+
+### Changed
+
+- **A desktop update without a signature is refused:** `DesktopInstaller.install` (Kotlin) and `app_update::install` (Rust) no longer hand a release without `SHA256SUMS.sig` to the system; they refuse it (`Refusal.SIGNATURE`, `common.appUpdate.refused`). Android and Google TV are not affected, and `open` still checks nothing ([app-update.md](specs/app-update.md#signed-updates)).
+- **"Tell the site" is a tool of its own (`tell-site.mjs`)** and no longer a script copied into two workflows. When the site was not told, or does not show the version, the run's summary has a heading that says so and the exact command to run by hand. The text about a scheduled run is gone: the website has no timed update since 2026-12-26. `bring-back.yml` says the same.
+
+### Fixed
+
+- **A stream opened over a playing one keeps its time limit** (`KU-085`, Mac and Windows player): when libVLC hung just then, the player stayed at "opening" or "playing" for ever instead of reporting a time-out.
+- **"Tell the site" runs whenever the release is public** (`KU-083`), also when a check after publishing failed or the job is run again.
+- **`release-verify.mjs published` needs no `--dir`** (`KU-084`); the other commands say by name that it is missing.
+- **`release-verify.mjs` runs from `node_modules`:** Node reads no TypeScript there, so the updater is read from a copy outside.
+
+## [0.36.0] - 2026-12-24
+
+### Added
+
+- **Shared release cycle, proofs, and test-round runner (Spec 12, Spec 19):** added `release-proofs.yml`, `check-release-proofs.mjs`, `record-device-round.mjs` (programmatic verified results only), `test-round.mjs` (D80 20 min / 30 min budgets, per-commit result folders, `state=failure` reporting, D86 cleanup of released results), `solo-mode-switch.mjs`, and `KS_RELEASE_MODE=solo` verification in `environment-check.mjs` (active tag ruleset covering every release tag pattern, deletion and update protection).
+- **Bring-back workflow (Spec 12):** added `bring-back.yml` (`workflow_call`) and `bring-back.mjs` to roll back `latest` to an earlier lower-semver release (never rolling back a plain tag to a single-platform release).
+- **Capacity retry for dropped hosted jobs (Spec 12 §3f):** added `retry-dropped.yml`, `retry-dropped-jobs.mjs`, and `shared/retry-dropped-caller.yml` to restart cancelled zero-step jobs up to 6 times only when the runner capacity annotation is present on a release tag.
+- **Organization `KS_SITE_DISPATCH_TOKEN` and `updates.json` verification (D95):** switched site dispatch in both `kotlin-app-release.yml` and `tauri-app-release-publish.yml` (and `bring-back.yml`) to `KS_SITE_DISPATCH_TOKEN`, polling `updates.json` for up to 5 minutes (`::warning::` + summary + exit `0` on missing token, failed dispatch, or timeout).
+- **Pre-built LGPL FFmpeg workflow and manifest (ARC-011 / D79):** added the pre-built LGPL FFmpeg build workflow, spec, `shared/ffmpeg-profiles.json`, `shared/ffmpeg-profile-flags.mjs`, and `--latest=false`.
+- **`actionlint` and workflow guards:** removed `runner.temp` from job-level `env` and added `actionlint` to CI; updated `suite-check.mjs` to reject the legacy `ks-utility` repository name in workflow `uses:` and to check `pull_request_target` only inside `on:`.
+
+### Fixed
+
+- **Off-thread open-timeout watchdog in `VlcPlayerEngine`:** added a dedicated watchdog in `kotlin/playback-engine` (`VlcPlayerEngine.kt` + `VlcEngineLifecycleTest.kt`) so stalled opens time out reliably.
+- **Runner cache isolation and install guards:** isolated release runner caches, removed self-hosted runner switches in `kotlin-app-release.yml`, and added pre-install / pre-launch guards in `release-verify.mjs`.
+- **Single-platform `latest` release check:** updated `publishedProblems` in `release-verify.mjs` to accept a single-platform release as `latest` when a repository has no plain or other-platform releases.
+
+### Notes
+
+- Joined `origin/main` (`1d199c6`) and `origin/release` (`9e764c0c`) onto one line, keeping `ea89e47` (`FrameStats` idle wait) and all `main` playback, archive, and check updates intact. The Kotlin single-approval rewrite of `f726ea0` stays out (release workflows use `KS_RELEASE_MODE=solo` and the shared 3-job cycle).
+
+## [0.35.0] - 2026-12-23
+
+### Added
+
+- **D78 hybrid release runner docs and toggle:** added `windows-runner` input, `pull_request` / `pull_request_target` guards, and `specs/self-hosted-runners.md` (later superseded in `v0.36.0` by isolated hosted runner defaults).
+
+### Fixed
+
+- **`FrameStats` idle wait (`playback-engine`):** `FrameStats.watch` returns early when disabled and uses 25 ms interrupt-aware polling (`FrameStats.kt`, `FrameStatsTest.kt`).
+- **Platform-only `latest` check:** initial handling for platform-prefixed release tags when no published plain `v*` release exists.
 
 ## [0.34.3] - 2026-12-22
 

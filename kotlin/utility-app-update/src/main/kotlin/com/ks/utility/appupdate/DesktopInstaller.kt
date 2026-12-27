@@ -48,7 +48,7 @@ class DesktopInstaller(
     enum class Why {
         /** Windows shows its own installer. */
         NOT_MAC,
-        /** The release has no signature (made before signing). */
+        /** No longer happens: an update without a signature is refused ([Refusal.SIGNATURE]). Kept so that apps which name it still build. */
         NOT_SIGNED,
         /** This runtime cannot check signatures (`jdk.crypto.ec` is missing). */
         CANNOT_CHECK,
@@ -87,8 +87,8 @@ class DesktopInstaller(
     /**
      * Installs the downloaded [file] and opens the app again, after checking it against the
      * release's own signature: [sums] is the release's `SHA256SUMS` as downloaded and [signature]
-     * the text of `SHA256SUMS.sig`, or null when the release has none. [file] must keep its name
-     * from the release.
+     * the text of `SHA256SUMS.sig`, or null when the release has none (refused with
+     * [Refusal.SIGNATURE]). [file] must keep its name from the release.
      *
      * The signature must be by one of [Trust.publicKeys] and the file's checksum must be the one
      * signed for its name; on a Mac the app in the image must have [Trust.bundleId] and a higher
@@ -123,7 +123,8 @@ class DesktopInstaller(
         ceilingSeconds: Int = UpdateConfirm.CEILING_SECONDS,
     ): Installation {
         fun hand(why: Why) = Installation.Handed(open(file), why)
-        if (signature == null) return hand(Why.NOT_SIGNED)
+        // An unsigned update is never handed on: nothing shows that the release workflow made it.
+        if (signature == null) throw RefusedException(Refusal.SIGNATURE)
         when (UpdateSignature.check(sums, signature, trust.publicKeys)) {
             UpdateSignature.Check.VALID -> Unit
             UpdateSignature.Check.INVALID -> throw RefusedException(Refusal.SIGNATURE)

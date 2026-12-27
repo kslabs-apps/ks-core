@@ -1,0 +1,271 @@
+name: CI
+
+# Checks every push to main, every pull
+# request, and a manual run (Actions > CI > Run workflow):
+#   linux                shared tests, Detekt/check, localization checks
+#   macos                manual run only (a push or pull request never waits for a macOS runner): shared + desktop
+#                        tests, macOS compile, unsigned .dmg + size report, DEV .app bundle check
+#   windows-tests        shared + desktop tests, Windows compile
+#   windows-release-msi  unsigned release .msi + size report
+#   windows-dev-msi      DEV .msi + same-version upgrade flag check
+#   ci-pass              aggregator gate checking every required job succeeded
+# Runner images use explicit named versions (never -latest) and actions are pinned by full SHA.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ks-utility/kotlin/archive-engine/native/**', 'ks-utility/kotlin/archive-engine/build.gradle.kts') }}
+      - name: Localization & suite checks
+        run: |
+          node ks-utility/typescript/tools/lang.mjs check shared/src/commonMain/lang
+          node ks-utility/typescript/tools/suite-check.mjs . --rehearsal
+      - name: Shared tests and static checks
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew --no-daemon :shared:desktopTest :shared:check
+
+  windows-tests:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ks-utility/kotlin/archive-engine/native/**', 'ks-utility/kotlin/archive-engine/build.gradle.kts') }}
+      - name: Shared tests, static checks, and Windows compile
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew --no-daemon :shared:desktopTest :shared:check :desktop:windows:compileKotlin
+
+  windows-release-msi:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ks-utility/kotlin/archive-engine/native/**', 'ks-utility/kotlin/archive-engine/build.gradle.kts') }}
+      - name: Build release .msi
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: ./gradlew --no-daemon :desktop:windows:packageReleaseMsi
+      - name: Verify release .msi size
+        run: find desktop/windows/build/compose/binaries -name '*.msi' -exec ls -lh {} +
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-dev-msi:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ks-utility/kotlin/archive-engine/native/**', 'ks-utility/kotlin/archive-engine/build.gradle.kts') }}
+      - name: Build DEV .msi and verify same-version upgrade flag
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: |
+          ./gradlew --no-daemon -PksVariant=dev :desktop:windows:packageMsi
+          dev_msi="$(find desktop/windows/build/compose/binaries/main/msi -name '*.msi' | head -n 1)"
+          if [ -z "$dev_msi" ]; then echo "Missing DEV .msi"; exit 1; fi
+          pwsh -File scripts/msi-dev-upgrade.ps1 -Msi "$dev_msi" -Check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-dev-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ks-archive-engine-native
+          key: archive-engine-unrar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ks-utility/kotlin/archive-engine/native/**', 'ks-utility/kotlin/archive-engine/build.gradle.kts') }}
+      - name: Tests, macOS compile, release .dmg
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: |
+          ./gradlew --no-daemon :shared:desktopTest :shared:check :desktop:mac:compileKotlin :desktop:mac:packageReleaseDmg
+          find desktop/mac/build/compose/binaries -name '*.dmg' -exec ls -lh {} +
+      - name: Build DEV .app bundle and verify Info.plist
+        env:
+          ARCHIVE_ENGINE_NATIVE_CACHE: ${{ runner.temp }}/ks-archive-engine-native
+        run: |
+          ./gradlew --no-daemon -PksVariant=dev :desktop:mac:createDistributable
+          app="$(find desktop/mac/build/compose/binaries/main/app -maxdepth 2 -name '*.app' | head -n 1)"
+          if [ -z "$app" ]; then echo "Missing DEV .app"; exit 1; fi
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+          echo "DEV bundle id: $bundle_id"
+          [ "$bundle_id" = "com.ks.zipextractor.dev" ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-unsigned
+          compression-level: 0
+          path: desktop/mac/build/compose/binaries/**/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  ci-pass:
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+      - linux
+      - windows-tests
+      - windows-release-msi
+      - windows-dev-msi
+      - macos
+    steps:
+      - name: Verify all required CI jobs succeeded
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+          WINDOWS_RELEASE_MSI_RESULT: ${{ needs.windows-release-msi.result }}
+          WINDOWS_DEV_MSI_RESULT: ${{ needs.windows-dev-msi.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+        run: |
+          # ci-pass script: begin
+          failed=0
+          for entry in \
+            "linux:${LINUX_RESULT}" \
+            "windows-tests:${WINDOWS_TESTS_RESULT}" \
+            "windows-release-msi:${WINDOWS_RELEASE_MSI_RESULT}" \
+            "windows-dev-msi:${WINDOWS_DEV_MSI_RESULT}"; do
+            job="${entry%%:*}"
+            res="${entry#*:}"
+            echo "${job}: ${res}"
+            if [ "${res}" != "success" ]; then
+              echo "::error::Required job '${job}' ended with '${res}'"
+              failed=1
+            fi
+          done
+
+          echo "macos: ${MACOS_RESULT} (event=${EVENT_NAME})"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${MACOS_RESULT}" != "success" ]; then
+              echo "::error::Job 'macos' ended with '${MACOS_RESULT}' on workflow_dispatch"
+              failed=1
+            fi
+          else
+            if [ "${MACOS_RESULT}" != "success" ] && [ "${MACOS_RESULT}" != "skipped" ]; then
+              echo "::error::Job 'macos' ended with '${MACOS_RESULT}'"
+              failed=1
+            fi
+          fi
+
+          if [ "${failed}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All required CI jobs passed."
+          # ci-pass script: end

@@ -195,6 +195,10 @@ jobs:
         env:
           KS_DEV: ${{ steps.v.outputs.rehearsal == 'true' && inputs.production-commit == '' }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
+          # In solo mode no workflow of the app may wait for a person (specs/suite-check.md).
+          KS_RELEASE_MODE: ${{ vars.KS_RELEASE_MODE }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # suite script: begin
           # The ks-utility version the app is built on, for the release notes: the tag of the
@@ -279,6 +283,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KS_HANDS_FREE_RELEASE: ${{ vars.KS_HANDS_FREE_RELEASE }} # the app repository's variable
+          KS_RELEASE_MODE: ${{ vars.KS_RELEASE_MODE }} # optional repo variable ("solo" removes manual reviewer gate when ci-pass + tag rules hold)
         run: node "$RUNNER_TEMP/ks-utility-newest/typescript/tools/environment-check.mjs"
 
       # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs

@@ -1,0 +1,387 @@
+name: CI
+
+# Checks every push to main (not tags: those commits were checked on main), every pull
+# request, and a manual run (Actions > CI > Run workflow):
+#   linux-tests      unit, server, desktop and transcoding checks (with FFmpeg installed).
+#   linux-lint-apks  client/Android/TV checks, sizeReport, serverHasNoPlayer, and the debug APKs
+#                    as an artifact (no FFmpeg install).
+#   windows          the server and app tests on Windows, the release .msi built, installed
+#                    silently, started (the server must answer), and uninstalled; the unsigned
+#                    release .msi as an artifact.
+#   windows-dev-msi  the DEV .msi built and round-tripped (install/uninstall) in parallel;
+#                    msi-roundtrip logs on failure and the unsigned DEV .msi as an artifact.
+#   macos            on a manual run only: the .dmg built and its size reported, the packaged server
+#                    started; the unsigned .dmg as an artifact.
+#   ci-pass          always runs last and checks every required job succeeded (allowing macos to be
+#                    skipped only on non-workflow_dispatch runs).
+# The bundled FFmpeg and Gradle's caches are kept between runs; release builds compile FFmpeg.
+# Runner images are named versions (never -latest); GitHub's own actions only, pinned to a full
+# commit SHA (the same ones as ks-utility's shared release workflow).
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/linux-ffmpeg-cache
+          key: linux-ffmpeg-n9.1-7-gb19b76de55-1baa4ab43583-${{ runner.os }}-${{ runner.arch }}
+      - name: FFmpeg, for the real transcoding tests
+        # Pinned to an immutable month-end FFmpeg-Builds release (no apt mirror stalls).
+        timeout-minutes: 5
+        env:
+          FFMPEG_URL: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+          FFMPEG_ARCHIVE: ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+          FFMPEG_SHA256: 1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
+        run: |
+          set -euo pipefail
+          cache_dir="${RUNNER_TEMP}/linux-ffmpeg-cache"
+          archive="${cache_dir}/${FFMPEG_ARCHIVE}"
+          bin_dir="${RUNNER_TEMP}/linux-ffmpeg/bin"
+          mkdir -p "${cache_dir}" "${bin_dir}"
+          if [ -f "${archive}" ]; then
+            echo "Cache hit: verifying ${archive}"
+            echo "${FFMPEG_SHA256}  ${archive}" | sha256sum -c -
+          else
+            echo "Cache miss: downloading ${FFMPEG_URL}"
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+              --connect-timeout 30 --max-time 180 \
+              -o "${archive}.part" "${FFMPEG_URL}"
+            echo "${FFMPEG_SHA256}  ${archive}.part" | sha256sum -c -
+            mv -f "${archive}.part" "${archive}"
+          fi
+          tar -xf "${archive}" -C "${bin_dir}" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
+          chmod +x "${bin_dir}/ffmpeg" "${bin_dir}/ffprobe"
+          "${bin_dir}/ffmpeg" -hide_banner -version | sed -n '1p'
+          "${bin_dir}/ffprobe" -hide_banner -version | sed -n '1p'
+          encoders="$("${bin_dir}/ffmpeg" -hide_banner -encoders)"
+          formats="$("${bin_dir}/ffmpeg" -hide_banner -formats)"
+          grep -q ' libx264 ' <<< "${encoders}"
+          grep -q ' aac ' <<< "${encoders}"
+          grep -q ' ac3 ' <<< "${encoders}"
+          grep -q ' lavfi ' <<< "${formats}"
+          echo "${bin_dir}" >> "${GITHUB_PATH}"
+      - name: Unit, server, desktop and transcoding checks
+        run: |
+          node ks-utility/typescript/tools/gradle-retry.mjs --label linux-tests --log-dir "$RUNNER_TEMP/ks-retry" -- \
+            ./gradlew --no-daemon check \
+              -x :shared:client:check \
+              -x :mobile:android:check \
+              -x :tv:google-tv:check \
+              -x sizeReport \
+              -x macServerHasNoPlayer \
+              -x windowsServerHasNoPlayer
+
+  linux-lint-apks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Client/Android/TV checks, size report and debug APKs
+        run: |
+          node ks-utility/typescript/tools/gradle-retry.mjs --label linux-lint-apks --log-dir "$RUNNER_TEMP/ks-retry" -- \
+            ./gradlew --no-daemon \
+              :shared:client:check \
+              :mobile:android:check \
+              :tv:google-tv:check \
+              sizeReport \
+              macServerHasNoPlayer \
+              windowsServerHasNoPlayer \
+              :mobile:android:assembleDebug \
+              :tv:google-tv:assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-debug-apks
+          compression-level: 0
+          path: |
+            mobile/android/build/outputs/apk/debug/*.apk
+            tv/google-tv/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
+      - name: Server and app tests, and the .msi
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label windows --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon :shared:server:test :shared:client:desktopTest :shared:plugins:folder-watch:test :desktop:windows:test :desktop:windows:packageReleaseMsi installerSizeReport
+      - name: Install, start, stop and uninstall
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Recurse desktop/windows/build/compose/binaries -Filter *.msi | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; exit 1 }
+          $exe = Get-ChildItem -Recurse "$env:ProgramFiles\Griha Hub Server" -Filter "Griha Hub Server.exe" | Select-Object -First 1
+          # SF-033: the installer opened the server to the local network on every profile (TCP and UDP, LocalSubnet only).
+          $rules = @(Get-NetFirewallRule -DisplayName "Griha Hub*" -ErrorAction SilentlyContinue)
+          if ($rules.Count -ne 2) { Write-Error "Expected two firewall rules (TCP and UDP), found $($rules.Count)"; exit 1 }
+          foreach ($r in $rules) {
+            $addr = ($r | Get-NetFirewallAddressFilter).RemoteAddress
+            $port = $r | Get-NetFirewallPortFilter
+            if ($r.Direction -ne 'Inbound' -or $r.Action -ne 'Allow' -or $r.Profile -ne 'Any' -or "$addr" -ne 'LocalSubnet') { Write-Error "Firewall rule $($r.DisplayName) is wrong: $($r.Direction) $($r.Action) $($r.Profile) $addr"; exit 1 }
+          }
+          if (@($rules | Get-NetFirewallPortFilter | ForEach-Object { $_.Protocol } | Sort-Object) -join ',' -ne 'TCP,UDP') { Write-Error "The rules are not one TCP and one UDP"; exit 1 }
+          # The bundled FFmpeg (LGPL) is installed and runs.
+          $ff = Get-ChildItem -Recurse "$env:ProgramFiles\Griha Hub Server" -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ff) { Write-Error "The bundled ffmpeg.exe is missing"; exit 1 }
+          $version = & $ff.FullName -hide_banner -version
+          $code = $LASTEXITCODE
+          $version | Select-Object -First 1
+          if ($code -ne 0) { Write-Error "The bundled ffmpeg.exe does not run"; exit 1 }
+          $app = Start-Process $exe.FullName -ArgumentList "--headless --bind 127.0.0.1 --port 8742 --data `"$env:RUNNER_TEMP\sfdata`"" -PassThru
+          # Plain HTTP answers on this computer only (--port + 1); --port itself speaks TLS.
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8743/api/v1/info; $ok = $r.setupNeeded } catch {}
+          }
+          $tls = $false
+          try { $tls = (Invoke-RestMethod -SkipCertificateCheck https://127.0.0.1:8742/api/v1/info).serverId -match '^[0-9a-f]{64}$' } catch {}
+          $plain = $false
+          try { Invoke-RestMethod http://127.0.0.1:8742/api/v1/info | Out-Null; $plain = $true } catch {}
+          Stop-Process -Id $app.Id -Force
+          if (-not $ok) { Write-Error "The installed server did not answer"; exit 1 }
+          if (-not $tls) { Write-Error "The installed server did not answer over TLS"; exit 1 }
+          if ($plain) { Write-Error "The network port answered plain HTTP"; exit 1 }
+          # The whole app as a start at login runs it: tray icon, no window. It turns start at login on.
+          $app = Start-Process $exe.FullName -ArgumentList "--background --bind 127.0.0.1 --port 8744 --data `"$env:RUNNER_TEMP\sfdata2`"" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8745/api/v1/info; $ok = $r.setupNeeded } catch {}
+          }
+          # The app writes the Run value just after its server starts answering: give it a moment.
+          $login = $false
+          for ($i = 0; $i -lt 20 -and -not $login; $i++) {
+            reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "KS StreamFlix" *> $null
+            $login = $LASTEXITCODE -eq 0
+            if (-not $login) { Start-Sleep -Seconds 1 }
+          }
+          Stop-Process -Id $app.Id -Force
+          reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "KS StreamFlix" /f
+          if (-not $ok) { Write-Error "The app in the background did not answer"; exit 1 }
+          if (-not $login) { Write-Error "Start at login was not turned on"; exit 1 }
+          # SF-061: the uninstall prints the installer log's explanation when it fails (it used to stop with a bare exit 1).
+          & ./scripts/msi-roundtrip.ps1 -Msi $msi.FullName -UninstallOnly
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/**/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-dev-msi:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
+      - name: DEV .msi built (SF-061)
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: |
+          KS_BASH="$(cygpath -w "$BASH")" node ks-utility/typescript/tools/gradle-retry.mjs --label windows-dev-msi --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon -PksVariant=dev :desktop:windows:packageMsi
+          echo "DEV_MSI=$(find desktop/windows/build/compose/binaries/main/msi -name '*.msi' | head -1)" >> "$GITHUB_ENV"
+      - name: DEV .msi installs and uninstalls (SF-061)
+        shell: pwsh
+        run: |
+          if (-not $env:DEV_MSI) { Write-Error "The DEV .msi was not built"; exit 1 }
+          & ./scripts/msi-roundtrip.ps1 -Msi (Resolve-Path $env:DEV_MSI).Path
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: msi-roundtrip-logs
+          path: ${{ runner.temp }}/msi-roundtrip/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-dev-msi-unsigned
+          compression-level: 0
+          path: desktop/windows/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    # Only when asked for: no push or pull request waits for a Mac runner (SF-105).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('gradle/bundled-ffmpeg.gradle.kts') }}
+      - name: The .dmg and its size
+        env:
+          STREAMFLIX_FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: node ks-utility/typescript/tools/gradle-retry.mjs --label macos --log-dir "$RUNNER_TEMP/ks-retry" -- ./gradlew --no-daemon :desktop:mac:test :desktop:mac:packageReleaseDmg installerSizeReport
+      - name: Start the packaged server
+        run: |
+          app="$(find desktop/mac/build/compose/binaries -maxdepth 4 -name '*.app' | head -1)"
+          # The bundled FFmpeg (LGPL) is in the app, executable, and runs.
+          version="$("$app/Contents/app/resources/ffmpeg/ffmpeg" -hide_banner -version)"
+          echo "${version%%$'\n'*}"
+          "$app/Contents/MacOS/Griha Hub Server" --headless --bind 127.0.0.1 --port 8742 --data "$RUNNER_TEMP/sfdata" &
+          pid=$!
+          # Plain HTTP answers on this computer only (--port + 1); --port itself speaks TLS.
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8743/api/v1/info && break; sleep 1; done
+          curl -sf http://127.0.0.1:8743/api/v1/info | grep -q '"setupNeeded":true'
+          curl -skf https://127.0.0.1:8742/api/v1/info | grep -q '"serverId":"[0-9a-f]\{64\}"'
+          if curl -sf http://127.0.0.1:8742/api/v1/info; then echo "The network port answered plain HTTP"; exit 1; fi
+          kill $pid
+          # The whole app as a start at login runs it: menu-bar item, no window. It turns start at login on.
+          "$app/Contents/MacOS/Griha Hub Server" --background --bind 127.0.0.1 --port 8744 --data "$RUNNER_TEMP/sfdata2" &
+          pid=$!
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8745/api/v1/info && break; sleep 1; done
+          curl -sf http://127.0.0.1:8745/api/v1/info | grep -q '"setupNeeded":true'
+          plutil -lint ~/Library/LaunchAgents/com.ks.streamflix.plist
+          kill $pid
+          rm -f ~/Library/LaunchAgents/com.ks.streamflix.plist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-unsigned
+          compression-level: 0
+          path: desktop/mac/build/compose/binaries/**/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [linux-tests, linux-lint-apks, windows, windows-dev-msi, macos]
+    steps:
+      - name: Check all required jobs succeeded
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RES_LINUX_TESTS: ${{ needs.linux-tests.result }}
+          RES_LINUX_LINT_APKS: ${{ needs.linux-lint-apks.result }}
+          RES_WINDOWS: ${{ needs.windows.result }}
+          RES_WINDOWS_DEV_MSI: ${{ needs.windows-dev-msi.result }}
+          RES_MACOS: ${{ needs.macos.result }}
+        run: |
+          # ci-pass script: begin
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "linux-tests:${RES_LINUX_TESTS}" \
+            "linux-lint-apks:${RES_LINUX_LINT_APKS}" \
+            "windows:${RES_WINDOWS}" \
+            "windows-dev-msi:${RES_WINDOWS_DEV_MSI}"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "${res}" != "success" ]; then
+              echo "REQUIRED job '${name}' finished with result '${res}' (expected 'success')" >&2
+              failed=1
+            fi
+          done
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${RES_MACOS}" != "success" ]; then
+              echo "REQUIRED job 'macos' on workflow_dispatch finished with result '${RES_MACOS}' (expected 'success')" >&2
+              failed=1
+            fi
+          else
+            if [ "${RES_MACOS}" != "success" ] && [ "${RES_MACOS}" != "skipped" ]; then
+              echo "OPTIONAL job 'macos' finished with result '${RES_MACOS}' (expected 'success' or 'skipped')" >&2
+              failed=1
+            fi
+          fi
+          exit "${failed}"
+          # ci-pass script: end

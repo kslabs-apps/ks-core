@@ -51,7 +51,8 @@ impl Trust {
 pub enum Why {
     /// Windows shows its own installer.
     NotMac,
-    /// The release has no signature (made before signing).
+    /// No longer happens: an update without a signature is refused ([`Refusal::Signature`]).
+    /// Kept so that apps which name it still build.
     NotSigned,
     /// A DEV build never updates itself.
     DevBuild,
@@ -158,7 +159,8 @@ fn precheck(
     exe: Option<&Path>,
     writable: &dyn Fn(&Path) -> bool,
 ) -> Result<Precheck, InstallError> {
-    let Some(sig) = sig else { return Ok(Precheck::Hand(Why::NotSigned)) };
+    // An unsigned update is never handed on: nothing shows that the release workflow made it.
+    let Some(sig) = sig else { return Err(InstallError::Refused(Refusal::Signature)) };
     let keys: Vec<&str> = trust.public_keys.iter().map(String::as_str).collect();
     if signature::check(sums, sig, &keys) != Check::Valid {
         return Err(InstallError::Refused(Refusal::Signature));
@@ -384,7 +386,8 @@ pub struct Context<'a> {
 
 /// Installs the downloaded `file` and opens the app again, after checking it against the
 /// release's own signature: `sums` is the release's `SHA256SUMS` as downloaded and `signature`
-/// the text of `SHA256SUMS.sig`, or `None` when the release has none. `file` must keep its name
+/// the text of `SHA256SUMS.sig`, or `None` when the release has none (refused with
+/// [`Refusal::Signature`]). `file` must keep its name
 /// from the release. `app_name` is the app's name as people see it (for the quarantine mark when
 /// the file is handed to the system).
 ///
@@ -404,9 +407,26 @@ pub fn install(file: &Path, app_name: &str, sums: &[u8], signature: Option<&str>
 /// [`Refusal::PreviouslyFailed`] and nothing is changed; with it the record is cleared first. A
 /// different file (a fixed build has another checksum) is never refused for this.
 pub fn install_retrying(file: &Path, app_name: &str, sums: &[u8], signature: Option<&str>, trust: &Trust, retry_failed: bool) -> Result<Installation, InstallError> {
+    install_before_swap(file, app_name, sums, signature, trust, retry_failed, &|_| {})
+}
+
+/// [`install_retrying`], and `before_swap` is called with the new app, which lies beside the running
+/// one, directly before the swap script starts: the release's signature, the checksum, the bundle id,
+/// the version and the quarantine mark have been checked by then. Only for an in-place install on a
+/// Mac; never when the update is refused or handed to the system. What it does is the app's matter:
+/// it cannot stop the update, which waits until it returns, so it has to end by itself.
+pub fn install_before_swap(
+    file: &Path,
+    app_name: &str,
+    sums: &[u8],
+    signature: Option<&str>,
+    trust: &Trust,
+    retry_failed: bool,
+    before_swap: &dyn Fn(&Path),
+) -> Result<Installation, InstallError> {
     let start = |c: &[String]| spawn_detached(c);
     let ctx = Context { os: std::env::consts::OS, exe: std::env::current_exe().ok(), pid: std::process::id(), start: &start };
-    install_with_options(file, app_name, sums, signature, trust, &ctx, &Options { retry_failed, ..Options::default() })
+    install_steps(file, app_name, sums, signature, trust, &ctx, &Options { retry_failed, ..Options::default() }, before_swap)
 }
 
 /// What [`install_with_options`] takes besides the running program.
@@ -442,6 +462,20 @@ pub fn install_with_options(
     trust: &Trust,
     ctx: &Context<'_>,
     options: &Options,
+) -> Result<Installation, InstallError> {
+    install_steps(file, app_name, sums, signature, trust, ctx, options, &|_| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_steps(
+    file: &Path,
+    app_name: &str,
+    sums: &[u8],
+    signature: Option<&str>,
+    trust: &Trust,
+    ctx: &Context<'_>,
+    options: &Options,
+    before_swap: &dyn Fn(&Path),
 ) -> Result<Installation, InstallError> {
     let hand = |why: Why| -> Result<Installation, InstallError> {
         if ctx.os == "windows" {
@@ -501,6 +535,7 @@ pub fn install_with_options(
     confirm::write_state(&app, &nonce, &new_version)?;
     let script = std::env::temp_dir().join(format!("ks-update-{}.sh", unique()));
     std::fs::write(&script, SWAP_SCRIPT)?;
+    before_swap(&new);
     (ctx.start)(&swap_command(&script, ctx.pid, &app, &new, &old, &state, &nonce, &new_version, &sha256, &failed, options.grace_seconds, options.ceiling_seconds))?;
     Ok(Installation::Installing)
 }

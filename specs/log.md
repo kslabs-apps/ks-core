@@ -1,3 +1,19 @@
+# 2026-12-27
+* **Update**: [Releases built on our own computers](own-build.md) (0.38.0): Gradle apps with submodules, a Gradle home of their own, and one named first signed Mac version.
+* **Update**: [Shared player](playback-ui.md) (0.38.0): the position redraws only the seek bar and the time labels.
+* **Update**: [GitHub settings of the apps](app-settings.md) (untagged): Kavach Vault and Sushma TV are in solo mode too, so no release of any app waits for a click at GitHub.
+
+# 2026-12-26
+* **Update**: [Releases built on our own computers](own-build.md) (untagged), after a review: the draft is addressed by its number and compared again before and after publishing, the tag must be on the checked commit, paths in `release-build.json` are plain, and the build folder on the PC is removed without following a link. [GitHub settings](app-settings.md): `--apply` only by the owner at a terminal. [App lock for Android](applock-android.md#forgot-pin): switched off is off once it is saved.
+* **Update**: [Issues](issues.md) (untagged): fixed `KU-085` (a stream opened over a playing one lost its time limit on the desktop).
+* **Update**: [App updates](app-update.md) (untagged): a desktop update without `SHA256SUMS.sig` is refused by `DesktopInstaller.install` and Rust `app_update::install`, instead of being handed to the system.
+* **Update**: [App lock for Android](applock-android.md#forgot-pin) (untagged): "Forgot PIN?" through the phone's own lock, Android 11 and later (`PhoneLockRecovery`, `askPhoneLock`, `phoneLock`). No new dependency.
+* **Update**: [App updates](app-update.md) (untagged): Rust `install_before_swap`, a step of the app's own between the checks and the swap on a Mac.
+* **Add**: [Releases built on our own computers](own-build.md) (D111, D112, untagged): `release-build.mjs`, moved here from one app and driven by a file of each app.
+* **Update**: [Release workflow](release-workflow.md) (untagged): "Tell the site" runs whenever the release is public, says plainly what to run by hand when it did not get through, and a production rehearsal tries it and the checks after publishing. [Issues](issues.md): fixed `KU-083` and `KU-084`.
+* **Add**: [GitHub settings of the apps](app-settings.md) (untagged): one list, `shared/app-settings.json`, and `app-settings.mjs`, which compares every app with it. [ks-suite-check](suite-check.md): the rule `ci-pass`.
+* **Update**: [ks-suite-check](suite-check.md) (untagged): in solo mode a workflow that waits for a person is refused.
+
 # 2026-12-22
 * **Add**: [Self-hosted release runners](self-hosted-runners.md) (D78, untagged): documented the `KS_RELEASE_RUNNERS` 2-track hybrid toggle, `windows-runner` input, and `pull_request` / `pull_request_target` guards in `kotlin-app-release.yml`, plus inspection status of the Tauri reusable release workflows.
 * **Update**: [ks-sync](sync.md) (D73 Option A, untagged): implemented `rust/ks-sync` (separate crate, leaving zero-dependency `rust/Cargo.toml` untouched) reusing Karya Code's reviewed J-PAKE (`ks-sync jpake 1`) and RFC 7250 raw Ed25519 TLS 1.3 with `curve25519-dalek =4.1.3` (`serial` guard on `x86_64`, `RUSTSEC-2026-0620`), `ring =0.17.14`, `rustls =0.23.46`, `rustls-webpki =0.103.17`, and `zeroize 1.9`, plus coarse-grained C ABI and hand-written JNI bridge (`KsSyncNative.kt`, zero `jni` crate).

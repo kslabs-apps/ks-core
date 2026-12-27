@@ -138,6 +138,37 @@ fn the_new_app_is_put_beside_the_running_one_and_swapped_in_after_it_quits() {
     assert!(!Path::new(&command[1]).exists());
 }
 
+/// The app's own step sees the whole, checked new app, once, after everything was written and before the swap starts.
+#[test]
+fn the_step_before_the_swap_gets_the_checked_app_and_only_then() {
+    let folder = Folder::new();
+    let Some((installed, dmg, trust, sums, signature)) = setup(&folder, "1.0.0", "1.1.0", ID) else { return println!("Skipped: no node") };
+    let order = RefCell::new(Vec::<String>::new());
+    let start = |c: &[String]| -> io::Result<()> {
+        order.borrow_mut().push(format!("swap {}", c[4]));
+        Ok(())
+    };
+    let step = |new: &Path| {
+        assert_eq!(bundle_info(new), Some(BundleInfo { id: ID.into(), version: "1.1.0".into() }));
+        assert!(!quarantine_remains(new) && confirm::read_state(&installed).is_some());
+        order.borrow_mut().push(format!("step {}", new.display()));
+    };
+    let ctx = Context { os: "macos", exe: Some(installed.join("Contents/MacOS/Player")), pid: gone_pid(), start: &start };
+    let options = options(&folder, false);
+    let run = |sums: &[u8], signature: &str, os| install_steps(&dmg, "Player", sums, Some(signature), &trust, &Context { os, exe: ctx.exe.clone(), ..ctx }, &options, &step);
+    // Another list than the signed one, and a file that is not the one in the list.
+    assert!(matches!(run(b"changed", &signature, "macos"), Err(InstallError::Refused(Refusal::Signature))));
+    let other = Folder::new();
+    let wrong = format!("{}  {}\n", "0".repeat(64), dmg.file_name().unwrap().to_string_lossy()).into_bytes();
+    let (public, signed_wrong) = sign(&other, &wrong).unwrap();
+    let wrong_trust = Trust { public_keys: vec![public], ..trust.clone() };
+    assert!(matches!(install_steps(&dmg, "Player", &wrong, Some(&signed_wrong), &wrong_trust, &ctx, &options, &step), Err(InstallError::Refused(Refusal::Checksum))));
+    assert!(order.borrow().is_empty(), "not for a refused update");
+    assert_eq!(run(&sums, &signature, "macos").unwrap(), Installation::Installing);
+    let new = staging_paths(&installed).0;
+    assert_eq!(*order.borrow(), [format!("step {}", new.display()), format!("swap {}", new.display())]);
+}
+
 #[test]
 fn the_old_app_comes_back_when_the_new_one_cannot_be_opened() {
     let folder = Folder::new();

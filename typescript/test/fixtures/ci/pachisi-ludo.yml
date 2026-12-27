@@ -1,0 +1,66 @@
+name: CI
+
+# Checks every push to main, every pull request, and a manual run (Actions > CI > Run workflow).
+# Pachisi Ludo is an Android phone app only, so there is no macOS or Windows job; the suite rule
+# "macOS jobs only by hand" has nothing to run here.
+#   linux   language files, ks-suite-check, lint, unit tests of the rules and of the app, the
+#           no-permission check of every variant, and the minified DEV build
+#   ci-pass runs last and succeeds only when linux succeeded: the one check that main can require
+# The runner image has an explicit version (never -latest) and actions are pinned by full SHA.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["specs/**", "**/*.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Language files and suite checks
+        run: |
+          node ks-utility/typescript/tools/lang.mjs check mobile/android/src/main/lang
+          node ks-utility/typescript/tools/suite-check.mjs . --rehearsal
+      - name: Tests, lint, no-permission check and the minified DEV build
+        run: ./gradlew --no-daemon --console=plain check :mobile:android:assembleRelease -PksVariant=dev
+
+  # Runs last and always: a skipped ci-pass would count as passed at GitHub.
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [linux]
+    steps:
+      - name: Every other job succeeded
+        env:
+          LINUX: ${{ needs.linux.result }}
+        run: |
+          # ci-pass script: begin
+          echo "linux: $LINUX"
+          [ "$LINUX" = success ] ||
+            { echo "::error::a job of this run did not succeed"; exit 1; }
+          # ci-pass script: end
