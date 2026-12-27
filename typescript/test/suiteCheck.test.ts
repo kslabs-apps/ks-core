@@ -235,7 +235,7 @@ test("a Tauri app may pin a commit of ks-utility in a DEV build only", () => {
 
 test("an app depends on ks-utility's published modules only, and on no other app", () => {
   const root = goodApp();
-  write(root, "gradle/libs.versions.toml", '[libraries]\na = { module = "com.ks:utility" }\nb = { module = "com.ks:utility-app-update" }\nc = { module = "com.ks:utility-lang" }\nd = { module = "com.ks:playback-engine" }\ne = { module = "com.ks:utility-applock-android" }\n');
+  write(root, "gradle/libs.versions.toml", '[libraries]\na = { module = "com.ks:utility" }\nb = { module = "com.ks:utility-app-update" }\nc = { module = "com.ks:utility-lang" }\nd = { module = "com.ks:playback-engine" }\ne = { module = "com.ks:utility-applock-android" }\nf = { module = "com.ks:utility-sync" }\n');
   write(root, ".gitmodules", '[submodule "ks-utility"]\n\tpath = ks-utility\n\turl = https://github.com/kslabs-apps/ks-utility.git\n');
   assert.deepEqual(check(root), []);
   write(root, "shared/build.gradle.kts", 'dependencies { implementation("com.ks:utility-json") }\n');
