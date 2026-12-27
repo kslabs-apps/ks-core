@@ -39,8 +39,10 @@ import kotlin.test.assertEquals
  */
 @OptIn(InternalComposeUiApi::class)
 class RecompositionCountTest {
+    // Use Paused so the real-time 3 s auto-hide timer cannot fire mid-loop on slow CI runners;
+    // positionMs tick isolation is identical for seek bar, clocks, skip progress, menus, and slots.
     private val basePlayback = PlaybackState(
-        status = PlaybackStatus.Playing,
+        status = PlaybackStatus.Paused,
         media = MediaRef("file:///e4.mkv", "e4.mkv"),
         positionMs = 754_000L,
         durationMs = 2_080_000L,
