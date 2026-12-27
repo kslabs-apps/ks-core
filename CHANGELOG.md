@@ -4,8 +4,17 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-27
+
+### Added
+
+- **Mac and Windows packages on our own computers for Kotlin (Gradle) apps too:** `release-build.json` may set `submodules` (pinned Git submodules come along), `gradle.isolatedHome` (a Gradle home of its own, never `~/.gradle`) and `cargo.cleanOwn: false`, and may name a `.app` inside the build folder. Tauri and Cargo apps build as before ([own-build.md](specs/own-build.md)).
+- **`mac.firstSigned`:** allows one named version to follow an older Mac app that had no certificate yet. It never replaces a real certificate, and only the named version pair passes.
+- **`kotlin-app-release.yml` installs Rust's Android targets** when the app's own Gradle files name them.
+
 ### Changed
 
+- **A lighter player while a film plays:** the time no longer redraws the whole player 4 to 5 times a second, only the seek bar and, once a second, the time labels. Buttons, open menus and the app's own parts stay untouched. The app's own parts (`PlayerSlots`) get `positionMs` = 0 in the state; the position is for the player's seek bar and labels only.
 - **No app waits for a click at GitHub any more:** Kavach Vault and Sushma TV are in solo mode in `shared/app-settings.json`, like the other nine ([app-settings.md](specs/app-settings.md)).
 
 ## [0.37.0] - 2026-12-26
