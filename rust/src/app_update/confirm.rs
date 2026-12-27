@@ -19,6 +19,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::app_update::json::Json;
@@ -171,8 +172,13 @@ pub fn new_nonce() -> String {
     let mut bytes = [0u8; 16];
     let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
     if read.is_err() {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        bytes.copy_from_slice(&(nanos ^ (u128::from(std::process::id()) << 64)).to_be_bytes());
+        let hi = (u64::from(std::process::id()) << 32) ^ seq;
+        let lo = nanos as u64;
+        bytes[..8].copy_from_slice(&hi.to_be_bytes());
+        bytes[8..].copy_from_slice(&lo.to_be_bytes());
     }
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

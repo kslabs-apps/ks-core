@@ -74,6 +74,7 @@ pub fn windows_relaunch_script(installer: &Path, app: Option<&Path>, pid: u32) -
     )
 }
 
+#[cfg_attr(not(feature = "signed-update"), allow(dead_code))]
 pub(crate) fn windows_relaunch_script_with_failed(
     installer: &Path,
     app: Option<&Path>,
@@ -135,6 +136,7 @@ pub fn windows_relaunch_command(installer: &Path, app: Option<&Path>, pid: u32) 
     ]
 }
 
+#[cfg_attr(not(feature = "signed-update"), allow(dead_code))]
 pub(crate) fn windows_relaunch_command_with_failed(
     installer: &Path,
     app: Option<&Path>,
