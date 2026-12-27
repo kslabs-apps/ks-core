@@ -112,6 +112,7 @@ class VlcPlayerEngine private constructor(
     private var wantedSpeed = 1f
     @Volatile private var wantedSubtitleDelayMs = 0L
     @Volatile private var wantedAudioDelayMs = 0L
+    @Volatile private var lastSnapshotFailure: String? = null
     @Volatile private var videoEffects: AudioChain? = null
     @Volatile private var musicEffects: AudioChain? = null
     @Volatile private var comparing = false
@@ -725,12 +726,49 @@ class VlcPlayerEngine private constructor(
     }
 
     override fun takeSnapshot(filePath: String): Boolean {
-        if (lib == null || filePath.isBlank()) return false
+        val l = lib
+        if (l == null) {
+            lastSnapshotFailure = "Video engine unavailable"
+            return false
+        }
+        if (filePath.isBlank()) {
+            lastSnapshotFailure = "Empty snapshot path"
+            return false
+        }
         val target = File(filePath)
-        target.parentFile?.mkdirs()
-        call { mp -> libvlc_video_take_snapshot(mp, 0, target.absolutePath, 0, 0) }
-        return true
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            lastSnapshotFailure = "Could not create folder ${parent.absolutePath}"
+            return false
+        }
+        val done = java.util.concurrent.CompletableFuture<Result<Unit>>()
+        stayAwake()
+        scope.launch {
+            val mp = player
+            if (mp == null) {
+                done.complete(Result.failure(IllegalStateException("Player is not ready")))
+                return@launch
+            }
+            val code = runCatching { l.libvlc_video_take_snapshot(mp, 0, target.absolutePath, 0, 0) }
+            when {
+                code.isFailure -> done.complete(Result.failure(code.exceptionOrNull()!!))
+                code.getOrNull() != 0 -> done.complete(Result.failure(IllegalStateException("libVLC returned ${code.getOrNull()}")))
+                !target.isFile || target.length() <= 0L -> done.complete(Result.failure(IllegalStateException("Snapshot file was not created or is empty")))
+                else -> done.complete(Result.success(Unit))
+            }
+        }
+        val outcome = runCatching { done.get(5, TimeUnit.SECONDS) }
+            .getOrElse { Result.failure(it) }
+        return if (outcome.isSuccess) {
+            lastSnapshotFailure = null
+            true
+        } else {
+            lastSnapshotFailure = outcome.exceptionOrNull()?.message ?: "Snapshot failed"
+            false
+        }
     }
+
+    override fun lastSnapshotError(): String? = lastSnapshotFailure
 
     override fun stop() {
         dropOpen()

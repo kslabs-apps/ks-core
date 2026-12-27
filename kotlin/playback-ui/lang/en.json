@@ -145,5 +145,6 @@
   "player.abSetB": "Repeat A–B: Set B",
   "player.abClear": "Clear A–B repeat",
   "player.savePicture": "Save picture",
+  "player.pictureInPicture": "Picture in picture",
   "player.keyExtra": "Frame: , / . · A–B: L · Save picture: T"
 }

@@ -140,8 +140,9 @@ class DesktopActionsReachableTest {
                 assertTrue(required in seen, "missing More action '$required' in $seen")
             }
             val pip = nodes.first {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Picture in picture") == true &&
-                    (it.config.getOrNull(SemanticsActions.OnClick) != null || it.parent?.config?.getOrNull(SemanticsActions.OnClick) != null)
+                val matches = it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Picture in picture") == true ||
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Picture in picture" } == true
+                matches && (it.config.getOrNull(SemanticsActions.OnClick) != null || it.parent?.config?.getOrNull(SemanticsActions.OnClick) != null)
             }
             val click = pip.config.getOrNull(SemanticsActions.OnClick) ?: pip.parent!!.config.getOrNull(SemanticsActions.OnClick)!!
             click.action?.invoke()
@@ -152,6 +153,9 @@ class DesktopActionsReachableTest {
     @Test fun fillAndFullScreenIconsAreDistinctAndDesktopHudCoversD6() {
         assertNotEquals(PlayerIcons.FillScreen.root, PlayerIcons.FullScreen.root, "FillScreen and FullScreen must have distinct paths")
         assertNotEquals(PlayerIcons.FitScreen.root, PlayerIcons.ExitFullScreen.root, "FitScreen and ExitFullScreen must have distinct paths")
+        assertNotEquals(PlayerIcons.FrameBack.root, PlayerIcons.Previous.root, "FrameBack must have its own icon")
+        assertNotEquals(PlayerIcons.FrameForward.root, PlayerIcons.Next.root, "FrameForward must have its own icon")
+        assertNotEquals(PlayerIcons.AbRepeat.root, PlayerIcons.Back10.root, "AbRepeat must have its own icon")
 
         assertEquals(GestureHint.Volume(85), desktopHudHint(PlayerAction.VolumeUp, playing.copy(volume = 80)))
         assertEquals(GestureHint.Volume(75), desktopHudHint(PlayerAction.VolumeDown, playing.copy(volume = 80)))

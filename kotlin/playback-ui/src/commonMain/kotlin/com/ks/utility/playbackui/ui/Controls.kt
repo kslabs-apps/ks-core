@@ -543,10 +543,10 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
     DisposableEffect(Unit) { onDispose { onBarHover(false) } }
 
     Box(Modifier.fillMaxSize()) {
-        // Soft top shade only behind the file name so the rest of the picture stays bright.
+        // Soft top shade + subtle title shadow so white text stays crisp even over pure white frames.
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp)
-                .background(Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent)))
+                .background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent)))
                 .padding(start = 80.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -562,6 +562,13 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
                 Modifier.weight(1f).probe("title"),
                 color = Color.White,
                 fontSize = 14.text,
+                style = androidx.compose.ui.text.TextStyle(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color(0xD9000000),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 6f,
+                    ),
+                ),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -600,7 +607,27 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(Modifier.probe("volume")) {
+                val latestVolume by androidx.compose.runtime.rememberUpdatedState(playback.volume)
+                val latestMuted by androidx.compose.runtime.rememberUpdatedState(playback.muted)
+                Box(
+                    Modifier.probe("volume").pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Scroll && config.volumeControls) {
+                                    val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (dy != 0f) {
+                                        val delta = if (dy < 0f) 5 else -5
+                                        val next = (latestVolume + delta).coerceIn(0, 100)
+                                        if (latestMuted && delta > 0) send(PlayerEvent.SetMuted(false))
+                                        send(PlayerEvent.SetVolume(next))
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
                     if (config.volumeControls) {
                         val volLabel = stringResource(Res.string.player_volume)
                         DesktopTip("$volLabel (↑/↓ · M)") {
@@ -812,10 +839,10 @@ private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
         }
     }
     if (config.frameStepControls && picture) {
-        MoreMenuRow(PlayerIcons.Previous, stringResource(Res.string.player_frame_back), trailing = ",") {
+        MoreMenuRow(PlayerIcons.FrameBack, stringResource(Res.string.player_frame_back), trailing = ",") {
             close(); send(PlayerEvent.StepFrameBack)
         }
-        MoreMenuRow(PlayerIcons.Next, stringResource(Res.string.player_frame_forward), trailing = ".") {
+        MoreMenuRow(PlayerIcons.FrameForward, stringResource(Res.string.player_frame_forward), trailing = ".") {
             close(); send(PlayerEvent.StepFrameForward)
         }
     }
@@ -825,7 +852,7 @@ private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
         ab.endMs == null -> stringResource(Res.string.player_ab_set_b)
         else -> stringResource(Res.string.player_ab_clear)
     }
-    MoreMenuRow(PlayerIcons.Back10, abLabel, trailing = "L") {
+    MoreMenuRow(PlayerIcons.AbRepeat, abLabel, trailing = "L") {
         close(); send(PlayerEvent.CycleAbRepeat)
     }
     if (config.snapshotControls && picture) {
@@ -833,14 +860,15 @@ private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
             close(); send(PlayerEvent.SaveSnapshot)
         }
     }
-    // Host-supplied controls (e.g. JaiPlayer Picture-in-Picture) stay reachable inside More.
+    // Host-supplied controls (e.g. Picture in picture, Keep on top) stack vertically as labeled rows inside More.
     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.14f))
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).probe("extras"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        slots.extras(this, state)
+    androidx.compose.runtime.CompositionLocalProvider(LocalInMoreMenu provides true) {
+        FlowRow(
+            Modifier.fillMaxWidth().probe("extras"),
+            maxItemsInEachRow = 1,
+        ) {
+            slots.extras(this, state)
+        }
     }
 }
 

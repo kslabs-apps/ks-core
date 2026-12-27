@@ -45,6 +45,9 @@ import com.ks.utility.playbackui.SongDetails
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.player.PlayerAction
+import com.ks.utility.playbackui.resources.Res
+import com.ks.utility.playbackui.resources.player_picture_in_picture
+import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -1093,7 +1096,13 @@ class ScreenTest {
                         shown, {}, PlayerConfig(PlayerFormFactor.Desktop, reduceMotion = true, fullScreenButton = true, episodeMenu = true),
                         PlayerSlots(
                             video = { m, _ -> Box(m.background(bg)) },
-                            extras = { PlayerControlButton(PlayerIcons.PictureInPicture, "Picture in picture", {}) },
+                            extras = {
+                                PlayerControlButton(
+                                    PlayerIcons.PictureInPicture,
+                                    stringResource(Res.string.player_picture_in_picture),
+                                    {},
+                                )
+                            },
                         ),
                         Modifier.fillMaxSize(), initialMoreOpen = moreOpen, initialVolumeOpen = volumeOpen,
                     )

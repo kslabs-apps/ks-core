@@ -187,6 +187,30 @@ internal object PlayerIcons {
         moveTo(3.5f, 6f); lineTo(9.5f, 6f); lineTo(11.5f, 8f); lineTo(20.5f, 8f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
     })
 
+    /** Frame step back: a frame bar plus a stepped left arrowhead (distinct from Previous). */
+    val FrameBack = icon("frameback", stroked = {
+        moveTo(4f, 5f); lineTo(4f, 19f)
+        moveTo(20f, 5f); lineTo(20f, 19f)
+        moveTo(11f, 8f); lineTo(7f, 12f); lineTo(11f, 16f)
+        moveTo(16f, 8f); lineTo(12f, 12f); lineTo(16f, 16f)
+    })
+
+    /** Frame step forward: a stepped right arrowhead plus a frame bar (distinct from Next). */
+    val FrameForward = icon("frameforward", stroked = {
+        moveTo(4f, 5f); lineTo(4f, 19f)
+        moveTo(20f, 5f); lineTo(20f, 19f)
+        moveTo(8f, 8f); lineTo(12f, 12f); lineTo(8f, 16f)
+        moveTo(13f, 8f); lineTo(17f, 12f); lineTo(13f, 16f)
+    })
+
+    /** A–B repeat: opposing horizontal loop arrows (distinct from 10 s seek). */
+    val AbRepeat = icon("abrepeat", stroked = {
+        moveTo(4f, 10f); lineTo(4f, 7f); lineTo(18f, 7f)
+        moveTo(15f, 4.5f); lineTo(18.5f, 7f); lineTo(15f, 9.5f)
+        moveTo(20f, 14f); lineTo(20f, 17f); lineTo(6f, 17f)
+        moveTo(9f, 14.5f); lineTo(5.5f, 17f); lineTo(9f, 19.5f)
+    })
+
     private fun PathBuilder.addCircle(cx: Float, cy: Float, r: Float) {
         moveTo(cx - r, cy)
         arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = cx + r, y1 = cy)
