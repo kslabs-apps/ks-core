@@ -7,7 +7,22 @@ import { dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
-import { macUpdateProblems, updateDownloadProblems, suiteCheck, issueLedgerProblems, artifactProblems, PLATFORM_FOLDERS, soloProblems, soloWaitProblems } from "../tools/suite-check.mjs";
+import {
+  composeSharedUpdaterWarnings,
+  customInstallerWarnings,
+  githubApiUpdateWarnings,
+  macUpdateProblems,
+  splitOpenConnectionWarnings,
+  unsignedReleaseWorkflowWarnings,
+  updateDownloadProblems,
+  updateMigrationWarnings,
+  suiteCheck,
+  issueLedgerProblems,
+  artifactProblems,
+  PLATFORM_FOLDERS,
+  soloProblems,
+  soloWaitProblems,
+} from "../tools/suite-check.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const langTool = join(here, "../tools/lang.mjs");
@@ -454,4 +469,78 @@ test("in solo mode a workflow that waits for a person is refused, in any other m
   assert.deepEqual(solo("solo", () => ({ total_count: 2, environments: [] })), []);
   assert.deepEqual(solo("solo", () => answer([1]), ""), []);
   assert.equal(notes.length, 3, "what could not be read is said");
+});
+
+test("Section B/C warning rules close PR #58 gaps (api.github.com, split openConnection, custom installer/msiexec, Compose shared updater, unsigned workflows)", () => {
+  // 1. api.github.com / releasesApiUrl
+  const ghApi = githubApiUpdateWarnings([
+    { path: "shared/src/GitHubUpdater.kt", text: 'val url = "https://api.github.com/repos/kslabs-apps/app/releases"\n' },
+    { path: "shared/src/UpdateSource.kt", text: "val u = releasesApiUrl\n" },
+    { path: "shared/src/CommentOnly.kt", text: '// formerly api.github.com\n' },
+    { path: "shared/src/test/UpdaterTest.kt", text: 'val u = "https://api.github.com"\n' },
+  ]);
+  assert.equal(ghApi.length, 2, ghApi.join(" | "));
+  assert.match(ghApi[0], /api\.github\.com/);
+  assert.match(ghApi[1], /releasesApiUrl/);
+
+  // 2. split helper openConnection() without importing com.ks.utility.appupdate
+  const split = splitOpenConnectionWarnings([
+    { path: "shared/src/UpdateHttp.kt", text: "val c = URI(u).toURL().openConnection()\n" },
+    { path: "shared/src/Fetcher.kt", text: 'val u = "https://example.com/SHA256SUMS"\nval c = URI(u).toURL().openConnection()\n' },
+    { path: "shared/src/Imported.kt", text: "import com.ks.utility.appupdate.AppUpdate\nval c = url.openConnection()\n" }, // hard error elsewhere, not double-warned
+    { path: "shared/src/LanClient.kt", text: "val c = lanUrl.openConnection()\n" }, // unrelated non-update helper
+    { path: "shared/src/desktopTest/UpdateHttpTest.kt", text: "val c = url.openConnection()\n" },
+  ]);
+  assert.equal(split.length, 2, split.join(" | "));
+  assert.match(split[0], /UpdateHttp\.kt/);
+  assert.match(split[1], /Fetcher\.kt/);
+
+  // 3. custom installer or msiexec even when another file uses in-place install
+  const inst = customInstallerWarnings([
+    { path: "desktop/mac/InPlace.kt", text: "val i = DesktopUpdateInstall(id, version, dir, DesktopInstaller(name, quit))\n" },
+    { path: "desktop/mac/OldOpen.kt", text: "val i = DesktopInstaller(name, quit)\nfun go(f: File) = i.open(f)\n" },
+    { path: "desktop/windows/WinHelper.kt", text: 'ProcessBuilder("msiexec", "/i", file.path).start()\n' },
+    { path: "src/agni_popup_view.rs", text: "app_update::install::open(&dmg, NAME);\n" },
+    { path: "mobile/android/ApkInstall.kt", text: 'intent.setAction(Intent.ACTION_INSTALL_PACKAGE)\n' },
+    { path: "desktop/mac/Comment.kt", text: "// msiexec /i foo.msi\n" },
+  ]);
+  assert.equal(inst.length, 4, inst.join(" | "));
+  assert.ok(inst.some((w: string) => /OldOpen\.kt/.test(w) && /opens an installer directly/.test(w)));
+  assert.ok(inst.some((w: string) => /WinHelper\.kt/.test(w) && /msiexec/.test(w)));
+  assert.ok(inst.some((w: string) => /agni_popup_view\.rs/.test(w) && /opens an installer directly/.test(w)));
+  assert.ok(inst.some((w: string) => /ApkInstall\.kt/.test(w) && /custom Android package installer/.test(w)));
+
+  // 4. Compose app missing SharedAppUpdates or OfflineUpdatesSection
+  const composeSources = [{ path: "shared/src/App.kt", text: "import androidx.compose.runtime.Composable\n@Composable fun App() {}\n" }];
+  assert.equal(composeSharedUpdaterWarnings(composeSources).length, 1);
+  assert.deepEqual(composeSharedUpdaterWarnings([...composeSources, { path: "shared/src/Updates.kt", text: "val u = SharedAppUpdates()\n" }]), []);
+  assert.deepEqual(composeSharedUpdaterWarnings([...composeSources, { path: "shared/src/Updates.kt", text: "OfflineUpdatesSection()\n" }]), []);
+  assert.deepEqual(composeSharedUpdaterWarnings([{ path: "src/main.rs", text: "fn main() {}" }]), []);
+
+  // 5. unsigned release workflows
+  const wf = unsignedReleaseWorkflowWarnings([
+    { path: ".github/workflows/release.yml", text: "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release\n    with:\n      signed-updates: false\n" },
+    { path: ".github/workflows/custom.yml", text: "jobs:\n  r:\n    steps:\n      - run: gh release create v1.0.0 app.apk\n" },
+    { path: ".github/workflows/custom-signed.yml", text: "jobs:\n  r:\n    steps:\n      - run: node update-sign.mjs sign SHA256SUMS SHA256SUMS.sig\n      - run: gh release create v1.0.0 app.apk SHA256SUMS.sig\n" },
+    { path: ".github/workflows/good.yml", text: "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release\n" },
+  ]);
+  assert.equal(wf.length, 2, wf.join(" | "));
+  assert.match(wf[0], /signed-updates: false/);
+  assert.match(wf[1], /custom\.yml.*without signing SHA256SUMS\.sig/);
+
+  // Integration via updateMigrationWarnings: warns without failing suiteCheck
+  const root = goodApp();
+  write(root, "shared/src/GitHubUpdater.kt", 'val u = "https://api.github.com/repos/x/y/releases"\n');
+  write(root, "shared/src/UpdateHttp.kt", "val c = URI(u).toURL().openConnection()\n");
+  write(root, "shared/src/InPlace.kt", "val i = DesktopUpdateInstall(id, version, dir, DesktopInstaller(name, quit))\n");
+  write(root, "shared/src/LegacyOpen.kt", "val i = DesktopInstaller(name, quit)\nfun go(f: File) = i.open(f)\n");
+  write(root, "shared/src/App.kt", "import androidx.compose.runtime.Composable\n");
+  write(root, ".github/workflows/release.yml", "jobs:\n  r:\n    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release\n    with:\n      signed-updates: false\n");
+  assert.deepEqual(check(root), [], "warning-mode rules do not fail suiteCheck yet");
+  const warns = updateMigrationWarnings(root);
+  assert.ok(warns.some((w: string) => /api\.github\.com/.test(w)));
+  assert.ok(warns.some((w: string) => /UpdateHttp\.kt/.test(w)));
+  assert.ok(warns.some((w: string) => /LegacyOpen\.kt/.test(w)));
+  assert.ok(warns.some((w: string) => /SharedAppUpdates/.test(w)));
+  assert.ok(warns.some((w: string) => /signed-updates: false/.test(w)));
 });
