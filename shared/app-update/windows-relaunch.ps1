@@ -6,9 +6,11 @@
 #   $App       = the program to start again ('' to start nothing)
 # 1. Wait for the app to end, so no file the installer replaces is in use (at most 60 s).
 # 2. Run the installer visibly (msiexec /i for an .msi, its own window, nothing silent) and wait for it.
-# 3. Start the app again from the same path, only when the installer exited with 0 or 3010
-#    (done, a restart needed later). Any other code, 1602 (cancelled) among them, starts nothing.
+# 3. On success (0 or 3010), remove any previous failure marker; on cancel (1602) or failure,
+#    write failed-install.json with reason and exit code so the app can report it.
+# 4. Start the app again from the same path whether the installer succeeded, was cancelled, or failed.
 $ErrorActionPreference = 'Stop'
+if (-not (Get-Variable -Name Failed -ErrorAction SilentlyContinue)) { $Failed = '' }
 try {
     $running = [System.Diagnostics.Process]::GetProcessById([int]$AppPid)
     [void]$running.WaitForExit(60000)
@@ -30,7 +32,36 @@ try {
 } catch {
     $code = -1
 }
-if ($App -ne '' -and ($code -eq 0 -or $code -eq 3010)) {
+if ($Failed -eq '') {
+    $baseDir = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:TEMP) { $env:TEMP } else { '' }
+    if ($baseDir -ne '' -and $App -ne '') {
+        $appKey = [System.IO.Path]::GetFileNameWithoutExtension($App) -replace '[^A-Za-z0-9._-]', '_'
+        $Failed = [System.IO.Path]::Combine($baseDir, 'KS-Suite', 'updates', $appKey, 'failed-install.json')
+    }
+}
+if ($code -eq 0 -or $code -eq 3010) {
+    if ($Failed -ne '' -and (Test-Path -LiteralPath $Failed)) {
+        Remove-Item -LiteralPath $Failed -Force -ErrorAction SilentlyContinue
+    }
+} else {
+    $reason = if ($code -eq 1602) { 'cancelled' } else { 'failed' }
+    if ($Failed -ne '') {
+        $tmp = $Failed + '.' + $PID + '.tmp'
+        try {
+            $failDir = [System.IO.Path]::GetDirectoryName($Failed)
+            if ($failDir -ne '' -and -not (Test-Path -LiteralPath $failDir)) {
+                [void][System.IO.Directory]::CreateDirectory($failDir)
+            }
+            $at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $json = '{"reason":"' + $reason + '","code":' + $code + ',"at":"' + $at + '"}'
+            [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
+            Move-Item -LiteralPath $tmp -Destination $Failed -Force
+        } catch {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+if ($App -ne '') {
     $again = New-Object System.Diagnostics.ProcessStartInfo
     $again.FileName = $App
     $again.WorkingDirectory = [System.IO.Path]::GetDirectoryName($App)

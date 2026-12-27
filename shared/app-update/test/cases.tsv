@@ -6,9 +6,9 @@ a1_success_app_without_the_helper	full	-	gone	stay	shim	-	no	no	1.1.0	no	no	no	n
 a2_success_app_confirms	full	-	gone	adopt	shim	-	no	no	1.1.0	no	no	no	no	Player.app	5	-	2
 a3_success_real_open	fast	-	gone	stay	real	-	no	no	1.1.0	no	no	no	no	Player.app	5	-	2
 b1_open_fails_for_the_new_app	fast	-	gone	stay	shim	1.1.0	no	no	1.0.0	yes	yes	no	no	Player.app	5	-	2
-b2_new_app_cannot_be_moved_in	fast	mv:2:fail	gone	stay	shim	-	no	no	1.0.0	yes	no	no	no	Player.app	5	-	2
-b3_old_app_cannot_be_moved_aside	fast	mv:1:fail	gone	stay	shim	-	no	no	1.0.0	yes	no	no	no	Player.app	5	-	2
-b4_move_in_and_restore_both_fail	fast	mv:2:fail,mv:3:fail	gone	stay	shim	-	no	no	1.1.0	yes	no	no	no	.Player.app.previous Player.app	5	-	2
+b2_new_app_cannot_be_moved_in	fast	mv:2:fail	gone	stay	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app	5	-	2
+b3_old_app_cannot_be_moved_aside	fast	mv:1:fail	gone	stay	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app	5	-	2
+b4_move_in_and_restore_both_fail	fast	mv:2:fail,mv:4:fail	gone	stay	shim	-	no	no	1.1.0	yes	yes	no	no	.Player.app.previous Player.app	5	-	2
 b5_open_fails_for_both	fast	open:1:fail,open:2:fail	gone	stay	shim	-	no	no	1.0.0	yes	yes	no	no	Player.app	5	-	2
 b6_staging_fails_before_any_swap	full	-	gone	stay	shim	-	yes	no	1.0.0	yes	no	no	no	.Player.app.update Player.app	5	-	2
 b7_final_removal_of_the_old_app_fails	fast	rm:2:fail	gone	stay	shim	-	no	no	1.1.0	yes	no	no	no	.Player.app.previous Player.app	5	-	2
