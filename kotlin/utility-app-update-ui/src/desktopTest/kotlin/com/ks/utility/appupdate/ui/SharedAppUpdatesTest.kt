@@ -59,11 +59,15 @@ class SharedAppUpdatesTest {
     }
     private inner class System : UpdateInstall {
         var allowed = true
+        var foreground = true
         var failed: String? = null
+        var reason: String? = null
         val installed = mutableListOf<String>()
         val links = mutableListOf<String>()
         override fun downloadDir() = File(folder, "update")
         override fun canInstall() = allowed
+        override fun isInForeground() = foreground
+        override fun lastHandedReason() = reason
         override fun install(update: VerifiedUpdate): HandedTo { installed += update.file.name; return HandedTo.AndroidInstaller }
         override fun openLink(url: String) { links += url }
         override fun rolledBack() = failed
@@ -213,6 +217,71 @@ class SharedAppUpdatesTest {
         updates.checkNow()
         updates.openReleaseNotes()
         assertEquals(listOf("https://github.com/kslabs-apps/demo/releases/tag/v1.1.0"), system.links)
+    }
+
+    @Test fun backgroundedDownloadQueuesInstallAndResumesOnForeground() {
+        val updates = start()
+        updates.checkNow()
+        duringDownload = { updates.onBackground() }
+        updates.install()
+        assertEquals(emptyList(), system.installed, "must not launch installer in background")
+        assertEquals(UpdateStep.Idle, updates.state.value.step)
+        assertTrue(updates.state.value.popup)
+        duringDownload = {}
+        updates.onForeground()
+        assertEquals(listOf("demo-v1.1.0.apk"), system.installed)
+        assertEquals(UpdateStep.Handed(HandedTo.AndroidInstaller), updates.state.value.step)
+    }
+
+    @Test fun evictedOrCorruptedCacheRedownloadsOnForeground() {
+        for (evict in listOf(true, false)) {
+            system.downloadDir().deleteRecursively()
+            system.installed.clear()
+            asked.clear()
+            val updates = start()
+            updates.checkNow()
+            duringDownload = { updates.onBackground() }
+            updates.install()
+            assertEquals(emptyList(), system.installed)
+            val cached = File(system.downloadDir(), "demo-v1.1.0.apk")
+            assertTrue(cached.isFile)
+            if (evict) cached.delete() else cached.writeText("corrupted")
+            duringDownload = {}
+            val downloadsBefore = asked.count { it.endsWith("demo-v1.1.0.apk") }
+            updates.onForeground()
+            assertEquals(downloadsBefore + 1, asked.count { it.endsWith("demo-v1.1.0.apk") }, "evict=$evict must re-download")
+            assertEquals(listOf("demo-v1.1.0.apk"), system.installed)
+        }
+    }
+
+    @Test fun handedReasonIsPreservedAndCleared() {
+        system.reason = "QUARANTINE_REMAINS"
+        val updates = start()
+        updates.checkNow()
+        updates.install()
+        assertEquals("QUARANTINE_REMAINS", updates.lastHandedReason)
+        updates.notNow()
+        assertNull(updates.lastHandedReason)
+    }
+
+    @Test fun nonIoExceptionDuringInstallIsReportedCleanly() {
+        val updates = start()
+        updates.checkNow()
+        val throwingHttp = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int) = http.get(url, headers, maxBytes)
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
+                throw SecurityException("denied")
+            }
+        }
+        val u = SharedAppUpdates(
+            UpdateEngine(
+                repo, "demo", platform = UpdatePlatform.ANDROID, currentVersion = "1.0.0", store = store, http = throwingHttp,
+                publicKeys = listOf(Base64.getEncoder().encodeToString(key.public.encoded)),
+            ),
+            system, { busy }, CoroutineScope(Dispatchers.Unconfined),
+        )
+        u.install()
+        assertEquals(UpdateStep.Failed(UpdateProblem.Download, "denied"), u.state.value.step)
     }
 
     private companion object {

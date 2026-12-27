@@ -12,6 +12,12 @@ public interface UpdateInstall {
     public fun canInstall(): Boolean = true
     public fun openInstallSettings() {}
 
+    /** False while the app is in the background, so the installer waits until the person returns. */
+    public fun isInForeground(): Boolean = true
+
+    /** Why the last update was handed to the system instead of installed in place (e.g. `QUARANTINE_REMAINS`). */
+    public fun lastHandedReason(): String? = null
+
     /** Installs [update] or hands it to the system's installer. Blocks; throws when neither worked. */
     public fun install(update: VerifiedUpdate): HandedTo
 

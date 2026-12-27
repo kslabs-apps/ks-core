@@ -47,7 +47,15 @@ import com.ks.utility.appupdate.ui.resources.common_app_update_popup_title
 import com.ks.utility.appupdate.ui.resources.common_app_update_progress
 import com.ks.utility.appupdate.ui.resources.common_app_update_refused
 import com.ks.utility.appupdate.ui.resources.common_app_update_release_notes
+import com.ks.utility.appupdate.ui.resources.common_app_update_stop
 import com.ks.utility.appupdate.ui.resources.common_app_update_whats_new
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_cannot_check
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_dev_build
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_disk_image
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_not_packaged
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_not_writable
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_quarantine_remains
+import com.ks.utility.appupdate.ui.resources.common_app_update_why_translocated
 import com.ks.utility.appupdate.ui.resources.update_allow_install
 import org.jetbrains.compose.resources.stringResource
 
@@ -97,7 +105,7 @@ internal fun UpdatePopupContent(updates: AppUpdates, state: UpdatesState, appNam
                 if (state.opensLinks) {
                     QuietButton(stringResource(Res.string.common_app_update_release_notes) + " ↗", UpdateTags.NOTES, updates::openReleaseNotes)
                 }
-                popupText(state.step, appName)?.let {
+                popupText(state.step, appName, updates.lastHandedReason)?.let {
                     Text(
                         it, style = MaterialTheme.typography.bodyMedium,
                         color = if (state.step is UpdateStep.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
@@ -116,7 +124,12 @@ internal fun UpdatePopupContent(updates: AppUpdates, state: UpdatesState, appNam
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlineButton(stringResource(Res.string.common_app_update_not_now), UpdateTags.NOT_NOW, Modifier.focusRequester(notNow), updates::notNow)
+                val dismissLabel = if (state.step is UpdateStep.Downloading) {
+                    stringResource(Res.string.common_app_update_stop)
+                } else {
+                    stringResource(Res.string.common_app_update_not_now)
+                }
+                OutlineButton(dismissLabel, UpdateTags.NOT_NOW, Modifier.focusRequester(notNow), updates::notNow)
                 // One button that stays, so the remote's focus stays too.
                 if (asksPermission) {
                     MainButton(
@@ -139,7 +152,7 @@ internal fun UpdatePopupContent(updates: AppUpdates, state: UpdatesState, appNam
 }
 
 @Composable
-private fun popupText(step: UpdateStep, appName: String): String? = when (step) {
+private fun popupText(step: UpdateStep, appName: String, handedReason: String?): String? = when (step) {
     is UpdateStep.Downloading ->
         step.percent?.let { stringResource(Res.string.common_app_update_progress, it.toString()) }
             ?: stringResource(Res.string.common_app_update_progress, "0")
@@ -147,7 +160,11 @@ private fun popupText(step: UpdateStep, appName: String): String? = when (step) 
     is UpdateStep.Handed -> when (step.to) {
         HandedTo.AndroidInstaller -> stringResource(Res.string.common_app_update_opened_android)
         HandedTo.WindowsInstaller -> stringResource(Res.string.common_app_update_opened_windows)
-        HandedTo.MacDiskImage -> stringResource(Res.string.common_app_update_opened_mac_closes, appName)
+        HandedTo.MacDiskImage -> {
+            val base = stringResource(Res.string.common_app_update_opened_mac_closes, appName)
+            val why = handedReasonText(handedReason)
+            if (why != null) "$base\n$why" else base
+        }
         HandedTo.MacInPlace -> stringResource(Res.string.common_app_update_installing, appName)
     }
     is UpdateStep.Failed -> when (step.problem) {
@@ -156,5 +173,17 @@ private fun popupText(step: UpdateStep, appName: String): String? = when (step) 
         UpdateProblem.NotVerified -> stringResource(Res.string.common_app_update_refused)
         UpdateProblem.Open -> stringResource(Res.string.common_app_update_open_failed, step.detail)
     }
+    else -> null
+}
+
+@Composable
+private fun handedReasonText(reason: String?): String? = when (reason) {
+    "QUARANTINE_REMAINS" -> stringResource(Res.string.common_app_update_why_quarantine_remains)
+    "NOT_WRITABLE" -> stringResource(Res.string.common_app_update_why_not_writable)
+    "TRANSLOCATED" -> stringResource(Res.string.common_app_update_why_translocated)
+    "DISK_IMAGE" -> stringResource(Res.string.common_app_update_why_disk_image)
+    "NOT_PACKAGED" -> stringResource(Res.string.common_app_update_why_not_packaged)
+    "CANNOT_CHECK" -> stringResource(Res.string.common_app_update_why_cannot_check)
+    "DEV_BUILD" -> stringResource(Res.string.common_app_update_why_dev_build)
     else -> null
 }

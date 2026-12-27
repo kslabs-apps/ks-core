@@ -20,9 +20,14 @@ public class DesktopUpdateInstall(
     private val dir: File,
     private val installer: DesktopInstaller,
 ) : UpdateInstall {
+    @Volatile private var handedReason: String? = null
+
     override fun downloadDir(): File = dir
 
+    override fun lastHandedReason(): String? = handedReason
+
     override fun install(update: VerifiedUpdate): HandedTo {
+        handedReason = null
         val result = try {
             // The person has asked for this version, also when it was rolled back before.
             installer.install(update.file, update.sums, update.signature, DesktopInstaller.Trust(bundleId, currentVersion), retryFailed = true)
@@ -31,9 +36,12 @@ public class DesktopUpdateInstall(
         }
         return when (result) {
             DesktopInstaller.Installation.Installing -> HandedTo.MacInPlace
-            is DesktopInstaller.Installation.Handed -> when (result.how) {
-                DesktopInstaller.Opened.MAC -> HandedTo.MacDiskImage
-                DesktopInstaller.Opened.WINDOWS -> HandedTo.WindowsInstaller
+            is DesktopInstaller.Installation.Handed -> {
+                handedReason = result.why.name
+                when (result.how) {
+                    DesktopInstaller.Opened.MAC -> HandedTo.MacDiskImage
+                    DesktopInstaller.Opened.WINDOWS -> HandedTo.WindowsInstaller
+                }
             }
         }
     }

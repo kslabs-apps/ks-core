@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ks.utility.appupdate.VerifiedUpdate
 import java.io.File
+import java.io.IOException
 import java.lang.ref.WeakReference
 
 /**
@@ -24,10 +25,27 @@ import java.lang.ref.WeakReference
 public class AndroidUpdateInstall(context: Context) : UpdateInstall {
     private val app = context.applicationContext
     @Volatile private var screen = WeakReference<Activity>(null)
+    @Volatile private var foreground = true
 
     /** [activity] is in front: call it in `onCreate`. */
     public fun attach(activity: Activity) {
         screen = WeakReference(activity)
+        foreground = !activity.isFinishing && !activity.isDestroyed
+    }
+
+    /** The app returned to the foreground. */
+    public fun onForeground() {
+        foreground = true
+    }
+
+    /** The app moved to the background; any finished download waits until [onForeground]. */
+    public fun onBackground() {
+        foreground = false
+    }
+
+    override fun isInForeground(): Boolean {
+        val current = screen.get()
+        return foreground && (current == null || (!current.isFinishing && !current.isDestroyed))
     }
 
     private fun start(intent: Intent) {
@@ -47,6 +65,7 @@ public class AndroidUpdateInstall(context: Context) : UpdateInstall {
     }
 
     override fun install(update: VerifiedUpdate): HandedTo {
+        if (!update.file.isFile) throw IOException("The downloaded update file is no longer available")
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", update.file)
         start(
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
