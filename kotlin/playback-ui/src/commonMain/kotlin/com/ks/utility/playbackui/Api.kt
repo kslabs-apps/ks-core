@@ -81,6 +81,10 @@ public class PlayerConfig(
 /**
  * The places an app fills with its own things. [video] draws the picture, usually the engine's
  * `VideoSurface(engine, modifier, fill)`. App logic stays in the app.
+ *
+ * Note: to keep fast-moving position ticks from recomposing host slots, [top], [extras],
+ * [overlay], and [details] receive `playback.positionMs = 0`. Read live position from the
+ * engine's `StateFlow` when a slot genuinely needs it.
  */
 @Immutable
 public class PlayerSlots(

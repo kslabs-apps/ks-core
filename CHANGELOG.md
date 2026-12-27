@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- **`playback-ui` slots receive `playback.positionMs = 0`:** `PlayerSlots.top`, `extras`, `overlay`, and `details` receive a position-stripped `PlaybackState` (`positionMs = 0`) so 4–5 Hz playback ticks only redraw the seek bar and 1 Hz clocks, never host slots. Read live position from the engine's `StateFlow` when a slot needs it.
+
 ## [0.34.3] - 2026-12-22
 
 ### Fixed

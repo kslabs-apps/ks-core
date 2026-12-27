@@ -164,13 +164,13 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
 internal fun skipButtonShows(mark: PlaybackMark?, controlsShown: Boolean, faded: Boolean): Boolean =
     mark != null && (controlsShown || !faded)
 
+private val DefaultPlayerTheme: PlayerTheme = PlayerTheme()
+
 /**
  * The player: the picture, its controls and lists, resume or start over, the skip and next
  * episode buttons, errors and waiting. It draws [state] and reports what the viewer does through
  * [onEvent] (specs/playback-ui.md).
  */
-private val DefaultPlayerTheme: PlayerTheme = PlayerTheme()
-
 @Composable
 public fun PlayerScreen(
     state: PlayerUiState,
