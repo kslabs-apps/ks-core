@@ -17,6 +17,8 @@ import kotlin.math.abs
 internal sealed interface GestureHint {
     data class Seek(val targetMs: Long, val deltaMs: Long) : GestureHint
     data class Volume(val level: Int) : GestureHint
+    data class Muted(val muted: Boolean) : GestureHint
+    data class Speed(val speed: Float) : GestureHint
     data class Brightness(val level: Float) : GestureHint
     data class Fill(val fill: Boolean) : GestureHint
     data object Fast : GestureHint

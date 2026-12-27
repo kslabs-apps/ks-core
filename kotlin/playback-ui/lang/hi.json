@@ -127,5 +127,6 @@
   "player.listHint": "A से Z · ▲▼ ऊपर-नीचे · ◀▶ अगला अक्षर",
   "player.rotate": "स्क्रीन घुमाएं",
   "player.rotationLock": "रोटेशन लॉक करें",
-  "player.rotationUnlock": "रोटेशन अनलॉक करें"
+  "player.rotationUnlock": "रोटेशन अनलॉक करें",
+  "player.more": "अधिक"
 }

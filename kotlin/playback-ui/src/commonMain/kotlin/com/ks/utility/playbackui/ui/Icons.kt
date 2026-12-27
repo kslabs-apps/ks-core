@@ -99,22 +99,22 @@ internal object PlayerIcons {
         moveTo(15.5f, 16f); lineTo(20.5f, 16f)
     })
 
+    // Full screen / Exit full screen: two opposing diagonal arrows (distinct from Fill/Fit's corner-marked square).
     val FullScreen = icon("fullscreen", stroked = {
-        moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
-        moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
-        moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
-        moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+        moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f)
+        moveTo(20f, 4f); lineTo(13.5f, 10.5f)
+        moveTo(10f, 20f); lineTo(4f, 20f); lineTo(4f, 14f)
+        moveTo(4f, 20f); lineTo(10.5f, 13.5f)
     })
 
     val ExitFullScreen = icon("exitfullscreen", stroked = {
-        moveTo(9f, 4f); lineTo(9f, 9f); lineTo(4f, 9f)
-        moveTo(15f, 4f); lineTo(15f, 9f); lineTo(20f, 9f)
-        moveTo(20f, 15f); lineTo(15f, 15f); lineTo(15f, 20f)
-        moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
+        moveTo(14f, 4f); lineTo(14f, 10f); lineTo(20f, 10f)
+        moveTo(20f, 4f); lineTo(14f, 10f)
+        moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f)
+        moveTo(4f, 20f); lineTo(10f, 14f)
     })
 
-    /** A screen with a small picture in its lower right corner. */
-    // Four corners of a square: pointing out to fill the screen, in to fit the whole picture.
+    // Fit / Fill keeps the square icon with corner marks (Page 52 §C binding rule, 2026-12-01).
     val FillScreen = icon("fillscreen", stroked = {
         moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
         moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
@@ -127,6 +127,13 @@ internal object PlayerIcons {
         moveTo(20f, 9f); lineTo(15f, 9f); lineTo(15f, 4f)
         moveTo(15f, 20f); lineTo(15f, 15f); lineTo(20f, 15f)
         moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
+    })
+
+    /** Three horizontal dots for the desktop More menu. */
+    val More = icon("more", filled = {
+        addCircle(6f, 12f, 1.8f)
+        addCircle(12f, 12f, 1.8f)
+        addCircle(18f, 12f, 1.8f)
     })
 
     /** A phone with an arrow turning round it. */

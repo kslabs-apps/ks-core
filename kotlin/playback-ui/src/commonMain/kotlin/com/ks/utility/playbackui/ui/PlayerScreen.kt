@@ -3,6 +3,7 @@ package com.ks.utility.playbackui.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -160,6 +162,32 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.Help -> null
 }
 
+/** Compact corner HUD hint for desktop keyboard/wheel actions without raising the full bar (D6). */
+internal fun desktopHudHint(action: PlayerAction, playback: PlaybackState): GestureHint? = when (action) {
+    PlayerAction.VolumeUp -> GestureHint.Volume((playback.volume + PlayerController.VOLUME_STEP).coerceIn(0, PlayerController.MAX_VOLUME))
+    PlayerAction.VolumeDown -> GestureHint.Volume((playback.volume - PlayerController.VOLUME_STEP).coerceIn(0, PlayerController.MAX_VOLUME))
+    PlayerAction.ToggleMute -> GestureHint.Muted(!playback.muted)
+    PlayerAction.Slower -> GestureHint.Speed(com.ks.utility.playbackui.player.nextSpeed(playback.speed, faster = false))
+    PlayerAction.Faster -> GestureHint.Speed(com.ks.utility.playbackui.player.nextSpeed(playback.speed, faster = true))
+    PlayerAction.SeekBack -> {
+        val target = (playback.positionMs - SEEK_STEP_MS).coerceAtLeast(0L)
+        GestureHint.Seek(target, target - playback.positionMs)
+    }
+    PlayerAction.SeekForward -> {
+        val target = (playback.positionMs + SEEK_STEP_MS).let { if (playback.durationMs > 0) it.coerceAtMost(playback.durationMs) else it }
+        GestureHint.Seek(target, target - playback.positionMs)
+    }
+    PlayerAction.SeekBackLong -> {
+        val target = (playback.positionMs - PlayerController.SEEK_LONG_STEP_MS).coerceAtLeast(0L)
+        GestureHint.Seek(target, target - playback.positionMs)
+    }
+    PlayerAction.SeekForwardLong -> {
+        val target = (playback.positionMs + PlayerController.SEEK_LONG_STEP_MS).let { if (playback.durationMs > 0) it.coerceAtMost(playback.durationMs) else it }
+        GestureHint.Seek(target, target - playback.positionMs)
+    }
+    else -> null
+}
+
 /** Whether the skip button shows: while the controls do, or for a while after it appeared unless sent away. */
 internal fun skipButtonShows(mark: PlaybackMark?, controlsShown: Boolean, faded: Boolean): Boolean =
     mark != null && (controlsShown || !faded)
@@ -219,6 +247,8 @@ internal fun ThemedPlayer(
     initialMenu: Menu? = null,
     initialHelp: Boolean = false,
     initialEqualizer: Boolean = false,
+    initialMoreOpen: Boolean = false,
+    initialVolumeOpen: Boolean = false,
 ) {
     val clock = remember { PlaybackClock(state.playback.positionMs) }
     val targetPositionMs = state.playback.positionMs
@@ -234,7 +264,7 @@ internal fun ThemedPlayer(
     CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
             if (config.rotation == null || config.formFactor != PlayerFormFactor.Phone) {
-                Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false)
+                Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false, initialMoreOpen = initialMoreOpen, initialVolumeOpen = initialVolumeOpen)
             } else {
                 // Phone that turns: upright, the picture stands on top in 16:9 with the details below;
                 // sideways it fills the screen. One tree for both, so the player (its panels, its
@@ -306,6 +336,8 @@ private fun Player(
     initialEqualizer: Boolean,
     /** Upright on a phone that turns: the picture is a 16:9 part of the screen, with small controls. */
     inline: Boolean = false,
+    initialMoreOpen: Boolean = false,
+    initialVolumeOpen: Boolean = false,
 ) {
     recordRecomposition("player")
     val playback = state.playback
@@ -317,7 +349,8 @@ private fun Player(
     var controlsShown by remember { mutableStateOf(true) }
     fun poke() { controlsShown = true; interaction++ }
     var menu by remember { mutableStateOf(initialMenu) }
-    var appMenuOpen by remember { mutableStateOf(false) }
+    var appMenuOpen by remember { mutableStateOf(initialMoreOpen || initialVolumeOpen) }
+    var controlsHovered by remember { mutableStateOf(false) }
     // How much of the bottom the controls take, once laid out ([ControlsScope.barHeight]).
     var barMeasured by remember(form) { mutableStateOf(0.dp) }
     var buttonsMeasured by remember(form) { mutableStateOf(0.dp) }
@@ -348,8 +381,8 @@ private fun Player(
     val systemEdges = WindowInsets.systemGestures
     // A song without a picture leaves nothing to clear the screen for: the controls stay.
     val cover = showsCover(state)
-    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover) {
-        if (playback.isPlaying && !appMenuOpen && !scrubbing && !cover) {
+    LaunchedEffect(interaction, playback.isPlaying, appMenuOpen, scrubbing, cover, controlsHovered) {
+        if (playback.isPlaying && !appMenuOpen && !scrubbing && !cover && !controlsHovered) {
             delay(HIDE_AFTER_MS)
             controlsShown = false
         } else {
@@ -473,7 +506,15 @@ private fun Player(
         if (form == PlayerFormFactor.Tv && !tvControlsShown && !controlsShown &&
             action in setOf(PlayerAction.SeekBack, PlayerAction.SeekForward, PlayerAction.SeekBackLong, PlayerAction.SeekForwardLong)
         ) focusSeekBar = true
-        poke()
+        val hud = if (form == PlayerFormFactor.Desktop) desktopHudHint(action, latestState().playback) else null
+        if (hud != null) {
+            // D6: brief corner HUD without raising the full bar on desktop.
+            hint = hud
+            scrollHintAt++
+            if (controlsShown) interaction++
+        } else {
+            poke()
+        }
         when (action) {
             PlayerAction.Subtitles -> if (config.trackMenus) menu = Menu.Subtitles
             PlayerAction.Help -> help = !help
@@ -497,9 +538,12 @@ private fun Player(
         return false
     }
 
+    val hideCursor = form == PlayerFormFactor.Desktop && !showControls && !modal
+    val idlePointer = if (hideCursor) hiddenPointerIcon() else null
     Box(
         modifier.then(slots.modifier).fillMaxSize()
             .background(Color.Black)
+            .then(if (idlePointer != null) Modifier.pointerHoverIcon(idlePointer) else Modifier)
             // Desktop: keys always drive the player, whatever has focus. TV: while the controls
             // or an offered button are shown, the remote moves focus between them first.
             .onPreviewKeyEvent {
@@ -566,6 +610,12 @@ private fun Player(
                             config.gestures -> send(PlayerEvent.SeekBy(if (offset.x < size.width / 2) -SEEK_STEP_MS else SEEK_STEP_MS))
                         }
                     },
+                    onTap = {
+                        // Desktop: single click on the video toggles play/pause (guarded by double-tap timeout).
+                        if (form == PlayerFormFactor.Desktop && !scrubbing && !controlsHovered) {
+                            send(eventFor(PlayerAction.TogglePlay, latestState().playback, form) ?: PlayerEvent.UserInput)
+                        }
+                    },
                 )
             },
     ) {
@@ -613,8 +663,8 @@ private fun Player(
         AnimatedVisibility(
             // In a picture-in-picture window the system draws the buttons; the screen's would be tiny.
             showControls,
-            enter = if (reduce) EnterTransition.None else fadeIn(),
-            exit = if (reduce) ExitTransition.None else fadeOut(),
+            enter = if (reduce) EnterTransition.None else fadeIn(tween(150)),
+            exit = if (reduce) ExitTransition.None else fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize().onFocusChanged { controlFocused = it.hasFocus },
         ) {
             CompositionLocalProvider(LocalMenuOpen provides { open: Boolean -> appMenuOpen = open; poke() }) {
@@ -626,6 +676,9 @@ private fun Player(
                     fill = fill, setFill = { fill = it; hint = GestureHint.Fill(it); scrollHintAt++; poke() },
                     inline = inline,
                     clock = clock,
+                    onBarHover = { controlsHovered = it },
+                    initialMoreOpen = initialMoreOpen,
+                    initialVolumeOpen = initialVolumeOpen,
                 ).Controls()
             }
         }
@@ -643,12 +696,14 @@ private fun Player(
         gestureHint?.takeUnless { level is GestureHint.Brightness || level is GestureHint.Volume }?.let {
             // A long press lasts, so its badge stays above the middle buttons.
             // Held upright, below the title, which has lines of its own there.
-            val place = if (it == GestureHint.Fast || (it is GestureHint.Fill && form == PlayerFormFactor.Phone)) {
-                // A phone's: under the title and choices, not over the play button.
-                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
-            // On a TV or a computer subtitles may stand in the middle, so the Fill badge is up under the title.
-            } else if (it !is GestureHint.Fill) Modifier.align(Alignment.Center)
-            else Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 150.px)
+            val place = when {
+                it == GestureHint.Fast || (it is GestureHint.Fill && form == PlayerFormFactor.Phone) ->
+                    Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
+                form == PlayerFormFactor.Desktop && (it is GestureHint.Volume || it is GestureHint.Muted || it is GestureHint.Speed || it is GestureHint.Seek) ->
+                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = config.titleBarInset + 52.dp, end = 20.dp)
+                it !is GestureHint.Fill -> Modifier.align(Alignment.Center)
+                else -> Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 150.px)
+            }
             GestureHintBadge(it, place)
         }
         if (!config.inPictureInPicture) {
@@ -740,6 +795,8 @@ private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {
             "${formatPlaybackTime(hint.targetMs)}   ($sign${formatPlaybackTime(kotlin.math.abs(hint.deltaMs))})"
         }
         is GestureHint.Volume -> "${stringResource(Res.string.player_volume)}  ${hint.level}"
+        is GestureHint.Muted -> stringResource(if (hint.muted) Res.string.player_mute else Res.string.player_unmute)
+        is GestureHint.Speed -> "${stringResource(Res.string.player_speed)}  ${com.ks.utility.playbackui.player.formatSpeed(hint.speed)}"
         is GestureHint.Brightness -> "${stringResource(Res.string.player_brightness)}  ${(hint.level * 100).toInt()}"
         is GestureHint.Fill -> stringResource(if (hint.fill) Res.string.player_fill_screen else Res.string.player_fit_screen)
         GestureHint.Fast -> "2×  ▶▶"

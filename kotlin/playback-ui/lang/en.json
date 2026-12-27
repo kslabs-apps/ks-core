@@ -127,5 +127,6 @@
   "player.listHint": "A to Z · ▲▼ move · ◀▶ jump a letter",
   "player.rotate": "Rotate screen",
   "player.rotationLock": "Lock rotation",
-  "player.rotationUnlock": "Unlock rotation"
+  "player.rotationUnlock": "Unlock rotation",
+  "player.more": "More"
 }
