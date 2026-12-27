@@ -29,6 +29,8 @@ public class FakeEngine(initial: PlaybackState = PlaybackState()) : PlayerEngine
     override fun selectAudioTrack(id: Int): Unit = update("audio $id") { copy(audioTrackId = id) }
     override fun selectSubtitleTrack(id: Int?): Unit = update("subtitle $id") { copy(subtitleTrackId = id) }
     override fun addSubtitle(uri: String): Unit = update("addSubtitle $uri") { this }
+    override fun setSubtitleDelay(delayMs: Long): Unit = update("subDelay $delayMs") { copy(subtitleDelayMs = delayMs) }
+    override fun setAudioDelay(delayMs: Long): Unit = update("audioDelay $delayMs") { copy(audioDelayMs = delayMs) }
     override fun stop(): Unit = update("stop") { PlaybackState() }
     override fun release(): Unit = update("release") { this }
 }

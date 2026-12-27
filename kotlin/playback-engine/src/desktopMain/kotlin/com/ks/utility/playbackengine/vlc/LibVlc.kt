@@ -93,9 +93,13 @@ internal interface LibVlc : Library {
     fun libvlc_audio_get_track_description(player: Pointer): Pointer?
     fun libvlc_audio_get_track(player: Pointer): Int
     fun libvlc_audio_set_track(player: Pointer, id: Int): Int
+    /** Audio delay in microseconds (negative plays audio earlier). */
+    fun libvlc_audio_set_delay(player: Pointer, delay: Long): Int
     fun libvlc_video_get_spu_description(player: Pointer): Pointer?
     fun libvlc_video_get_spu(player: Pointer): Int
     fun libvlc_video_set_spu(player: Pointer, id: Int): Int
+    /** Subtitle delay in microseconds (negative shows subtitles earlier). */
+    fun libvlc_video_set_spu_delay(player: Pointer, delay: Long): Int
     fun libvlc_track_description_list_release(list: Pointer)
 
     /** [type] 0 is a subtitle; [uri] is a `file:///` URI; [select] is a C bool (0 or 1). */

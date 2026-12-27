@@ -27,6 +27,10 @@ internal enum class PlayerAction {
 
     /** Open the subtitle list; show the keys. Handled by the interface. */
     Subtitles,
+    SubtitleEarlier,
+    SubtitleLater,
+    AudioEarlier,
+    AudioLater,
     Help,
 
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */

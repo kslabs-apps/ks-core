@@ -76,6 +76,8 @@ public class PlayerConfig(
      * for. Null: the player is as before (the picture fills the screen, held either way).
      */
     public val rotation: PlayerRotation? = null,
+    /** Shows subtitle and audio timing offset rows (±0.1 s, Reset) in track panels when the engine supports them. */
+    public val delayControls: Boolean = false,
 )
 
 /**
@@ -229,4 +231,8 @@ public sealed interface PlayerEvent {
     /** Phone, sideways: the lock button. The app gives it to [PlayerRotation.handle]. */
     public data object ToggleRotationLock : PlayerEvent
     public data object AddSubtitle : PlayerEvent
+    /** Sets subtitle timing offset in milliseconds (negative shows subtitles earlier). */
+    public data class SetSubtitleDelay(public val delayMs: Long) : PlayerEvent
+    /** Sets audio timing offset in milliseconds (negative plays audio earlier). */
+    public data class SetAudioDelay(public val delayMs: Long) : PlayerEvent
 }

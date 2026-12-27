@@ -56,6 +56,12 @@ interface PlayerEngine {
     /** Adds an external subtitle file ([uri]) and shows it. */
     fun addSubtitle(uri: String)
 
+    /** Adjusts subtitle timing offset in milliseconds (negative shows earlier); no-op where unsupported. */
+    fun setSubtitleDelay(delayMs: Long) {}
+
+    /** Adjusts audio timing offset in milliseconds (negative plays earlier); no-op where unsupported. */
+    fun setAudioDelay(delayMs: Long) {}
+
     /** What this engine can play on this device now; may take a moment on Android. */
     fun capabilities(): PlaybackCapabilities = PlaybackCapabilities()
 

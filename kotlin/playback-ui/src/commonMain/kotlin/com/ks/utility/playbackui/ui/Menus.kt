@@ -112,11 +112,17 @@ internal fun BoxScope.MenuPanel(
             .padding(horizontal = if (phone) 8.dp else 40.px, vertical = if (phone) 8.dp else 32.px)
             .width(if (phone) 420.dp else 540.px).fillMaxHeight()
         if (menu == Menu.Audio) {
-            AudioPanel(listedAudio(state), state.playback.audioTrackId?.toString(), { send(PlayerEvent.SelectAudioTrack(it.toInt())); close() }, side)
+            AudioPanel(
+                listedAudio(state), state.playback.audioTrackId?.toString(), { send(PlayerEvent.SelectAudioTrack(it.toInt())); close() }, side,
+                delayMs = if (config.delayControls) state.playback.audioDelayMs else null,
+                onDelayChange = if (config.delayControls) ({ send(PlayerEvent.SetAudioDelay(it)) }) else null,
+            )
         } else {
             SubtitlePanel(
                 listedSubtitles(state), selectedSubtitle(state), { send(subtitleEvent(it)); close() }, config.subtitleLanguages, side,
                 add = if (config.addSubtitle) ({ send(PlayerEvent.AddSubtitle); close() }) else null,
+                delayMs = if (config.delayControls) state.playback.subtitleDelayMs else null,
+                onDelayChange = if (config.delayControls) ({ send(PlayerEvent.SetSubtitleDelay(it)) }) else null,
             )
         }
         return

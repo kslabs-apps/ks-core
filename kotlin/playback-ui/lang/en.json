@@ -128,5 +128,10 @@
   "player.rotate": "Rotate screen",
   "player.rotationLock": "Lock rotation",
   "player.rotationUnlock": "Unlock rotation",
-  "player.more": "More"
+  "player.more": "More",
+  "player.timing": "Timing",
+  "player.delayEarlier": "Earlier (−0.1 s)",
+  "player.delayLater": "Later (+0.1 s)",
+  "player.delayReset": "Reset",
+  "player.keyTiming": "Timing: G/H subtitles · J/K audio"
 }

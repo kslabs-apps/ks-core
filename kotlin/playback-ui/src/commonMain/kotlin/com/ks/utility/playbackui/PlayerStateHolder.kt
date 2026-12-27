@@ -277,6 +277,8 @@ public class PlayerStateHolder internal constructor(
             is PlayerEvent.SetSpeed -> engine.setSpeed(event.speed)
             is PlayerEvent.SelectAudioTrack -> engine.selectAudioTrack(event.id)
             is PlayerEvent.SelectSubtitleTrack -> engine.selectSubtitleTrack(event.id)
+            is PlayerEvent.SetSubtitleDelay -> engine.setSubtitleDelay(event.delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS))
+            is PlayerEvent.SetAudioDelay -> engine.setAudioDelay(event.delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS))
             is PlayerEvent.PlayEpisode -> navigator?.play(event.id)
             PlayerEvent.Retry -> engine.state.value.media?.let { engine.open(it, lastPosition) }
             is PlayerEvent.SelectSound -> changeSound { if (isMusic()) it.copy(music = event.mode) else it.copy(video = event.mode) }
@@ -381,3 +383,4 @@ private const val NO_WAKE = Long.MIN_VALUE
 
 /** A wake-up within this much of the one pending is the same one. */
 private const val WAKE_SLACK_MS = 2L
+private const val MAX_DELAY_MS = 60_000L

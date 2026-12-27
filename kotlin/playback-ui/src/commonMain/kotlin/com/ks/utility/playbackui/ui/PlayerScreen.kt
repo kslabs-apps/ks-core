@@ -159,8 +159,14 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.NextItem -> PlayerEvent.Next
     PlayerAction.PreviousItem -> PlayerEvent.Previous
     PlayerAction.Skip -> PlayerEvent.Skip
+    PlayerAction.SubtitleEarlier -> PlayerEvent.SetSubtitleDelay(playback.subtitleDelayMs - DELAY_STEP_MS)
+    PlayerAction.SubtitleLater -> PlayerEvent.SetSubtitleDelay(playback.subtitleDelayMs + DELAY_STEP_MS)
+    PlayerAction.AudioEarlier -> PlayerEvent.SetAudioDelay(playback.audioDelayMs - DELAY_STEP_MS)
+    PlayerAction.AudioLater -> PlayerEvent.SetAudioDelay(playback.audioDelayMs + DELAY_STEP_MS)
     PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.Help -> null
 }
+
+internal const val DELAY_STEP_MS = 100L
 
 /** Compact corner HUD hint for desktop keyboard/wheel actions without raising the full bar (D6). */
 internal fun desktopHudHint(action: PlayerAction, playback: PlaybackState): GestureHint? = when (action) {
@@ -169,6 +175,10 @@ internal fun desktopHudHint(action: PlayerAction, playback: PlaybackState): Gest
     PlayerAction.ToggleMute -> GestureHint.Muted(!playback.muted)
     PlayerAction.Slower -> GestureHint.Speed(com.ks.utility.playbackui.player.nextSpeed(playback.speed, faster = false))
     PlayerAction.Faster -> GestureHint.Speed(com.ks.utility.playbackui.player.nextSpeed(playback.speed, faster = true))
+    PlayerAction.SubtitleEarlier -> GestureHint.Timing(subtitle = true, delayMs = playback.subtitleDelayMs - DELAY_STEP_MS)
+    PlayerAction.SubtitleLater -> GestureHint.Timing(subtitle = true, delayMs = playback.subtitleDelayMs + DELAY_STEP_MS)
+    PlayerAction.AudioEarlier -> GestureHint.Timing(subtitle = false, delayMs = playback.audioDelayMs - DELAY_STEP_MS)
+    PlayerAction.AudioLater -> GestureHint.Timing(subtitle = false, delayMs = playback.audioDelayMs + DELAY_STEP_MS)
     PlayerAction.SeekBack -> {
         val target = (playback.positionMs - SEEK_STEP_MS).coerceAtLeast(0L)
         GestureHint.Seek(target, target - playback.positionMs)
@@ -503,6 +513,8 @@ private fun Player(
             return true
         }
         if (action == PlayerAction.Back) { send(PlayerEvent.UserInput); back(); return true }
+        val isTiming = action in setOf(PlayerAction.SubtitleEarlier, PlayerAction.SubtitleLater, PlayerAction.AudioEarlier, PlayerAction.AudioLater)
+        if (isTiming && !config.delayControls) return false
         if (form == PlayerFormFactor.Tv && !tvControlsShown && !controlsShown &&
             action in setOf(PlayerAction.SeekBack, PlayerAction.SeekForward, PlayerAction.SeekBackLong, PlayerAction.SeekForwardLong)
         ) focusSeekBar = true
@@ -699,7 +711,7 @@ private fun Player(
             val place = when {
                 it == GestureHint.Fast || (it is GestureHint.Fill && form == PlayerFormFactor.Phone) ->
                     Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = if (upright) 250.dp else 64.dp)
-                form == PlayerFormFactor.Desktop && (it is GestureHint.Volume || it is GestureHint.Muted || it is GestureHint.Speed || it is GestureHint.Seek) ->
+                form == PlayerFormFactor.Desktop && (it is GestureHint.Volume || it is GestureHint.Muted || it is GestureHint.Speed || it is GestureHint.Timing || it is GestureHint.Seek) ->
                     Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = config.titleBarInset + 52.dp, end = 20.dp)
                 it !is GestureHint.Fill -> Modifier.align(Alignment.Center)
                 else -> Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 150.px)
@@ -797,6 +809,10 @@ private fun GestureHintBadge(hint: GestureHint, modifier: Modifier) {
         is GestureHint.Volume -> "${stringResource(Res.string.player_volume)}  ${hint.level}"
         is GestureHint.Muted -> stringResource(if (hint.muted) Res.string.player_mute else Res.string.player_unmute)
         is GestureHint.Speed -> "${stringResource(Res.string.player_speed)}  ${com.ks.utility.playbackui.player.formatSpeed(hint.speed)}"
+        is GestureHint.Timing -> {
+            val what = stringResource(if (hint.subtitle) Res.string.player_subtitles else Res.string.player_audio)
+            "$what  ${formatDelaySeconds(hint.delayMs)}"
+        }
         is GestureHint.Brightness -> "${stringResource(Res.string.player_brightness)}  ${(hint.level * 100).toInt()}"
         is GestureHint.Fill -> stringResource(if (hint.fill) Res.string.player_fill_screen else Res.string.player_fit_screen)
         GestureHint.Fast -> "2×  ▶▶"

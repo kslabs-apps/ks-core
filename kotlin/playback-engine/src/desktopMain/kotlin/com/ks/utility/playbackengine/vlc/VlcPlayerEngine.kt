@@ -110,6 +110,8 @@ class VlcPlayerEngine private constructor(
     private var wantedVolume = 100
     private var wantedMute = false
     private var wantedSpeed = 1f
+    @Volatile private var wantedSubtitleDelayMs = 0L
+    @Volatile private var wantedAudioDelayMs = 0L
     @Volatile private var videoEffects: AudioChain? = null
     @Volatile private var musicEffects: AudioChain? = null
     @Volatile private var comparing = false
@@ -386,8 +388,10 @@ class VlcPlayerEngine private constructor(
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
-                audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
+                audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0, subtitleDelayMs = 0L, audioDelayMs = 0L)
         }
+        wantedSubtitleDelayMs = 0L
+        wantedAudioDelayMs = 0L
         // Arm the off-thread watchdog before queuing blocking native calls (stop/play) on the libVLC thread.
         if (media.isStream) armOpenWatchdog(generation)
         seeks.forget()
@@ -688,8 +692,24 @@ class VlcPlayerEngine private constructor(
         if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
     }
 
+    override fun setSubtitleDelay(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
+        wantedSubtitleDelayMs = clamped
+        _state.update { it.copy(subtitleDelayMs = clamped) }
+        call { mp -> libvlc_video_set_spu_delay(mp, clamped * 1_000L) }
+    }
+
+    override fun setAudioDelay(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
+        wantedAudioDelayMs = clamped
+        _state.update { it.copy(audioDelayMs = clamped) }
+        call { mp -> libvlc_audio_set_delay(mp, clamped * 1_000L) }
+    }
+
     override fun stop() {
         dropOpen()
+        wantedSubtitleDelayMs = 0L
+        wantedAudioDelayMs = 0L
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
         // The picture goes at once; its buffers only after libVLC, which may be writing a frame
         // into them on its own threads, has stopped.
@@ -800,6 +820,8 @@ class VlcPlayerEngine private constructor(
                     l.libvlc_audio_set_mute(mp, if (wantedMute) 1 else 0)
                     // The speed carries over from one episode to the next.
                     l.libvlc_media_player_set_rate(mp, wantedSpeed)
+                    if (wantedSubtitleDelayMs != 0L) l.libvlc_video_set_spu_delay(mp, wantedSubtitleDelayMs * 1_000L)
+                    if (wantedAudioDelayMs != 0L) l.libvlc_audio_set_delay(mp, wantedAudioDelayMs * 1_000L)
                     everPlayed = true
                 }
                 if (everPlayed || status == PlaybackStatus.Playing || status == PlaybackStatus.Paused ||
@@ -988,6 +1010,7 @@ class VlcPlayerEngine private constructor(
         private const val TRACK_TYPE_OFFSET = 12L
         private const val TRACK_LANGUAGE_OFFSET = 40L
         private const val TRACK_TEXT = 2
+        private const val MAX_DELAY_MS = 60_000L
     }
 }
 

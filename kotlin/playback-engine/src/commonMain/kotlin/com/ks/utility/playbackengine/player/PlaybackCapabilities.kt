@@ -11,6 +11,8 @@ data class PlaybackCapabilities(
     val hdrOutput: HdrOutput = HdrOutput.Platform,
     /** Whether [MediaRef.serverPins] can be enforced; without it such media is refused. */
     val pinnedStreams: Boolean = false,
+    /** Whether the engine supports adjusting subtitle and audio delay in milliseconds (desktop libVLC). */
+    val supportsDelays: Boolean = false,
 )
 
 /** A video codec the engine decodes. [maxWidth] and [maxHeight] are 0 when there is no fixed limit. */

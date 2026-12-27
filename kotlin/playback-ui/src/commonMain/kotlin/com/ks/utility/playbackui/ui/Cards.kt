@@ -247,5 +247,6 @@ internal fun KeyboardHelp(modifier: Modifier) {
         }
         Text(stringResource(Res.string.player_key_episodes), color = Overlay.soft, fontSize = 14.text)
         Text(stringResource(Res.string.player_key_other), color = Overlay.soft, fontSize = 14.text)
+        Text(stringResource(Res.string.player_key_timing), color = Overlay.soft, fontSize = 14.text)
     }
 }

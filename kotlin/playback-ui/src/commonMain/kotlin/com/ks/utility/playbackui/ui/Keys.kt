@@ -37,6 +37,10 @@ internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boo
         Key.P -> PlayerAction.PreviousItem
         Key.S -> PlayerAction.Skip
         Key.C -> PlayerAction.Subtitles
+        Key.G -> PlayerAction.SubtitleEarlier
+        Key.H -> PlayerAction.SubtitleLater
+        Key.J -> PlayerAction.AudioEarlier
+        Key.K -> PlayerAction.AudioLater
         Key.Slash -> PlayerAction.Help
         else -> null
     }

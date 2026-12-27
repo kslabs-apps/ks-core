@@ -128,5 +128,10 @@
   "player.rotate": "स्क्रीन घुमाएं",
   "player.rotationLock": "रोटेशन लॉक करें",
   "player.rotationUnlock": "रोटेशन अनलॉक करें",
-  "player.more": "अधिक"
+  "player.more": "अधिक",
+  "player.timing": "टाइमिंग",
+  "player.delayEarlier": "पहले (−0.1 s)",
+  "player.delayLater": "बाद में (+0.1 s)",
+  "player.delayReset": "रीसेट",
+  "player.keyTiming": "टाइमिंग: G/H सबटाइटल · J/K ऑडियो"
 }
