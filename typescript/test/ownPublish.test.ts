@@ -42,7 +42,7 @@ test("publishing: unchanged, sign, attach, publish, check, count, and the site w
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), order.join());
   assert.match(publish, /publish-draft [^\n]*--sha "\$GITHUB_SHA"/, "the commit whose files were checked");
   assert.equal(script(text, "public"), script(read("tauri-app-release-publish.yml"), "public"));
-  assert.match(publish.trimEnd(), /- name: Tell the site\n        if: always\(\) && steps\.public\.outputs\.yes == 'true'\n        continue-on-error: true\n[^\n]*\n[^\n]*KS_SITE_DISPATCH_TOKEN \}\}\n        run: node ks-core\/typescript\/tools\/tell-site\.mjs$/);
+  assert.match(publish.trimEnd(), /- name: Tell the site\n        if: always\(\) && steps\.public\.outputs\.yes == 'true'\n        env:\n          GH_TOKEN: \$\{\{ secrets\.KS_SITE_DISPATCH_TOKEN \}\}\n        run: node ks-core\/typescript\/tools\/tell-site\.mjs$/);
 });
 
 /** Runs a script of the workflow with a stand-in for gh. */

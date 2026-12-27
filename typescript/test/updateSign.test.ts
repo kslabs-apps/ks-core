@@ -105,12 +105,16 @@ test(`${file}: the publishing step signs with the key, and publishes nothing wit
 });
 }
 
-test("the Kotlin workflow signs a release without desktop files when the app asks for it, and tries the key before it builds", () => {
+test("the Kotlin workflow always signs every release (including Android-only and TV-only), and tries the key before it builds", () => {
   const w = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
-  assert.match(w, /\n      signed-updates:\n[^\n]*\n        type: boolean\n        default: false\n/);
+  assert.match(w, /\n      signed-updates:\n[^\n]*\n        type: boolean\n        default: true\n/);
   for (const name of ["The update key signs for the apps' public keys", "Sign SHA256SUMS", "Attach the signature"]) {
-    assert.ok(w.includes(`- name: ${name}\n        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'\n`), name);
+    const idx = w.indexOf(`- name: ${name}\n`);
+    assert.ok(idx >= 0, `missing step: ${name}`);
+    const nextLine = w.slice(idx + `- name: ${name}\n`.length).split("\n")[0];
+    assert.match(nextLine, /^\s+env:/, `${name} must run unconditionally (no if: skipping Android-only or TV-only releases), got: ${nextLine}`);
   }
+  assert.doesNotMatch(w, /if: inputs\.signed-updates/);
 });
 
 test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {
