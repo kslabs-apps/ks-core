@@ -1118,13 +1118,25 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                     }
                 },
         )
-        // The time under the finger or the pointer.
+        // The time under the finger or the pointer. On desktop the compact floating bar sits above the seek bar,
+        // so float the preview above the whole bar instead of covering the transport buttons.
         (dragging ?: hover)?.takeIf { state.canSeek }?.let { at ->
             val time = (at * duration).toLong()
             val mark = marks.firstOrNull { it.kind != MarkKind.Credits && time >= it.startMs && time < it.endMs }
+            val previewText = listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · ")
+            val offsetX = if (form == PlayerFormFactor.Desktop && mark == null) {
+                (width * at - 24.dp).coerceIn(0.dp, (width - 52.dp).coerceAtLeast(0.dp))
+            } else {
+                (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp))
+            }
+            val offsetY = when {
+                phone -> (-30).dp
+                form == PlayerFormFactor.Desktop -> (-82).dp
+                else -> (-34).dp
+            }
             Text(
-                listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · "),
-                Modifier.offset(x = (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp)), y = (if (phone) -30 else -34).dp)
+                previewText,
+                Modifier.offset(x = offsetX, y = offsetY)
                     .clip(RoundedCornerShape(6.dp)).background(Overlay.onFocus).padding(horizontal = 8.dp, vertical = 4.dp),
                 color = Color.White, fontSize = if (phone) 16.text else 12.text, textAlign = TextAlign.Center,
             )
