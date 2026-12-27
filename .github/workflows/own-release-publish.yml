@@ -303,7 +303,6 @@ jobs:
           # public script: end
       - name: Tell the site
         if: always() && steps.public.outputs.yes == 'true'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}
         run: node ks-core/typescript/tools/tell-site.mjs

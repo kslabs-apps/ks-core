@@ -8,9 +8,10 @@
 //     node tell-site.mjs --check    a rehearsal: sends a message that starts nothing, only to see
 //                                   that the key is there and allowed to send
 //
-// A release is public already when this runs, so it never fails one: when the site was not told or
-// does not show the version, the run's summary says so at its top level with the command to run by
-// hand, and the exit code is 0. `--check` exits 1 instead. The key is never printed.
+// When the site was not told or does not show the version, the run's summary says so at its top
+// level with the command to run by hand, and the exit code is 1 so the release run turns red
+// instead of silently staying green (Spec 55 Finding 10). The release itself is already public.
+// The key is never printed.
 
 import { appendFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -92,7 +93,7 @@ export async function tellSite(env, { check = false } = {}, io = {}) {
       summary(`## The website cannot be told about a release\n\n${why}.\n\nNothing was published. Repair this before the release: the website has no timed update.\n`);
       return 1;
     }
-    log(`::warning title=The website does not show ${app} ${tag}::${why}. ${tag} is public, but the website and the in-app updates do not offer it until you run: ${byHand(siteRepo)}`);
+    log(`::error title=The website does not show ${app} ${tag}::${why}. ${tag} is public, but the website and the in-app updates do not offer it until you run: ${byHand(siteRepo)}`);
     summary([
       `## The website does not show ${app} ${tag}: one command is needed`,
       "",
@@ -107,7 +108,7 @@ export async function tellSite(env, { check = false } = {}, io = {}) {
       `About a minute later ${manifestUrl} has to show ${tag}.`,
       "",
     ].join("\n"));
-    return 0;
+    return 1;
   };
 
   if (!token) return failed("The key KS_SITE_DISPATCH_TOKEN is not set (an organization secret for public repositories; the caller passes `secrets: inherit`)");

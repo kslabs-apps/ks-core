@@ -41,10 +41,10 @@ async function tell(options: { sent?: Answer[]; pages?: Answer[]; check?: boolea
   return { status, out, summary: text, messages, asked, waits };
 }
 
-/** Not told: the run stays green, and its summary has a heading and the exact command. */
+/** Not told: the run fails red (exit 1), and its summary has a heading and the exact command. */
 function needsAHand(r: Awaited<ReturnType<typeof tell>>, why: RegExp) {
-  assert.equal(r.status, 0, "a release is never failed by it");
-  assert.match(r.out, /^::warning title=The website does not show app mac-v1\.2\.3::/m);
+  assert.equal(r.status, 1, "a failed site notification turns the run red");
+  assert.match(r.out, /^::error title=The website does not show app mac-v1\.2\.3::/m);
   assert.ok(r.out.includes(COMMAND));
   assert.match(r.summary, /^## The website does not show app mac-v1\.2\.3: one command is needed\n/);
   assert.ok(r.summary.includes(`\n\`\`\`bash\n${COMMAND}\n\`\`\`\n`));
