@@ -165,6 +165,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --manifest-path rust/Cargo.toml
       - run: cargo test --manifest-path rust/Cargo.toml --features signed-update
+      - run: cargo test --manifest-path rust/Cargo.toml --features "signed-update,curl-transport"
       # The clean-room media module (specs/plan-media-engine.md, phase 1), on its own: it reads
       # kotlin/media-core's fixture corpus and shared probe results, and ffprobe as an oracle where present.
       - if: runner.os != 'Windows'

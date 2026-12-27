@@ -303,6 +303,30 @@ fn a_file_that_was_rolled_back_is_not_installed_again_unless_asked_and_another_f
     assert!(!record(&options).exists());
 }
 
+// issue: KU-067 (Claude Point 3)
+#[test]
+fn non_startup_swap_failures_do_not_permanently_block_a_healthy_version() {
+    let folder = Folder::new();
+    let Some((installed, dmg, trust, sums, signature)) = setup(&folder, "1.0.0", "1.1.0", ID) else { return println!("Skipped: no node") };
+    let start = |_: &[String]| -> io::Result<()> { Ok(()) };
+    let ctx = Context { os: "macos", exe: Some(installed.join("Contents/MacOS/Player")), pid: gone_pid(), start: &start };
+    let options = options(&folder, false);
+    let failed = confirm::failed_path(ID, &options.home);
+    fs::create_dir_all(failed.parent().unwrap()).unwrap();
+    let sha = sha256_file(&dmg).unwrap();
+
+    for reason in ["app_still_running", "move_old_failed", "move_new_failed"] {
+        fs::write(&failed, format!("{{\"version\":\"1.1.0\",\"sha256\":\"{sha}\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"{reason}\"}}")).unwrap();
+        let res = install_with_options(&dmg, "Player", &sums, Some(&signature), &trust, &ctx, &options);
+        assert!(matches!(res, Ok(Installation::Installing)), "{reason} should not block: {res:?}");
+    }
+    for reason in ["dead", "timeout", "open_failed"] {
+        fs::write(&failed, format!("{{\"version\":\"1.1.0\",\"sha256\":\"{sha}\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"{reason}\"}}")).unwrap();
+        let res = install_with_options(&dmg, "Player", &sums, Some(&signature), &trust, &ctx, &options);
+        assert!(matches!(res, Err(InstallError::Refused(Refusal::PreviouslyFailed))), "{reason} should block: {res:?}");
+    }
+}
+
 // issue: KU-067
 #[test]
 fn the_swap_script_starts_in_a_group_of_its_own_and_ignores_a_hang_up() {
