@@ -1036,13 +1036,13 @@ class VlcPlayerEngine private constructor(
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private val SEEK_KNOWN = setOf(PlaybackStatus.Playing, PlaybackStatus.Paused)
         private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
-        private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview")
+        private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview", "--no-osd")
 
         /** Passed in extra arguments (tests) to collect libVLC's playback statistics; see [stats]. */
         internal const val STATS_ARG = "--stats"
 
         /** For diagnosing playback problems: JAIPLAYER_VLC_LOG=<file> writes libVLC's detailed log there. */
-        private fun vlcArgs(withStats: Boolean): Array<String> {
+        internal fun vlcArgs(withStats: Boolean): Array<String> {
             val base = if (withStats) VLC_ARGS else VLC_ARGS + "--no-stats"
             val log = System.getenv("JAIPLAYER_VLC_LOG")?.takeIf { it.isNotBlank() }
             return if (log == null) base + "--quiet" else base + arrayOf("--file-logging", "--logfile=$log", "--log-verbose=2")

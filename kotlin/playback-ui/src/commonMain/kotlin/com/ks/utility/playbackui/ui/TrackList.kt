@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -184,21 +186,41 @@ internal fun formatDelaySeconds(delayMs: Long): String {
     return "$sign${absT / 10}.${absT % 10} s"
 }
 
-/** Compact timing offset row (±0.1 s and one-press Reset to 0) shown only where the engine supports it. */
+/**
+ * Compact timing offset row (±0.1 s and one-press Reset to 0) shown only where the engine supports it.
+ * Reset sits to the left of `−` and the readout keeps a fixed width, so `−` and `+` never shift
+ * horizontally when Reset appears or when the offset widens from `0.0 s` to `−10.0 s`.
+ */
 @Composable
-private fun TimingRow(delayMs: Long, onChange: (Long) -> Unit) {
+internal fun TimingRow(delayMs: Long, onChange: (Long) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.px, vertical = 4.px),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.px),
     ) {
-        Text(stringResource(Res.string.player_timing), Modifier.weight(1f), color = Overlay.soft, fontSize = 15.text, fontWeight = FontWeight.Medium)
-        Pill("−", { onChange(delayMs - DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_earlier), height = 36.px, fontSize = 18.text, padding = 10.px)
-        Text(formatDelaySeconds(delayMs), color = Color.White, fontSize = 15.text, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Pill("+", { onChange(delayMs + DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_later), height = 36.px, fontSize = 18.text, padding = 10.px)
+        Text(
+            stringResource(Res.string.player_timing),
+            Modifier.weight(1f),
+            color = Overlay.soft,
+            fontSize = 15.text,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
         if (delayMs != 0L) {
             Pill(stringResource(Res.string.player_delay_reset), { onChange(0L) }, height = 36.px, fontSize = 13.text, padding = 10.px)
         }
+        Pill("−", { onChange(delayMs - DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_earlier), height = 36.px, fontSize = 18.text, padding = 10.px)
+        Text(
+            formatDelaySeconds(delayMs),
+            Modifier.width(64.px),
+            color = Color.White,
+            fontSize = 15.text,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+        )
+        Pill("+", { onChange(delayMs + DELAY_STEP_MS) }, label = stringResource(Res.string.player_delay_later), height = 36.px, fontSize = 18.text, padding = 10.px)
     }
 }
 
