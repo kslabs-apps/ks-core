@@ -243,6 +243,9 @@ private fun ControlsScope.Chips(named: (String?) -> Unit) {
     if (config.episodeMenu && list != null) {
         Chip(null, PlayerIcons.Episodes, listName(), opener(Menu.Episodes)) { open(Menu.Episodes) }
     }
+    if (playback.chapters.size > 1) {
+        Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_chapters), opener(Menu.Chapters)) { open(Menu.Chapters) }
+    }
 }
 
 /**
@@ -777,6 +780,19 @@ private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
             close(); open(Menu.Episodes)
         }
     }
+    if (playback.chapters.size > 1) {
+        MoreMenuRow(PlayerIcons.Episodes, stringResource(Res.string.player_chapters)) {
+            close(); open(Menu.Chapters)
+        }
+        MoreMenuRow(PlayerIcons.Previous, stringResource(Res.string.player_chapter_previous), trailing = "PgUp") {
+            close()
+            com.ks.utility.playbackui.previousChapterMs(playback.chapters, clock.positionMs)?.let { send(PlayerEvent.SeekTo(it)) }
+        }
+        MoreMenuRow(PlayerIcons.Next, stringResource(Res.string.player_chapter_next), trailing = "PgDn") {
+            close()
+            com.ks.utility.playbackui.nextChapterMs(playback.chapters, clock.positionMs)?.let { send(PlayerEvent.SeekTo(it)) }
+        }
+    }
     if (list?.previous != null) {
         MoreMenuRow(PlayerIcons.Previous, stringResource(if (song != null) Res.string.player_previous_song else Res.string.player_previous), trailing = "P") {
             close(); send(PlayerEvent.Previous)
@@ -977,6 +993,14 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                             val from = (mark.startMs.toFloat() / duration).coerceIn(0f, 1f)
                             val to = (mark.endMs.toFloat() / duration).coerceIn(0f, 1f)
                             drawRect(if (phone) Overlay.softer else Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
+                        }
+                        if (state.chapters.size > 1) {
+                            val tickW = 2.dp.toPx()
+                            for (chapter in state.chapters) {
+                                if (chapter.startMs <= 0L || chapter.startMs >= duration) continue
+                                val at = (chapter.startMs.toFloat() / duration).coerceIn(0f, 1f)
+                                drawRect(Color.White.copy(alpha = 0.72f), Offset(size.width * at - tickW / 2f, 0f), Size(tickW, size.height))
+                            }
                         }
                         drawRoundRect(accent, size = Size(size.width * fraction, size.height), cornerRadius = round)
                     },

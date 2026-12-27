@@ -158,6 +158,8 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.Faster -> PlayerEvent.SetSpeed(com.ks.utility.playbackui.player.nextSpeed(playback.speed, faster = true))
     PlayerAction.NextItem -> PlayerEvent.Next
     PlayerAction.PreviousItem -> PlayerEvent.Previous
+    PlayerAction.NextChapter -> com.ks.utility.playbackui.nextChapterMs(playback.chapters, playback.positionMs)?.let { PlayerEvent.SeekTo(it) }
+    PlayerAction.PreviousChapter -> com.ks.utility.playbackui.previousChapterMs(playback.chapters, playback.positionMs)?.let { PlayerEvent.SeekTo(it) }
     PlayerAction.Skip -> PlayerEvent.Skip
     PlayerAction.SubtitleEarlier -> PlayerEvent.SetSubtitleDelay(playback.subtitleDelayMs - DELAY_STEP_MS)
     PlayerAction.SubtitleLater -> PlayerEvent.SetSubtitleDelay(playback.subtitleDelayMs + DELAY_STEP_MS)

@@ -21,6 +21,8 @@ internal enum class PlayerAction {
     Faster,
     NextItem,
     PreviousItem,
+    NextChapter,
+    PreviousChapter,
 
     /** Skip the intro or recap playing now. */
     Skip,

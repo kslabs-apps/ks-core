@@ -43,13 +43,16 @@ import com.ks.utility.playbackengine.player.playbackSpeeds
 import com.ks.utility.playbackui.PlayerConfig
 import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerUiState
+import com.ks.utility.playbackui.chapterDisplayName
+import com.ks.utility.playbackui.currentChapterIndex
+import com.ks.utility.playbackui.player.formatPlaybackTime
 import com.ks.utility.playbackui.player.formatSpeed
 import com.ks.utility.playbackui.player.stepSpeed
 import com.ks.utility.playbackui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
 /** The screen's own lists: one at a time, over the picture; Back closes it. */
-internal enum class Menu { Speed, Audio, Subtitles, Episodes, Sound }
+internal enum class Menu { Speed, Audio, Subtitles, Episodes, Chapters, Sound }
 
 /** One line of a list: what it says, a quieter note after it, whether it is the one in use. */
 internal data class Choice(val name: String, val selected: Boolean, val event: PlayerEvent)
@@ -141,6 +144,15 @@ internal fun BoxScope.MenuPanel(
                 Choice("${i + 1}.  $name", selected = i == list.index, event = PlayerEvent.PlayEpisode(item.id))
             }
         }.orEmpty()
+        Menu.Chapters -> {
+            val sorted = state.playback.chapters.sortedBy { it.startMs }
+            val current = currentChapterIndex(sorted, state.playback.positionMs)
+            val pattern = stringResource(Res.string.player_chapter_number, "%n%")
+            sorted.mapIndexed { i, ch ->
+                val name = chapterDisplayName(ch, i) { pattern.replace("%n%", it.toString()) }
+                Choice("$name  ·  ${formatPlaybackTime(ch.startMs)}", selected = i == current, event = PlayerEvent.SeekTo(ch.startMs))
+            }
+        }
     }
     val title = stringResource(
         when (menu) {
@@ -148,6 +160,7 @@ internal fun BoxScope.MenuPanel(
             Menu.Audio -> Res.string.player_audio
             Menu.Subtitles -> Res.string.player_subtitles
             Menu.Episodes -> if (state.song != null) Res.string.player_queue else Res.string.player_episodes
+            Menu.Chapters -> Res.string.player_chapters
             Menu.Sound -> Res.string.player_sound
         },
     )

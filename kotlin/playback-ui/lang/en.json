@@ -133,5 +133,10 @@
   "player.delayEarlier": "Earlier (−0.1 s)",
   "player.delayLater": "Later (+0.1 s)",
   "player.delayReset": "Reset",
-  "player.keyTiming": "Timing: G/H subtitles · J/K audio"
+  "player.keyTiming": "Timing: G/H subtitles · J/K audio",
+  "player.chapters": "Chapters",
+  "player.chapterNumber": "Chapter {number}",
+  "player.chapterPrevious": "Previous chapter",
+  "player.chapterNext": "Next chapter",
+  "player.keyChapters": "Chapters: PageUp / PageDown"
 }
