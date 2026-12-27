@@ -633,7 +633,7 @@ test("submodules are exported at the pinned commit when enabled, and ignored whe
 
   const withSub = join(temp(), "src");
   extractCleanArchive(mainRepo, mainSha, withSub, undefined, { submodules: true });
-  assert.equal(readFileSync(join(withSub, "ks-utility", "rust", "ks-sync", "Cargo.lock"), "utf8"), LOCK, "exact pinned commit exported");
+  assert.equal(readFileSync(join(withSub, "ks-utility", "rust", "ks-sync", "Cargo.lock"), "utf8").replaceAll("\r\n", "\n"), LOCK, "exact pinned commit exported");
   assert.equal(existsSync(join(withSub, "ks-utility", "dirty.txt")), false, "working tree changes never leak");
 
   // Uninitialized submodule fails loudly.
@@ -656,7 +656,7 @@ test("Gradle isolated home refuses ~/.gradle and passes GRADLE_USER_HOME on Mac 
   };
   await buildHere(w.root, w.job, { run, start: async (...a: any[]) => run(a[0], a[1], a[2]), exec: () => "rustc 1.99" });
   assert.ok(seen.length >= 2);
-  assert.ok(seen.every((s) => s.gradleHome === gradleHome));
+  assert.ok(seen.every((s) => s.gradleHome === gradleHome.replaceAll("\\", "/")));
   assert.equal(existsSync(gradleHome), true);
   assert.ok(!seen.some((s) => s.argv[0] === "cargo" && s.argv[1] === "clean"), "cargo.cleanOwn: false skips cargo clean");
 
