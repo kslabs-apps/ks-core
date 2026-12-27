@@ -4,6 +4,10 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+### Added
+
+- **`suite-check` stops a Mac app whose update does not install itself:** an app that lists `macos` in its `ks-suite.json` must use ks-utility's Mac update that checks the signature and replaces the app. Kiran Beam 1.8.1 only opened the image, so macOS blocked 1.9.0 until its owner allowed it.
+
 ## [0.38.1] - 2026-12-27
 
 ### Fixed
