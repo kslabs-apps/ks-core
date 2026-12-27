@@ -12,9 +12,9 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, lockHash, ownCrates, parseCargoLockChecksums, pruneTargetCacheDirs, verifyCargoCrateCache, writeTargetCacheMarker } from "../tools/cargo-cache.mjs";
 // @ts-ignore: a plain JavaScript module
-import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
+import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
-import { MIN_FREE_DISK_BYTES, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+import { MIN_FREE_DISK_BYTES, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
 // @ts-ignore: a plain JavaScript module
 import { isLink, removeBuildFolder, removeWithoutFollowing, unlinkLink } from "../tools/remove-build-folder.mjs";
 
@@ -24,6 +24,7 @@ const temp = () => mkdtempSync(join(tmpdir(), "ks-own-build-"));
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
 const cargoApp = loadConfig(at("own-build/cargo-app.json"));
 const tauriApp = loadConfig(at("own-build/tauri-app.json"));
+const gradleApp = loadConfig(at("own-build/gradle-app.json"));
 const posix = { skip: process.platform === "win32" };
 function write(path: string, text: string) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); }
 
@@ -76,6 +77,18 @@ test("an app's release-build.json is checked, line by line", () => {
   assert.match(bad((c) => { c.steps.compile[0].beside = ["../x.exe"]; }), /compile\[0\]\.beside: the names/);
   assert.match(bad((c) => { c.steps.prepare[0].beside = ["x.exe"]; }), /prepare\[0\]\.beside: .*in a compile step/);
   assert.match(bad((c) => { c.steps.compile[0].beside = ["app.exe"]; }), /no step makes the app itself for windows prod/);
+  assert.equal(configProblems(gradleApp).length, 0);
+  assert.deepEqual(expectedPrimaryFiles(gradleApp, "mac-v1.9.0"), ["sample-beam-v1.9.0-macos-arm64.dmg"]);
+  assert.deepEqual(expectedPrimaryFiles(gradleApp, "windows-v1.9.0"), ["sample-beam-v1.9.0-windows-x64.msi"]);
+  assert.match(bad((c) => { c.submodules = "yes"; }), /submodules: true or false/);
+  assert.match(bad((c) => { c.gradle = true; }), /gradle: an object/);
+  assert.match(bad((c) => { c.gradle = { extra: true }; }), /gradle\.extra: unknown/);
+  assert.match(bad((c) => { c.gradle = { isolatedHome: "yes" }; }), /gradle\.isolatedHome: true or false/);
+  assert.match(bad((c) => { c.cargo.cleanOwn = "no"; }), /cargo\.cleanOwn: true or false/);
+  assert.match(bad((c) => { c.mac.firstSigned = { version: "1.9", previousVersion: "1.8.1", reason: "r" }; }), /mac\.firstSigned\.version: X\.Y\.Z/);
+  assert.match(bad((c) => { c.mac.firstSigned = { version: "1.9.0", previousVersion: "bad", reason: "r" }; }), /mac\.firstSigned\.previousVersion: X\.Y\.Z/);
+  assert.match(bad((c) => { c.mac.firstSigned = { version: "1.9.0", previousVersion: "1.8.1", reason: "  " }; }), /mac\.firstSigned\.reason/);
+  assert.match(bad((c) => { c.mac.firstSigned = { version: "1.9.0", previousVersion: "1.8.1", reason: "r", permanent: true }; }), /mac\.firstSigned\.permanent: unknown/);
   assert.deepEqual(configProblems(null), ["it is not an object"]);
   assert.throws(() => loadConfig(join(temp(), "none.json")), /cannot be read/);
 });
@@ -583,4 +596,144 @@ esac`);
   assert.match(bad.stdout, /already on the PC: not uploaded again/, "the same Cargo.lock");
   assert.ok(bad.order.includes("extra end") && bad.order.includes("mac end") && bad.order.includes("removed"), "the Mac finished, and the PC is clean");
   assert.deepEqual([metrics(bad.stdout).windows.stop, metrics(bad.stdout).windows.targetCache.hit, metrics(bad.stdout).mac.stop], ["compile-1", true, null]);
+});
+
+test("submodules are exported at the pinned commit when enabled, and ignored when not", () => {
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", args, { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const subRepo = temp(), mainRepo = temp();
+  write(join(subRepo, "rust", "ks-sync", "Cargo.lock"), LOCK);
+  git("init", "-q", subRepo);
+  git("-C", subRepo, "add", "-A");
+  git("-C", subRepo, "-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "sub-one");
+  const pinnedSha = git("-C", subRepo, "rev-parse", "HEAD");
+  write(join(subRepo, "rust", "ks-sync", "Cargo.lock"), `${LOCK}\n# newer\n`);
+  git("-C", subRepo, "add", "-A");
+  git("-C", subRepo, "-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "sub-two");
+  const newerSha = git("-C", subRepo, "rev-parse", "HEAD");
+
+  write(join(mainRepo, "app.txt"), "main");
+  git("init", "-q", mainRepo);
+  git("-C", mainRepo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subRepo, "ks-utility");
+  git("-C", join(mainRepo, "ks-utility"), "checkout", "-q", pinnedSha);
+  git("-C", mainRepo, "add", "-A");
+  git("-C", mainRepo, "-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "main-one");
+  // Leave the submodule working tree dirty and on a newer commit: export must still use pinnedSha.
+  git("-C", join(mainRepo, "ks-utility"), "checkout", "-q", newerSha);
+  write(join(mainRepo, "ks-utility", "dirty.txt"), "should not appear");
+  const mainSha = git("-C", mainRepo, "rev-parse", "HEAD");
+
+  const withoutSub = join(temp(), "src");
+  extractCleanArchive(mainRepo, mainSha, withoutSub);
+  assert.equal(existsSync(join(withoutSub, "app.txt")), true);
+  assert.equal(existsSync(join(withoutSub, "ks-utility", "rust", "ks-sync", "Cargo.lock")), false);
+
+  const withSub = join(temp(), "src");
+  extractCleanArchive(mainRepo, mainSha, withSub, undefined, { submodules: true });
+  assert.equal(readFileSync(join(withSub, "ks-utility", "rust", "ks-sync", "Cargo.lock"), "utf8"), LOCK, "exact pinned commit exported");
+  assert.equal(existsSync(join(withSub, "ks-utility", "dirty.txt")), false, "working tree changes never leak");
+
+  // Uninitialized submodule fails loudly.
+  const emptyMain = join(temp(), "clone");
+  git("clone", "-q", mainRepo, emptyMain);
+  assert.throws(() => extractCleanArchive(emptyMain, mainSha, join(temp(), "src"), undefined, { submodules: true }), /submodule ks-utility is not checked out/);
+});
+
+test("Gradle isolated home refuses ~/.gradle and passes GRADLE_USER_HOME on Mac and Windows", async () => {
+  assert.throws(() => assertDedicatedReleaseGradleHome(join(homedir(), ".gradle")), /development Gradle folder/);
+  assert.throws(() => assertDedicatedReleaseGradleHome("C:\\Users\\x\\.gradle\\"), /development Gradle folder/);
+  const gradleHome = join(temp(), "release-gradle-home");
+  const w = workFolder("prod", { config: gradleApp, gradleHome }, gradleApp);
+  mkdirSync(dirname(join(w.root, "src", gradleApp.cargo.lock)), { recursive: true });
+  write(join(w.root, "src", gradleApp.cargo.lock), LOCK);
+  const seen: { argv: string[]; gradleHome?: string }[] = [];
+  const run = (_: string, argv: string[], options: any) => {
+    seen.push({ argv, gradleHome: options.env.GRADLE_USER_HOME });
+    if (argv[0] === "sh") write(argv.at(-1)!, "msi");
+  };
+  await buildHere(w.root, w.job, { run, start: async (...a: any[]) => run(a[0], a[1], a[2]), exec: () => "rustc 1.99" });
+  assert.ok(seen.length >= 2);
+  assert.ok(seen.every((s) => s.gradleHome === gradleHome));
+  assert.equal(existsSync(gradleHome), true);
+  assert.ok(!seen.some((s) => s.argv[0] === "cargo" && s.argv[1] === "clean"), "cargo.cleanOwn: false skips cargo clean");
+
+  // Windows remote runner passes gradleHome in job.json and creates the folder.
+  const winRoot = temp(), log: string[] = [];
+  let sentJob: any = null;
+  write(join(winRoot, "stage", "src", gradleApp.cargo.lock), LOCK);
+  const exec = (cmd: string, args: string[]) => {
+    log.push([cmd, ...args].join(" "));
+    if (cmd === "tar") sentJob = JSON.parse(readFileSync(join(winRoot, "stage", "job.json"), "utf8"));
+    if (cmd === "scp" && /sums\.txt$/.test(args[1])) writeFileSync(args[1], `${hex("msi")}  a.msi\n`);
+    if (cmd === "scp" && /\/out\/\*$/.test(args[0])) writeFileSync(join(args[1], "a.msi"), "msi");
+    return "";
+  };
+  buildOnWindows(winRoot, { config: gradleApp, variant: "prod", version: "1.9.0", commit: "b".repeat(40), host: "pc", winCargoHome: "C:/home/a", winGradleHome: "C:/gradle/a", winTargetCacheRoot: "C:/cache/a", warm: false }, exec);
+  assert.ok(log.some((l) => l.includes("'C:/gradle/a'")), "remote creates isolated Gradle home");
+  assert.equal(sentJob?.gradleHome, "C:/gradle/a");
+});
+
+test("cargo.cleanOwn: false skips cargo clean even when target/release exists", async () => {
+  const cache = temp(), log: string[] = [];
+  const w = workFolder("prod", { config: gradleApp, targetCacheRoot: cache }, gradleApp);
+  write(join(w.root, "src", gradleApp.cargo.lock), LOCK);
+  const key = targetCacheName(gradleApp, join(w.root, "src"), "windows", "prod", "rustc 1.99");
+  write(join(cache, key, "release", "kept.txt"), "keep");
+  const run = (_: string, argv: string[]) => {
+    log.push(argv.join(" "));
+    if (argv[0] === "sh") write(argv.at(-1)!, "msi");
+  };
+  await buildHere(w.root, w.job, { run, start: async (...a: any[]) => run(a[0], a[1]), exec: () => "rustc 1.99" });
+  assert.ok(!log.some((l) => l.startsWith("cargo clean")), "cargo clean was skipped");
+  assert.equal(readFileSync(join(cache, key, "release", "kept.txt"), "utf8"), "keep");
+});
+
+test("mac.firstSigned allows only the exact ad-hoc previousVersion -> version transition", posix, async () => {
+  const adhocKeys = (installedVersion: string, { adhoc = true, hasCert = false } = {}) => (cmd: string, args: string[]) => {
+    if (cmd === "security" && args[0] === "list-keychains" && !args.includes("-s")) return '    "/Users/a/login.keychain-db"\n';
+    if (cmd === "security" && args[0] === "find-identity") return `  1) ${SHA1.toUpperCase()} "Suite signing"\n`;
+    if (cmd === "security" && args[0] === "find-certificate") return "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+    if (cmd === "codesign" && args[1]?.startsWith("--extract-certificates=")) {
+      if (hasCert) writeFileSync(`${args[1].split("=")[1]}0`, "der");
+      return "";
+    }
+    if (cmd === "codesign" && args[0] === "-dv") return adhoc ? "Signature=adhoc\n" : "Authority=Other\n";
+    if (cmd === "openssl") return `x Fingerprint=${colons(args.includes("-sha1") ? SHA1 : args.includes("DER") ? "cd".repeat(32) : SHA256)}\n`.replace("x ", args.includes("-sha1") ? "SHA1 " : "SHA256 ");
+    if (cmd.endsWith("PlistBuddy")) return `${installedVersion}\n`;
+    return "";
+  };
+  const fs = gradleApp.mac.firstSigned;
+  const check = (version: string, installedVersion: string, opts?: { adhoc?: boolean; hasCert?: boolean; firstSigned?: any }) =>
+    verifyInstalledAppCert({ keychainCertSha256: SHA256, keychainSha1: SHA1, refApp: "/Applications/Sample Beam.app", version, firstSigned: opts && "firstSigned" in opts ? opts.firstSigned : fs, exec: adhocKeys(installedVersion, opts) });
+
+  assert.equal(check("1.9.0", "1.8.1").ok, true, "exact 1.8.1 ad-hoc -> 1.9.0 allowed");
+  assert.equal(check("1.9.0", "1.8.1", { firstSigned: null }).ok, false, "refused without firstSigned");
+  assert.match(check("1.9.1", "1.8.1").problem, /only allows version 1\.9\.0/, "refused for later version");
+  assert.match(check("1.9.0", "1.8.0").problem, /from 1\.8\.1 to 1\.9\.0/, "refused for wrong installed version");
+  assert.match(check("1.9.0", "1.8.1", { adhoc: false }).problem, /not ad hoc signed/, "refused when not ad hoc");
+  assert.match(check("1.9.0", "1.8.1", { hasCert: true }).problem, /mismatch/, "never bypasses a real certificate");
+
+  // Full Mac buildHere resolves repo-relative mac.bundle path inside src and signs only while keychain is open.
+  const w = workFolder("prod", { platform: "mac", version: "1.9.0", config: gradleApp, keychain: "k", refApp: "/Applications/Sample Beam.app" }, gradleApp);
+  write(join(w.root, "src", gradleApp.cargo.lock), LOCK);
+  const absBundle = join(w.root, "src", gradleApp.mac.bundle.prod);
+  const log: string[] = [];
+  let open = false;
+  const sign = (_: string, fn: (path: string) => unknown) => { open = true; try { return fn("/k"); } finally { open = false; } };
+  const baseExec = adhocKeys("1.8.1");
+  await buildHere(w.root, w.job, {
+    sign,
+    exec: (cmd: string, args: string[]) => (cmd.endsWith("PlistBuddy") && args[2]?.startsWith(absBundle) ? "1.9.0\n" : baseExec(cmd, args)),
+    run: (_: string, argv: string[]) => {
+      log.push(`${open ? "open" : "closed"} ${argv.join(" ")}`);
+      if (argv[0] === "./gradlew") mkdirSync(join(absBundle, "Contents"), { recursive: true });
+      if (argv[1] === "scripts/mac/make-dmg.sh") write(argv.at(-1)!, "dmg");
+    },
+  });
+  assert.ok(log.some((l) => l.startsWith("open sh scripts/mac/sign-app.sh " + absBundle)), "repo-relative mac.bundle resolved to src/");
+  assert.ok(log.some((l) => l.startsWith("closed ./gradlew ")));
+  assert.ok(log.some((l) => l.startsWith("closed sh scripts/mac/make-dmg.sh ")));
 });

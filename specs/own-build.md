@@ -24,9 +24,11 @@ Run from the app's checkout, with ks-core's tools from a checkout or from `node_
 ## release-build.json
 One file in the app's root. An unknown word in it stops the build. Every path in it is a plain one inside the repository: letters, digits, `_`, `-`, `.` and `/`, never `..` (the `.app` may have spaces). Such a value can end up in a path or a command on either computer.
 
-- `app`, `repo`, `cargo.lock`, `cargo.manifest`, `cargo.config` (optional), `renamedFrom` (optional).
+- `app`, `repo`, `cargo.lock`, `cargo.manifest`, `cargo.config` (optional), `cargo.cleanOwn` (optional, default `true`; set `false` for library-only or Gradle-driven Rust builds with no root app crate), `renamedFrom` (optional).
+- `submodules` (optional, default `false`): when `true`, exports git submodules pinned at the commit (recursively) into the clean archive for both Mac and Windows.
+- `gradle` (optional): `{ "isolatedHome": true }` sets a dedicated per-app `GRADLE_USER_HOME` (refusing `~/.gradle`) on Mac and Windows; override with `--gradle-home` / `--win-gradle-home`.
 - `files.mac` and `files.windows`: the package's name for `prod` and `dev`, with `{version}`. An app with one system leaves the other out.
-- `mac.bundle` (`prod`, `dev`): where the steps leave the `.app`. `mac.installed`: the released app in `/Applications`, whose certificate the new one must have.
+- `mac.bundle` (`prod`, `dev`): where the steps leave the `.app` (either `{target}/...` or a path inside the repository). `mac.installed`: the released app in `/Applications`, whose certificate the new one must have. `mac.firstSigned` (optional): `{ "version", "previousVersion", "reason" }` — a one-version named exception allowing the first signed release when the installed `previousVersion` is genuinely ad hoc signed (never bypasses a real certificate or any other version).
 - `target` (optional): the folder in the repository whose `release/` the app's packaging scripts read; it is linked to the real one during the build.
 - `steps`: `prepare`, `compile`, `mac.bundle`, `mac.sign`, `mac.package`, `windows.package`. A step has `run` (a list of words, no shell), and may have `in` (a folder), `variant`, `platform`, `warm: false` (not when warming) and `rehearse: true` (a signing step that also works on a throw-away app).
 - `beside` (optional, a `compile` step): the names of programs that the step makes and the app does not need while it compiles, for example `["voice.exe"]`. The step then runs at the same time as the app's own, see [Speed](#speed). An app without such programs leaves it out.

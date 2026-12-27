@@ -3,7 +3,7 @@
 // be the key the installed app was signed with. Used by release-build.mjs. macOS's own tools.
 // Never reads or prints a private key or a password.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -32,6 +32,77 @@ export function verifyMacCertMatch({ keychainCertSha256, installedAppCertSha256 
     };
   }
   return { ok: true, sha256: keyHex };
+}
+
+/** Reads codesign info text (stderr merged) for `appPath`. */
+function readCodesignInfo(appPath, exec = execFileSync) {
+  if (exec !== execFileSync) {
+    return String(exec("codesign", ["-dv", "--verbose=4", appPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) ?? "");
+  }
+  const r = spawnSync("codesign", ["-dv", "--verbose=4", appPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return `${r.stdout ?? ""}${r.stderr ?? ""}`;
+}
+
+/**
+ * Checks the keychain signing certificate against the installed app.
+ * Normally requires an exact certificate SHA-256 match.
+ * Allows a one-version, named `firstSigned` exception ONLY when the installed app
+ * has no signing certificate (is genuinely `Signature=adhoc`), its version matches
+ * `firstSigned.previousVersion`, and the release version matches `firstSigned.version`.
+ */
+export function verifyInstalledAppCert({ keychainCertSha256, keychainSha1 = "", refApp, version = "", firstSigned = null, exec = execFileSync }) {
+  const keyHex = normalizeHex(keychainCertSha256);
+  if (!HEX_64.test(keyHex)) {
+    return { ok: false, problem: "keychain certificate SHA-256 is missing or invalid" };
+  }
+  let appSha = null;
+  let readErr = null;
+  try {
+    appSha = readAppCertSha256(refApp, exec);
+  } catch (e) {
+    readErr = e;
+  }
+  if (appSha !== null) {
+    return verifyMacCertMatch({ keychainCertSha256: keyHex, installedAppCertSha256: appSha });
+  }
+  if (!firstSigned) {
+    return { ok: false, problem: readErr?.message || `no signing certificate found in ${refApp}` };
+  }
+  if (version !== firstSigned.version) {
+    return {
+      ok: false,
+      problem: `installed app ${refApp} has no signing certificate, and firstSigned exception only allows version ${firstSigned.version} (building ${version || "unknown"})`,
+    };
+  }
+  let info = "";
+  try {
+    info = readCodesignInfo(refApp, exec);
+  } catch (e) {
+    return { ok: false, problem: `could not inspect signature of ${refApp}: ${e.message}` };
+  }
+  if (!/^Signature=adhoc\b/m.test(info)) {
+    return {
+      ok: false,
+      problem: `installed app ${refApp} is not ad hoc signed; firstSigned exception applies only to an ad hoc previous release`,
+    };
+  }
+  let installedVersion = "";
+  try {
+    installedVersion = String(exec("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", join(refApp, "Contents/Info.plist")], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })).trim();
+  } catch (e) {
+    return { ok: false, problem: `could not read version of ${refApp}: ${e.message}` };
+  }
+  if (installedVersion !== firstSigned.previousVersion) {
+    return {
+      ok: false,
+      problem: `firstSigned exception only allows upgrading from ${firstSigned.previousVersion} to ${firstSigned.version}, but installed ${refApp} reports ${installedVersion || "unknown"}`,
+    };
+  }
+  console.log(`NOTE: first-signed exception applied for ${firstSigned.previousVersion} -> ${version} (${firstSigned.reason}); installed app is ad hoc signed${keychainSha1 ? ` (keychain SHA-1=${keychainSha1})` : ""}.`);
+  return { ok: true, firstSigned: true, sha256: keyHex };
 }
 
 /** Resolves a macOS keychain name (e.g. `ks-release`) or path to its absolute file path. */
@@ -193,6 +264,8 @@ export function resolveKeychainSigningIdentity(keychainPath, { requireTrusted = 
 export function preflightMacSigningCert({
   keychainName = DEFAULT_KEYCHAIN,
   refApp,
+  version = "",
+  firstSigned = null,
   requireTrusted = true,
   exec = execFileSync,
 } = {}) {
@@ -204,8 +277,7 @@ export function preflightMacSigningCert({
     throw new Error(`reference installed app not found: ${refApp}`);
   }
   const resolved = resolveKeychainSigningIdentity(kcPath, { requireTrusted: false, exec });
-  const appSha = readAppCertSha256(refApp, exec);
-  const match = verifyMacCertMatch({ keychainCertSha256: resolved.sha256, installedAppCertSha256: appSha });
+  const match = verifyInstalledAppCert({ keychainCertSha256: resolved.sha256, keychainSha1: resolved.sha1, refApp, version, firstSigned, exec });
   if (!match.ok) throw new Error(match.problem);
 
   let trusted = true;
@@ -228,7 +300,8 @@ export function preflightMacSigningCert({
     if (trustWarning) console.warn(trustWarning);
   }
 
-  console.log(`Mac signing preflight OK (keychain=${keychainName}, SHA-1=${resolved.sha1}, SHA-256 matches ${refApp}).`);
+  const certNote = match.firstSigned ? `first-signed exception ${firstSigned.previousVersion} -> ${version}` : `SHA-256 matches ${refApp}`;
+  console.log(`Mac signing preflight OK (keychain=${keychainName}, SHA-1=${resolved.sha1}, ${certNote}).`);
   console.log(`NOTE: the password of the keychain "${keychainName}" is asked for once compiling is done.`);
   return { kcPath, ...resolved, trusted, trustWarning };
 }

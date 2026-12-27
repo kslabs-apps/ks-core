@@ -9,7 +9,8 @@
 //   plan             Prints the steps. --version <X.Y.Z> [--variant prod|dev]
 //   build            --version <X.Y.Z> [--commit <sha>] [--platform mac|windows|all] [--variant dev,prod]
 //                    [--work <new folder>] [--win-host win-test] [--keychain ks-release] [--ref-app <app>]
-//                    [--cargo-home <dir>] [--win-cargo-home <dir>] [--win-target-cache <dir>] [--no-target-cache]
+//                    [--cargo-home <dir>] [--win-cargo-home <dir>] [--gradle-home <dir>] [--win-gradle-home <dir>]
+//                    [--win-target-cache <dir>] [--no-target-cache]
 //   warm-cache       Compiles on Windows only to fill the kept third-party code. [--variant prod|dev]
 //   rehearse         Everything of a release that can be tried without building or publishing:
 //                    --version <X.Y.Z> [--platform ...] [--win-host ...] [--keychain ...] [--no-signing]
@@ -34,7 +35,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
-import { DEFAULT_KEYCHAIN, preflightMacSigningCert, readAppCertSha256, resolveKeychainSigningIdentity, verifyMacCertMatch, withSigningKeychain } from "./mac-keychain.mjs";
+import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseSums } from "./release-verify.mjs";
 import { isSafeRemoteBuildDir, unlinkLink } from "./remove-build-folder.mjs";
@@ -70,6 +71,15 @@ export function configProblems(c) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo ?? "")) problems.push("repo: <owner>/<name>");
   for (const key of ["lock", "manifest"]) if (!isPlainPath(c.cargo?.[key])) problems.push(`cargo.${key}: ${PLAIN}`);
   for (const [name, path] of [["cargo.config", c.cargo?.config], ["target", c.target]]) if (path !== undefined && !isPlainPath(path)) problems.push(`${name}: ${PLAIN}`);
+  if (c.cargo?.cleanOwn !== undefined && typeof c.cargo.cleanOwn !== "boolean") problems.push("cargo.cleanOwn: true or false");
+  if (c.submodules !== undefined && typeof c.submodules !== "boolean") problems.push("submodules: true or false");
+  if (c.gradle !== undefined) {
+    if (!c.gradle || typeof c.gradle !== "object" || Array.isArray(c.gradle)) problems.push("gradle: an object");
+    else {
+      for (const key of Object.keys(c.gradle)) if (key !== "isolatedHome") problems.push(`gradle.${key}: unknown`);
+      if (c.gradle.isolatedHome !== undefined && typeof c.gradle.isolatedHome !== "boolean") problems.push("gradle.isolatedHome: true or false");
+    }
+  }
   const platforms = PLATFORMS.filter((p) => c.files?.[p]);
   if (!platforms.length) problems.push("files: at least one of mac and windows");
   for (const p of platforms) for (const v of VARIANTS) {
@@ -78,8 +88,18 @@ export function configProblems(c) {
   if (c.files?.mac) {
     for (const v of VARIANTS) if (!/\.app$/.test(c.mac?.bundle?.[v] ?? "") || !isPlainPath(c.mac.bundle[v].replace(/^\{target\}\//, "").replaceAll(" ", "_"))) problems.push(`mac.bundle.${v}: the .app, a plain path (spaces are allowed), {target}/ in front where it is there`);
     if (!/^\/Applications\/\w[\w. -]*\.app$/.test(c.mac?.installed ?? "")) problems.push("mac.installed: the released app in /Applications, whose certificate must be the same");
+    if (c.mac?.firstSigned !== undefined) {
+      const fs = c.mac.firstSigned;
+      if (!fs || typeof fs !== "object" || Array.isArray(fs)) problems.push("mac.firstSigned: an object with version, previousVersion and reason");
+      else {
+        for (const key of Object.keys(fs)) if (!["version", "previousVersion", "reason"].includes(key)) problems.push(`mac.firstSigned.${key}: unknown`);
+        if (!/^\d+\.\d+\.\d+$/.test(fs.version ?? "")) problems.push("mac.firstSigned.version: X.Y.Z");
+        if (!/^\d+\.\d+\.\d+$/.test(fs.previousVersion ?? "")) problems.push("mac.firstSigned.previousVersion: X.Y.Z");
+        if (typeof fs.reason !== "string" || !fs.reason.trim()) problems.push("mac.firstSigned.reason: a non-empty explanation");
+      }
+    }
   }
-  for (const key of Object.keys(c)) if (!["app", "repo", "cargo", "target", "files", "mac", "steps", "renamedFrom"].includes(key)) problems.push(`${key}: unknown`);
+  for (const key of Object.keys(c)) if (!["app", "repo", "cargo", "gradle", "submodules", "target", "files", "mac", "steps", "renamedFrom"].includes(key)) problems.push(`${key}: unknown`);
   if (c.renamedFrom !== undefined && typeof c.renamedFrom !== "string") problems.push("renamedFrom: the app's earlier names, with commas between");
   if (!c.steps?.compile?.length) problems.push("steps.compile: at least one step");
   for (const [section, steps] of Object.entries(c.steps ?? {})) {
@@ -264,8 +284,33 @@ export function runPreflight({
   return { ok: problems.length === 0, commit: resolvedCommit, freeBytes, notices, problems };
 }
 
+/** Exports git submodules pinned at `commit` (recursively) from their local checkouts. */
+function extractSubmodules(repoDir, commit, destDir, exec = execFileSync) {
+  const tree = String(exec("git", ["-C", repoDir, "ls-tree", "-r", commit], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  for (const line of tree.split(/\r?\n/)) {
+    const m = /^160000\s+commit\s+([0-9a-f]{40})\t(.+)$/.exec(line);
+    if (!m) continue;
+    const [, subSha, subPath] = m;
+    if (!isPlainPath(subPath)) throw new Error(`unsafe submodule path: ${subPath}`);
+    const subDir = join(repoDir, subPath);
+    if (!existsSync(join(subDir, ".git"))) {
+      throw new Error(`submodule ${subPath} is not checked out (expected commit ${subSha.slice(0, 12)})`);
+    }
+    const subDest = join(destDir, subPath);
+    mkdirSync(subDest, { recursive: true });
+    const tarPath = join(destDir, "..", ".ks-submodule-archive.tar");
+    try {
+      exec("git", ["-C", subDir, "archive", "--format=tar", "-o", tarPath, subSha], { stdio: ["ignore", "pipe", "pipe"] });
+      exec("tar", ["-xf", tarPath, "-C", subDest], { stdio: ["ignore", "pipe", "pipe"] });
+    } finally {
+      if (existsSync(tarPath)) unlinkSync(tarPath);
+    }
+    extractSubmodules(subDir, subSha, subDest, exec);
+  }
+}
+
 /** Extracts a clean commit copy via `git archive` (never builds from a dirty worktree). */
-export function extractCleanArchive(repoDir, commit, destDir, exec = execFileSync) {
+export function extractCleanArchive(repoDir, commit, destDir, exec = execFileSync, { submodules = false } = {}) {
   mkdirSync(destDir, { recursive: true });
   const tarPath = join(destDir, "..", ".ks-archive.tar");
   try {
@@ -274,6 +319,7 @@ export function extractCleanArchive(repoDir, commit, destDir, exec = execFileSyn
   } finally {
     if (existsSync(tarPath)) unlinkSync(tarPath);
   }
+  if (submodules) extractSubmodules(repoDir, commit, destDir, exec);
 }
 
 /** Refuses any directory that already exists and contains files. */
@@ -320,6 +366,17 @@ export function startStep(platform, argv, options) {
 
 /** With forward slashes, which Git Bash, cargo and Node all take on Windows. */
 const slashes = (path) => (process.platform === "win32" ? path.replaceAll("\\", "/") : path);
+
+/** Refuses the owner's development `~/.gradle` directory. */
+export function assertDedicatedReleaseGradleHome(gradleHome) {
+  if (!gradleHome) throw new Error("release GRADLE_USER_HOME is required");
+  const normalized = String(gradleHome).replaceAll("\\", "/").replace(/\/+$/, "");
+  const homeNorm = homedir().replaceAll("\\", "/").replace(/\/+$/, "");
+  if (normalized === `${homeNorm}/.gradle` || /\/\.gradle$/i.test(normalized)) {
+    throw new Error(`refusing to use development Gradle folder "${gradleHome}"; use a dedicated release-only folder`);
+  }
+  return gradleHome;
+}
 
 /** The environment of a clean build (D45): its own target folder and Cargo home, and no shared caches. */
 export const buildEnv = (targetDir, cargoHome) => ({ CARGO_TARGET_DIR: targetDir, CARGO_HOME: assertDedicatedReleaseCargoHome(cargoHome), RUSTC_WRAPPER: "", SCCACHE_DIR: "", STREAMFLIX_FFMPEG_CACHE: "" });
@@ -387,21 +444,29 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
       writeTargetCacheMarker(target, { key: name, variant });
     }
     mkdirSync(target, { recursive: true });
-    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)) };
+    const gradleEnv = job.gradleHome ? { GRADLE_USER_HOME: slashes(assertDedicatedReleaseGradleHome(job.gradleHome)) } : {};
+    if (job.gradleHome) mkdirSync(job.gradleHome, { recursive: true });
+    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv };
     const file = fileName(config, platform, variant, version);
     const values = { version, variant, target: slashes(target), out: slashes(out), file: slashes(join(out, file)) };
-    if (platform === "mac") values.bundle = config.mac.bundle[variant].replaceAll("{target}", target);
+    if (platform === "mac") {
+      const rawBundle = config.mac.bundle[variant];
+      values.bundle = rawBundle.includes("{target}") ? rawBundle.replaceAll("{target}", target) : join(src, rawBundle);
+    }
     const all = (section, more = {}) => stepsOf(config, section, { platform, variant, warm }, { ...values, ...more })
       .forEach((s, i) => step(`${section}-${i + 1}`, () => run(platform, s.run, { cwd: join(src, s.in), env })));
 
     all("prepare");
     // Our own code is compiled anew every time, and no package of an earlier version may stay (D112);
-    // also after a build that stopped half-way.
+    // also after a build that stopped half-way. Skipped when cargo.cleanOwn is false (e.g. library crate
+    // or Gradle-driven build with no root Rust app crate).
     const besideTarget = join(target, "beside"), compile = stepsOf(config, "compile", { platform, variant, warm }, values);
     const programs = compile.flatMap((s) => s.beside ?? []);
-    for (const [name, folder] of [["clean-own-code", target], ["clean-own-code-beside", besideTarget]]) if (existsSync(join(folder, "release"))) step(name, () => {
+    const skipCleanOwn = config.cargo.cleanOwn === false;
+    const crates = skipCleanOwn ? [] : ownCrates(lock());
+    for (const [name, folder] of [["clean-own-code", target], ["clean-own-code-beside", besideTarget]]) if (!skipCleanOwn && existsSync(join(folder, "release"))) step(name, () => {
       for (const old of ["bundle", ...programs]) rmSync(join(folder, "release", old), { recursive: true, force: true });
-      run(platform, ["cargo", "clean", "--release", "--manifest-path", config.cargo.manifest, ...ownCrates(lock()).flatMap((c) => ["-p", c])], { cwd: src, env: { ...env, CARGO_TARGET_DIR: slashes(folder) } });
+      if (crates.length) run(platform, ["cargo", "clean", "--release", "--manifest-path", config.cargo.manifest, ...crates.flatMap((c) => ["-p", c])], { cwd: src, env: { ...env, CARGO_TARGET_DIR: slashes(folder) } });
     });
     if (!programs.length) all("compile");
     else {
@@ -440,7 +505,7 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
       if (variant === "prod") {
         step("mac.sign", () => sign(job.keychain, (keychain) => {
           const identity = resolveKeychainSigningIdentity(keychain, { requireTrusted: true, exec });
-          const match = verifyMacCertMatch({ keychainCertSha256: identity.sha256, installedAppCertSha256: readAppCertSha256(job.refApp, exec) });
+          const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp: job.refApp, version, firstSigned: config.mac?.firstSigned, exec });
           if (!match.ok) throw new Error(match.problem);
           all("mac.sign", { identity: identity.sha1 });
         }));
@@ -532,20 +597,21 @@ export function removeOnWindows(host, dir, exec = execFileSync) {
 
 /** Builds on the Windows PC and brings the checked files to `root`/out. */
 export function buildOnWindows(root, job, exec = execFileSync) {
-  const { host, commit, winCargoHome, winTargetCacheRoot } = job;
+  const { host, commit, winCargoHome, winGradleHome, winTargetCacheRoot } = job;
   assertDedicatedReleaseCargoHome(winCargoHome);
-  for (const path of [winCargoHome, winTargetCacheRoot].filter(Boolean)) plainFolder(path);
+  if (winGradleHome) assertDedicatedReleaseGradleHome(winGradleHome);
+  for (const path of [winCargoHome, winGradleHome, winTargetCacheRoot].filter(Boolean)) plainFolder(path);
   const remoteBase = `${REMOTE_BUILD_ROOT}/${job.config.app}-${job.variant}-${job.version}-${commit.slice(0, 12)}-${Date.now()}`;
   const script = remoteScript(remoteBase);
   const stage = join(root, "stage"), inherit = { stdio: "inherit" };
   mkdirSync(stage, { recursive: true });
-  writeFileSync(join(stage, "job.json"), JSON.stringify({ ...job, cargoHome: winCargoHome, targetCacheRoot: winTargetCacheRoot || null }));
+  writeFileSync(join(stage, "job.json"), JSON.stringify({ ...job, cargoHome: winCargoHome, gradleHome: winGradleHome || null, targetCacheRoot: winTargetCacheRoot || null }));
   exec("tar", ["-cf", join(root, "bundle.tar"), "-C", stage, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" }, ...inherit });
   writeFileSync(join(root, "build.sh"), script);
   // The time around the build, which the PC does not see.
   const times = {};
   const timed = (name, fn) => { const from = Date.now(); try { return fn(); } finally { times[name] = Math.round((Date.now() - from) / 100) / 10; } };
-  const made = [remoteBase, winCargoHome, winTargetCacheRoot].filter(Boolean).map((p) => `'${p}'`).join(",");
+  const made = [remoteBase, winCargoHome, winGradleHome, winTargetCacheRoot].filter(Boolean).map((p) => `'${p}'`).join(",");
   try {
     remotePowershell(host, `New-Item -ItemType Directory -Force -Path ${made} | Out-Null`, inherit, exec);
     timed("upload", () => { for (const f of ["bundle.tar", "build.sh"]) exec("scp", [join(root, f), `${host}:${remoteBase}/${f}`], inherit); });
@@ -636,7 +702,7 @@ async function buildVariant(o, variant, work) {
     const job = { config, platform, variant, version, commit, repo, warm: o.warm, previous: variant === "prod" && !o.warm && fetchPrevious({ config, platform, version, repo, root }) };
     if (platform === "mac") {
       cpSync(o.src, join(root, "src"), { recursive: true, verbatimSymlinks: true });
-      Object.assign(job, { cargoHome: o.cargoHome, keychain: o.keychain, refApp: o.refApp });
+      Object.assign(job, { cargoHome: o.cargoHome, gradleHome: o.gradleHome || null, keychain: o.keychain, refApp: o.refApp });
       writeFileSync(join(root, "job.json"), JSON.stringify(job));
     } else {
       const stage = join(root, "stage");
@@ -646,7 +712,7 @@ async function buildVariant(o, variant, work) {
       console.log(`The crates of this Cargo.lock are ${there ? "already on the PC: not uploaded again" : "not known to be on the PC: uploaded"}.`);
       if (!there) for (const f of ["registry/cache", "registry/index", "git/db"].filter((f) => existsSync(join(o.cargoHome, f)))) cpSync(join(o.cargoHome, f), join(stage, "cargo-home", f), { recursive: true });
       if (job.previous) renameSync(join(root, "previous"), join(stage, "previous"));
-      Object.assign(job, { host: o.winHost, winCargoHome: o.winCargoHome, winTargetCacheRoot: o.winTargetCacheRoot });
+      Object.assign(job, { host: o.winHost, winCargoHome: o.winCargoHome, winGradleHome: o.winGradleHome || "", winTargetCacheRoot: o.winTargetCacheRoot });
       writeFileSync(join(root, "job.json"), JSON.stringify(job));
     }
     // The Mac asks for the password on this terminal; beside it the PC writes to a file.
@@ -681,7 +747,7 @@ async function build(o) {
   assertEmptyOrNewDir(base);
   mkdirSync(base, { recursive: true });
   o.src = join(base, "src");
-  extractCleanArchive(repoDir, commit, o.src);
+  extractCleanArchive(repoDir, commit, o.src, execFileSync, { submodules: config.submodules === true });
   fetchCrates({ config, src: o.src, platforms: o.platforms, cargoHome: o.cargoHome });
   const done = [];
   // DEV first: it is what the devices test while production is still compiling.
@@ -730,7 +796,7 @@ export function rehearse({ config, repoDir, version, platforms, repo, keychain, 
       writeFileSync(join(app, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ks.rehearsal</string><key>CFBundleExecutable</key><string>${program}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`);
       sign(keychain, (path) => {
         const identity = resolveKeychainSigningIdentity(path, { requireTrusted: true, exec });
-        const match = verifyMacCertMatch({ keychainCertSha256: identity.sha256, installedAppCertSha256: readAppCertSha256(refApp, exec) });
+        const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp, version, firstSigned: config.mac?.firstSigned, exec });
         if (!match.ok) throw new Error(match.problem);
         const own = stepsOf({ steps: { "mac.sign": (config.steps["mac.sign"] ?? []).filter((s) => s.rehearse) } }, "mac.sign", { platform: "mac", variant: "prod" }, { version, variant: "prod", target: dir, out: dir, file: dir, bundle: app, identity: identity.sha1 });
         if (own.length) for (const s of own) exec(s.run[0], s.run.slice(1), { cwd: join(repoDir, s.in), stdio: "inherit" });
@@ -889,13 +955,16 @@ async function main(argv) {
   const keychain = o.keychain || DEFAULT_KEYCHAIN;
   const refApp = o["ref-app"] || config.mac?.installed;
   const signs = platforms.includes("mac") && (cmd === "rehearse" ? !o["no-signing"] : cmd === "build" && variants.includes("prod"));
-  if (signs) preflightMacSigningCert({ keychainName: keychain, refApp });
+  if (signs) preflightMacSigningCert({ keychainName: keychain, refApp, version, firstSigned: config.mac?.firstSigned });
   if (cmd === "rehearse") return rehearsed(rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] }));
   if (cmd !== "preflight") {
+    const useGradleHome = config.gradle?.isolatedHome === true || typeof o["gradle-home"] === "string" || typeof o["win-gradle-home"] === "string";
     await build({
       config, repoDir, repo, version, commit: pf.commit, platforms, variants, warm: cmd === "warm-cache", work: o.work, winHost, keychain, refApp,
       cargoHome: o["cargo-home"] || join(homedir(), "Library/Caches", `ks-release-cargo-home-${config.app}`),
       winCargoHome: o["win-cargo-home"] || `C:/ks-release-cargo-home/${config.app}`,
+      gradleHome: useGradleHome ? (typeof o["gradle-home"] === "string" ? o["gradle-home"] : join(homedir(), "Library/Caches", `ks-release-gradle-home-${config.app}`)) : "",
+      winGradleHome: useGradleHome ? (typeof o["win-gradle-home"] === "string" ? o["win-gradle-home"] : `C:/ks-release-gradle-home/${config.app}`) : "",
       winTargetCacheRoot: o["no-target-cache"] ? "" : o["win-target-cache"] || `C:/ks-release-target-cache/${config.app}`,
     });
   }

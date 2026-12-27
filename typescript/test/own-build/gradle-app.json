@@ -1,0 +1,68 @@
+{
+  "app": "sample-beam",
+  "repo": "o/sample-beam",
+  "submodules": true,
+  "cargo": {
+    "lock": "ks-utility/rust/ks-sync/Cargo.lock",
+    "manifest": "ks-utility/rust/ks-sync/Cargo.toml",
+    "config": "ks-utility/rust/ks-sync/.cargo/config.toml",
+    "cleanOwn": false
+  },
+  "gradle": { "isolatedHome": true },
+  "files": {
+    "mac": {
+      "prod": "sample-beam-v{version}-macos-arm64.dmg",
+      "dev": "sample-beam-dev-{version}-macos-arm64.dmg"
+    },
+    "windows": {
+      "prod": "sample-beam-v{version}-windows-x64.msi",
+      "dev": "sample-beam-dev-{version}-windows-x64.msi"
+    }
+  },
+  "mac": {
+    "bundle": {
+      "prod": "desktop/mac/build/compose/binaries/main-release/app/Sample Beam.app",
+      "dev": "desktop/mac/build/compose/binaries/main/app/Sample Beam DEV.app"
+    },
+    "installed": "/Applications/Sample Beam.app",
+    "firstSigned": {
+      "version": "1.9.0",
+      "previousVersion": "1.8.1",
+      "reason": "1.8.1 was ad hoc signed before suite certificate signing started"
+    }
+  },
+  "steps": {
+    "compile": [
+      {
+        "run": ["./gradlew", "--no-daemon", ":desktop:mac:createReleaseDistributable", "-PversionName={version}", "-PksVariant=prod"],
+        "platform": "mac",
+        "variant": "prod"
+      },
+      {
+        "run": ["./gradlew", "--no-daemon", ":desktop:mac:createDistributable", "-PversionName={version}", "-PksVariant=dev"],
+        "platform": "mac",
+        "variant": "dev"
+      },
+      {
+        "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:packageReleaseMsi", "-PversionName={version}", "-PksVariant=prod"],
+        "platform": "windows",
+        "variant": "prod"
+      },
+      {
+        "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:createDistributable", "-PversionName={version}", "-PksVariant=dev"],
+        "platform": "windows",
+        "variant": "dev"
+      }
+    ],
+    "mac.sign": [
+      { "run": ["sh", "scripts/mac/sign-app.sh", "{bundle}", "{identity}", "scripts/mac/entitlements.plist"], "rehearse": true },
+      { "run": ["sh", "scripts/mac/verify-signed.sh", "{bundle}", "{identity}"], "rehearse": true }
+    ],
+    "mac.package": [
+      { "run": ["sh", "scripts/mac/make-dmg.sh", "{bundle}", "{file}"] }
+    ],
+    "windows.package": [
+      { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"", "_", "{file}"], "variant": "prod" }
+    ]
+  }
+}

@@ -134,3 +134,31 @@ test("a push to main is a DEV build of main under the newest release's version",
   assert.match(v, /if \[ -z "\$REHEARSE" \] && \[ "\$GITHUB_EVENT_NAME" = push \] && \[ "\$GITHUB_REF" = refs\/heads\/main \]; then/);
   assert.match(v, /REHEARSE="\$\{REHEARSE:-v0\.0\.0\}"/);
 });
+
+test("android job installs Rust Android targets only when the app's Gradle files need them", { skip: process.platform === "win32" }, () => {
+  const android = job("android");
+  assert.match(android, /name: Install Rust Android targets \(when needed\)/);
+  assert.ok(android.indexOf("rust-android-targets script: begin") < android.indexOf("- name: Tests"));
+  const runCase = (gradleText: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "ks-rust-targets-"));
+    const bin = mkdtempSync(join(tmpdir(), "ks-rust-bin-"));
+    writeFileSync(join(dir, "build.gradle.kts"), gradleText);
+    spawnSync("git", ["init", "-q", dir]);
+    spawnSync("git", ["-C", dir, "add", "build.gradle.kts"]);
+    const log = join(bin, "calls.log");
+    writeFileSync(join(bin, "rustup"), `#!/usr/bin/env bash\necho "$*" >> "${log}"\n`, { mode: 0o755 });
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", script("rust-android-targets")], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return existsSync(log) ? readFileSync(log, "utf8").trim() : "";
+  };
+  assert.equal(runCase('plugins { id("com.android.application") }'), "", "no Rust targets for plain Kotlin apps");
+  assert.equal(
+    runCase('val targets = listOf("aarch64-linux-android", "armv7-linux-androideabi")'),
+    "target add aarch64-linux-android armv7-linux-androideabi",
+  );
+  assert.equal(runCase('val t = "aarch64-linux-android"'), "target add aarch64-linux-android");
+});

@@ -1211,6 +1211,22 @@ jobs:
           echo "path=$keystore" >> "$GITHUB_OUTPUT"
           echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
 
+      - name: Install Rust Android targets (when needed)
+        run: |
+          # rust-android-targets script: begin
+          targets=()
+          if git grep -q 'aarch64-linux-android' -- '*.gradle.kts' '*.gradle'; then
+            targets+=(aarch64-linux-android)
+          fi
+          if git grep -q 'armv7-linux-androideabi' -- '*.gradle.kts' '*.gradle'; then
+            targets+=(armv7-linux-androideabi)
+          fi
+          if [ "${#targets[@]}" -gt 0 ]; then
+            echo "Installing Rust Android targets: ${targets[*]}"
+            rustup target add "${targets[@]}"
+          fi
+          # rust-android-targets script: end
+
       - name: Tests
         if: needs.version.outputs.prod == 'true' && inputs.test-tasks != '' && !(needs.version.outputs.ci_passed == 'true' && contains(inputs.ci-tested, 'android'))
         env:
