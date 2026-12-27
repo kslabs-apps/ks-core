@@ -787,10 +787,10 @@ fn scenario_11_rolled_back_reads_and_clears_stale_markers() {
     assert!(!mac.exists());
 
     fs::write(&win, "\u{feff}{\"reason\":\"failed\",\"code\":1603,\"at\":\"2026-12-27T00:00:00Z\"}").unwrap();
-    assert_eq!(rolled_back_at(&mac, Some(&win), "1.3.0").as_deref(), Some("failed"));
+    assert_eq!(rolled_back_at(&mac, Some(&win), "1.3.0").as_deref(), Some(""));
     assert_eq!(
         rolled_back_reason_at(&mac, Some(&win), "1.3.0"),
-        Some(("failed".to_owned(), Some("failed".to_owned())))
+        Some((String::new(), Some("failed".to_owned())))
     );
     assert_eq!(
         confirm::failed_install_file("com.kslabs.demo", dir.path()),

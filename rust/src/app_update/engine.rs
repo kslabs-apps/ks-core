@@ -469,7 +469,7 @@ pub fn rolled_back_reason_at(
                     }
                     let _ = fs::remove_file(win_path);
                 } else if !failed.reason.is_empty() {
-                    return Some((failed.reason.clone(), Some(failed.reason)));
+                    return Some((String::new(), Some(failed.reason)));
                 } else {
                     let _ = fs::remove_file(win_path);
                 }
@@ -494,7 +494,7 @@ pub fn rolled_back_at(
 }
 
 /// Reads `confirm::failed_update(app_id)` (Mac `mac-swap.sh`) and Windows `failed-install.json`
-/// (`windows-relaunch.ps1`), returning `(version_or_reason, reason)` and clearing stale markers.
+/// (`windows-relaunch.ps1`), returning `(version, reason)` (`""` when version is unknown) and clearing stale markers.
 pub fn rolled_back_reason(app_id: &str, current_version: &str) -> Option<(String, Option<String>)> {
     let mac_file = confirm::failed_path(app_id, &confirm::user_home());
     let win_file = confirm::failed_install_path(app_id);
@@ -1013,10 +1013,10 @@ mod tests {
         assert!(!mac.exists(), "stale Mac marker is cleared");
 
         fs::write(&win, r#"{"reason":"cancelled","code":1602,"at":"2026-12-27T00:00:00Z"}"#).unwrap();
-        assert_eq!(rolled_back_at(&mac, Some(&win), "1.5.0").as_deref(), Some("cancelled"));
+        assert_eq!(rolled_back_at(&mac, Some(&win), "1.5.0").as_deref(), Some(""));
         assert_eq!(
             rolled_back_reason_at(&mac, Some(&win), "1.5.0"),
-            Some(("cancelled".to_owned(), Some("cancelled".to_owned())))
+            Some((String::new(), Some("cancelled".to_owned())))
         );
 
         fs::write(&win, "{torn").unwrap();
