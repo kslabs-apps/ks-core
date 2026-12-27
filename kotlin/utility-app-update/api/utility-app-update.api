@@ -232,6 +232,10 @@ public final class com/ks/utility/appupdate/UpdateAnswer$UpToDate : com/ks/utili
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/appupdate/UpdateCancelled : java/io/IOException {
+	public fun <init> ()V
+}
+
 public final class com/ks/utility/appupdate/UpdateConfirm {
 	public static final field CEILING_SECONDS I
 	public static final field GRACE_SECONDS I
@@ -292,7 +296,9 @@ public final class com/ks/utility/appupdate/UpdateEngine {
 	public synthetic fun <init> (Lcom/ks/utility/appupdate/GitHubRepo;Ljava/lang/String;Ljava/lang/String;Lcom/ks/utility/appupdate/UpdatePlatform;Ljava/lang/String;Lcom/ks/utility/appupdate/UpdateStore;Lcom/ks/utility/appupdate/UpdateHttp;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun checkAutomatically ()Lcom/ks/utility/appupdate/UpdateAnswer;
 	public final fun checkNow ()Lcom/ks/utility/appupdate/UpdateAnswer;
+	public final fun download (Lcom/ks/utility/appupdate/UpdateOffer;Ljava/io/File;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)Lcom/ks/utility/appupdate/VerifiedUpdate;
 	public final fun download (Lcom/ks/utility/appupdate/UpdateOffer;Ljava/io/File;Lkotlin/jvm/functions/Function2;)Lcom/ks/utility/appupdate/VerifiedUpdate;
+	public static synthetic fun download$default (Lcom/ks/utility/appupdate/UpdateEngine;Lcom/ks/utility/appupdate/UpdateOffer;Ljava/io/File;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcom/ks/utility/appupdate/VerifiedUpdate;
 	public static synthetic fun download$default (Lcom/ks/utility/appupdate/UpdateEngine;Lcom/ks/utility/appupdate/UpdateOffer;Ljava/io/File;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcom/ks/utility/appupdate/VerifiedUpdate;
 	public final fun getAutomatic ()Z
 	public final fun getCurrentVersion ()Ljava/lang/String;
