@@ -247,12 +247,16 @@ test("bring-back.yml is a reusable workflow_call with KS_SITE_DISPATCH_TOKEN sco
   const yaml = readFileSync(new URL("../../.github/workflows/bring-back.yml", import.meta.url), "utf8");
   assert.match(yaml, /workflow_call:/);
   assert.doesNotMatch(yaml, /on:\s*\n\s*workflow_dispatch:/);
+  assert.match(yaml, /\n      tag:\n/);
+  assert.match(yaml, /--tag "\$KS_TAG"/);
   assert.match(yaml, /dry-run:/);
   assert.match(yaml, /default:\s*false/);
   assert.match(yaml, /permissions:\s*\n\s*contents:\s*write/);
   assert.match(yaml, /\^\[a-z0-9-\]\+\$/);
   assert.match(yaml, /max-age=600/);
   assert.match(yaml, /collect-apps\.mjs/);
+  assert.doesNotMatch(yaml, /ignoring make_latest/);
+  assert.doesNotMatch(yaml, /Step 2/);
   const envRefs = yaml.match(/secrets\.KS_SITE_DISPATCH_TOKEN/g) ?? [];
   assert.equal(envRefs.length, 1, "KS_SITE_DISPATCH_TOKEN must be passed only to the dispatch step");
   assert.doesNotMatch(yaml, /scheduled run/, "the site has no timed update");
