@@ -218,13 +218,13 @@ on:
         type: boolean
         default: true
       update-public-keys:
-        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. Every release (including Android-only and Google TV-only) gets SHA256SUMS.sig, signed after the approval with the environment production's secret KS_UPDATE_KEY; without the secret the run stops before it builds."
+        description: "Only for an app with update keys of its own (update-sign.mjs keygen), separated by spaces; empty, the suite's keys. Desktop releases and releases with signed-updates: true require SHA256SUMS.sig (KS_UPDATE_KEY); Android-only and Google TV-only releases sign automatically whenever KS_UPDATE_KEY is present, and warn without it."
         type: string
         default: ""
       signed-updates:
-        description: "Deprecated: every release is now signed with SHA256SUMS.sig (including Android-only and Google TV-only releases), so this input is ignored and kept only so existing callers keep working. Needs the secret KS_UPDATE_KEY."
+        description: "Require signing even for Android-only and Google TV-only releases: fails before building and before publishing when KS_UPDATE_KEY is missing. When false (default), Android/TV-only releases still sign automatically if KS_UPDATE_KEY is set and emit a warning otherwise."
         type: boolean
-        default: true
+        default: false
       require-main:
         description: "A tag release must point at a commit on main (the suite's release cycle)."
         type: boolean
@@ -831,8 +831,16 @@ jobs:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
           TOOLS_REF: ${{ needs.version.outputs.tools_ref }}
+          REQUIRE_SIG: ${{ inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true' }}
         run: |
-          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: this release is signed for in-app updates. Nothing was built."; exit 1; }
+          if [ -z "$KS_UPDATE_KEY" ]; then
+            if [ "${REQUIRE_SIG:-true}" = "false" ]; then
+              echo "::warning::KS_UPDATE_KEY is not set in the environment production: Android/TV release published without SHA256SUMS.sig. Add KS_UPDATE_KEY so the shared updater can verify it."
+              exit 0
+            fi
+            echo "::error::Missing secret KS_UPDATE_KEY in the environment production: this release is signed for in-app updates. Nothing was built."
+            exit 1
+          fi
           tools="$RUNNER_TEMP/ks-utility-tools"
           echo "rehearsal" > "$RUNNER_TEMP/stand-in"
           node "$tools/typescript/tools/update-sign.mjs" sign "$RUNNER_TEMP/stand-in" "$RUNNER_TEMP/stand-in.sig" ${KEYS:+--public-keys "$KEYS"}
@@ -3165,9 +3173,17 @@ jobs:
         env:
           KS_UPDATE_KEY: ${{ secrets.KS_UPDATE_KEY }}
           KEYS: ${{ inputs.update-public-keys }}
+          REQUIRE_SIG: ${{ inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true' }}
         run: |
+          if [ -z "$KS_UPDATE_KEY" ]; then
+            if [ "${REQUIRE_SIG:-true}" = "false" ]; then
+              echo "::warning::KS_UPDATE_KEY is not set in the environment production: Android/TV release published without SHA256SUMS.sig. Add KS_UPDATE_KEY so the shared updater can verify it."
+              exit 0
+            fi
+            echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."
+            exit 1
+          fi
           tool="$RUNNER_TEMP/ks-utility-tools/typescript/tools/update-sign.mjs"
-          [ -n "$KS_UPDATE_KEY" ] || { echo "::error::Missing secret KS_UPDATE_KEY in the environment production: nothing was published. Add it, then re-run this job."; exit 1; }
           [ -f "$tool" ] || { echo "::error::this ks-utility cannot sign updates: nothing was published."; exit 1; }
           node "$tool" sign release/meta/SHA256SUMS release/meta/SHA256SUMS.sig ${KEYS:+--public-keys "$KEYS"}
       - name: Attach the signature
