@@ -88,6 +88,14 @@
   "common.appUpdate.rolledBack": "Version {version} could not start, so the previous version was kept.",
   "common.appUpdate.dismiss": "OK",
   "common.appUpdate.storeHint": "Opens the KS Labs store in your browser. This app itself never goes online.",
+  "common.appUpdate.stop": "Stop",
+  "common.appUpdate.whyQuarantineRemains": "macOS kept its security lock on the new copy, so the disk image was opened instead.",
+  "common.appUpdate.whyNotWritable": "This app's folder cannot be updated directly, so the disk image was opened instead.",
+  "common.appUpdate.whyTranslocated": "macOS is running a temporary copy of the app, so the disk image was opened instead.",
+  "common.appUpdate.whyDiskImage": "The app is running from a disk image, so the new disk image was opened instead.",
+  "common.appUpdate.whyNotPackaged": "This copy is not running as an app bundle, so the disk image was opened instead.",
+  "common.appUpdate.whyCannotCheck": "This copy could not check the update signature, so the disk image was opened instead.",
+  "common.appUpdate.whyDevBuild": "This is a DEV build, so the disk image was opened instead.",
   "common.items": {
     "one": "{count} item",
     "other": "{count} items"

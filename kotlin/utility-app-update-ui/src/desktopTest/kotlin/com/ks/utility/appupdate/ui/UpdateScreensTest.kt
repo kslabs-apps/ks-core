@@ -18,7 +18,7 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class UpdateScreensTest {
-    private class Fake(first: UpdatesState) : AppUpdates {
+    private class Fake(first: UpdatesState, override val lastHandedReason: String? = null) : AppUpdates {
         override val state = MutableStateFlow(first)
         val calls = mutableListOf<String>()
         override fun setAutomatic(on: Boolean) { calls += "automatic $on"; state.value = state.value.copy(automatic = on) }
@@ -107,5 +107,26 @@ class UpdateScreensTest {
         setContent { MaterialTheme { UpdatePopup(Fake(UpdatesState("1.17.1", news = news, popup = true)), "Demo") } }
         onNodeWithText("वर्ज़न 1.18.0 उपलब्ध है").assertExists()
         onNodeWithText("अभी नहीं").assertExists()
+    }
+
+    @Test fun downloadingShowsStopButtonAndQuarantineReasonShowsInEnAndHi() = runComposeUiTest {
+        val fake = Fake(
+            UpdatesState("1.17.1", news = news, popup = true, step = UpdateStep.Downloading(25)),
+            lastHandedReason = "QUARANTINE_REMAINS",
+        )
+        setContent { MaterialTheme { UpdatePopup(fake, "Demo") } }
+        onNodeWithText("Stop").assertExists()
+        fake.state.value = fake.state.value.copy(step = UpdateStep.Handed(HandedTo.MacDiskImage))
+        onNodeWithTag(UpdateTags.STATUS).assertTextContains("security lock", substring = true)
+    }
+
+    @Test fun quarantineReasonShowsInHindi() = runComposeUiTest {
+        Locale.setDefault(Locale.forLanguageTag("hi"))
+        val fake = Fake(
+            UpdatesState("1.17.1", news = news, popup = true, step = UpdateStep.Handed(HandedTo.MacDiskImage)),
+            lastHandedReason = "QUARANTINE_REMAINS",
+        )
+        setContent { MaterialTheme { UpdatePopup(fake, "Demo") } }
+        onNodeWithTag(UpdateTags.STATUS).assertTextContains("सुरक्षा रोक", substring = true)
     }
 }
