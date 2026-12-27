@@ -5,13 +5,16 @@ import { readFileSync } from "node:fs";
 import {
   CACHE_NOTE,
   UPDATES_JSON_NOTE,
+  WITHDRAWN_MARKER,
   bringBack,
   compareSemver,
+  isWithdrawnRelease,
   parseArgs,
   parseSemver,
   pickReleases,
   platformOfTag,
   validateApp,
+  withWithdrawnNote,
 } from "../tools/bring-back.mjs";
 
 type Release = {
@@ -20,6 +23,7 @@ type Release = {
   draft: boolean;
   prerelease: boolean;
   published_at: string;
+  body?: string;
 };
 
 function makeApi(latest: Release | null, releases: Release[]) {
@@ -63,10 +67,13 @@ test("normal rollback marks good true FIRST, then bad false, dispatches site reb
   assert.equal(result.dispatched, true);
 
   const patches = calls.filter((c) => c.method === "PATCH");
-  assert.deepEqual(patches, [
-    { method: "PATCH", path: "repos/kslabs-apps/karya-code/releases/20", body: { make_latest: "true" } },
-    { method: "PATCH", path: "repos/kslabs-apps/karya-code/releases/30", body: { make_latest: "false" } },
-  ]);
+  assert.equal(patches.length, 2);
+  assert.deepEqual(patches[0], { method: "PATCH", path: "repos/kslabs-apps/karya-code/releases/20", body: { make_latest: "true" } });
+  assert.equal(patches[1].method, "PATCH");
+  assert.equal(patches[1].path, "repos/kslabs-apps/karya-code/releases/30");
+  assert.equal((patches[1].body as { make_latest: string; body: string }).make_latest, "false");
+  assert.ok((patches[1].body as { make_latest: string; body: string }).body.includes(WITHDRAWN_MARKER));
+  assert.ok((patches[1].body as { make_latest: string; body: string }).body.includes("v1.3.1"));
   assert.deepEqual(dispatches, [
     { siteRepo: "kslabs-apps/kslabs-apps.github.io", repo: "kslabs-apps/karya-code", tag: "v1.3.1" },
   ]);
@@ -92,7 +99,33 @@ test("double rollback (1.5.0 -> 1.4.0 -> 1.3.2) picks strictly lower semver and 
 });
 
 test("single-platform tags never become latest for all platforms unless only that platform exists", () => {
+  // Without --tag, refuses to withdraw v1.4.0 when newer platform tags exist above it (e.g. Beam v1.8.1 vs 1.9.0)
   const v140: Release = { id: 40, tag_name: "v1.4.0", draft: false, prerelease: false, published_at: "2026-12-24T10:00:00Z" };
+  const mac150: Release = { id: 50, tag_name: "mac-v1.5.0", draft: false, prerelease: false, published_at: "2026-12-25T10:00:00Z" };
+  assert.throws(
+    () => pickReleases([v140, mac150], v140),
+    /Newer platform release\(s\) exist above v1\.4\.0 \(mac-v1\.5\.0\).*--tag/,
+  );
+
+  // Explicit --tag mac-v1.9.0 withdraws ONLY mac-v1.9.0 and leaves v1.8.1 untouched as latest
+  const v181: Release = { id: 181, tag_name: "v1.8.1", draft: false, prerelease: false, published_at: "2026-12-20T10:00:00Z", body: "Good release" };
+  const mac190: Release = { id: 190, tag_name: "mac-v1.9.0", draft: false, prerelease: false, published_at: "2026-12-27T10:00:00Z", body: "Bad Mac release" };
+  const { api, calls } = makeApi(v181, [mac190, v181]);
+  const res = bringBack({ app: "kiran-beam", tag: "mac-v1.9.0", api, dispatchSite: () => {}, log: () => {} });
+  assert.equal(res.bad.tag_name, "mac-v1.9.0");
+  assert.equal(res.good.tag_name, "v1.8.1");
+  assert.equal(res.flippedLatest, false);
+  const patches = calls.filter((c) => c.method === "PATCH");
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].path, "repos/kslabs-apps/kiran-beam/releases/190");
+  assert.ok(!("make_latest" in (patches[0].body as object)), "must not touch make_latest on v1.8.1");
+  const patchedBody = (patches[0].body as { body: string }).body;
+  assert.ok(patchedBody.startsWith("Bad Mac release"));
+  assert.ok(patchedBody.includes(WITHDRAWN_MARKER));
+  assert.equal(isWithdrawnRelease({ body: patchedBody }), true);
+  assert.equal(withWithdrawnNote(patchedBody, "v1.8.1"), patchedBody, "idempotent marker");
+
+  // Single-platform tags below latest are skipped for multi-platform rollback
   const android139: Release = { id: 39, tag_name: "android-v1.3.9", draft: false, prerelease: false, published_at: "2026-12-23T10:00:00Z" };
   const mac139: Release = { id: 38, tag_name: "mac-v1.3.9", draft: false, prerelease: false, published_at: "2026-12-23T09:00:00Z" };
   const win139: Release = { id: 37, tag_name: "windows-v1.3.9", draft: false, prerelease: false, published_at: "2026-12-23T08:00:00Z" };
@@ -118,10 +151,13 @@ test("single-platform tags never become latest for all platforms unless only tha
     /single-platform releases are not promoted/,
   );
 
-  // Single-platform latest rolls back within its own platform only
+  // Single-platform latest rolls back within its own platform only (skipping withdrawn releases)
   const android140: Release = { id: 41, tag_name: "android-v1.4.0", draft: false, prerelease: false, published_at: "2026-12-24T11:00:00Z" };
+  const android139Withdrawn: Release = { id: 39, tag_name: "android-v1.3.9", draft: false, prerelease: false, published_at: "2026-12-23T10:00:00Z", body: WITHDRAWN_MARKER };
+  const android138: Release = { id: 38, tag_name: "android-v1.3.8", draft: false, prerelease: false, published_at: "2026-12-22T10:00:00Z" };
   const singlePicked = pickReleases([android140, mac139, android139], android140);
   assert.equal(singlePicked.good.tag_name, "android-v1.3.9");
+  assert.equal(pickReleases([android140, android139Withdrawn, android138], android140).good.tag_name, "android-v1.3.8");
 });
 
 test("skips drafts and prereleases when selecting the previous good release", () => {
