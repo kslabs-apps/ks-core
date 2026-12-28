@@ -687,6 +687,7 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getVlcVersion ()Ljava/lang/String;
 	public fun lastSnapshotError ()Ljava/lang/String;
+	public final fun lostPictures (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun open (Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;J)V
 	public fun open (Lcom/ks/utility/playbackengine/player/MediaRef;J)V
 	public fun pause ()V
@@ -710,8 +711,8 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 }
 
 public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine$Companion {
-	public final fun create (Ljava/util/List;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;)Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine;
-	public static synthetic fun create$default (Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine$Companion;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;ILjava/lang/Object;)Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine;
+	public final fun create (Ljava/util/List;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;Z)Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine;
+	public static synthetic fun create$default (Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine$Companion;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Lcom/ks/utility/playbackengine/vlc/NativeVideoOutput;ZILjava/lang/Object;)Lcom/ks/utility/playbackengine/vlc/VlcPlayerEngine;
 }
 
 public final class com/ks/utility/playbackengine/vlc/VlcPluginPolicy {

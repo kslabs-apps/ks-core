@@ -317,7 +317,8 @@ jobs:
       - name: Record the download baseline
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node ks-core/typescript/tools/release-verify.mjs baseline --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"
+          KS_APPS: ${{ needs.verify-draft.outputs.apps }}
+        run: node ks-core/typescript/tools/release-verify.mjs baseline --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" ${KS_APPS:+--apps "$KS_APPS"}
       # As in tauri-app-release-publish.yml: also when a check after publishing failed.
       - name: Is the release public
         id: public

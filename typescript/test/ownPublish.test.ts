@@ -147,6 +147,10 @@ test("multi-app own-release-publish verifies two Windows MSIs via matrix and for
   const action = readFileSync(new URL("../../.github/actions/verify-installer/action.yml", import.meta.url), "utf8");
   assert.match(action, /\n  apps:\n/);
   assert.equal((action.match(/\$\{KS_APPS:\+--apps "\$KS_APPS"\}/g) ?? []).length, 2);
+  const publishJob = jobs.get("publish")!;
+  const baselineStep = publishJob.split("\n      - ").find((s) => s.startsWith("name: Record the download baseline"))!;
+  assert.match(baselineStep, /KS_APPS: \$\{\{ needs\.verify-draft\.outputs\.apps \}\}/);
+  assert.match(baselineStep, /release-verify\.mjs baseline [^\n]*\$\{KS_APPS:\+--apps "\$KS_APPS"\}/);
 });
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
