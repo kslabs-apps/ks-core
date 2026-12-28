@@ -42,6 +42,13 @@ impl Json {
         }
     }
 
+    pub(super) fn as_i64(&self) -> Option<i64> {
+        match self {
+            Json::Number(n) => n.parse().ok(),
+            _ => None,
+        }
+    }
+
     pub(super) fn as_array(&self) -> Option<&[Json]> {
         match self {
             Json::Array(a) => Some(a),

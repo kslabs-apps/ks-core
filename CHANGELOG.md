@@ -4,6 +4,25 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-28
+
+### Added
+
+- **Compact desktop floating bar and controls — JaiPlayer look (PR #56, `playback-ui`, `playback-engine`, desktop only):** translucent floating bar (no live blur/veil), `More` menu with labeled host rows (`PlayerControlButton` inside `LocalInMoreMenu`), distinct diagonal-arrow Full screen icon (Fit/Fill keeps corner-marked square), hover-hold, idle cursor hide, single-click play/pause, top-right corner HUD hints, title drop shadow for bright frames, seek hover preview lifted above the compact bar, mouse-wheel volume on the volume button, subtitle/audio timing offsets (`±0.1 s`), chapters (list, ticks, prev/next), frame step forward/back, A–B repeat, verified disk snapshot (`takeSnapshot` + `lastSnapshotError()`), `--no-osd` in libVLC args, and fixed `TimingRow` button positions. Phone and TV stay unchanged; unsupported capabilities hide cleanly.
+- **Shared Rust updater (`ks_utility::app_update::engine`):** adds the `UpdateNet` trait, `CheckOutcome` / `check(...)` (`If-None-Match` + `304`, rate-limit backoff, no stale fallback overwrite), `download(...)` with retries, `Range` `206`/`200`/`416` resume, verified-file reuse, Stop/Cancel, and `rolled_back()` reading both Mac `failed-update.json` and Windows `failed-install.json`, plus an optional zero-dependency `curl-transport` Cargo feature.
+- **`suite-check` updater and release rules:** stops a Mac app whose update does not install itself (Kiran Beam 1.8.1 opened the image instead of replacing the app) and stops an updater that opens its own `openConnection()`. Adds warning-mode Section B/C rules detecting `api.github.com` / `releasesApiUrl`, split-file `openConnection()`, custom package installers or `msiexec` even alongside in-place install, Compose apps missing `SharedAppUpdates` or `OfflineUpdatesSection`, and unsigned release workflows.
+- **Exact `--tag` rollback support in `bring-back.mjs` and `bring-back.yml`:** withdraws an exact release/platform tag with a `<!-- ks-withdrawn -->` body marker honored by `collect-apps.mjs` (`updates.json` and store builds), refuses to withdraw an older `latest` when a newer platform tag exists without `--tag`, and drops the obsolete Step 2 notice.
+- **Permanent Android instrumented update suite (`androidDeviceTest`):** runs against an in-process `127.0.0.1` loopback server on Android 14, 16, and 17 emulators.
+
+### Fixed
+
+- **An update downloads even when one of GitHub's addresses is silent** (`KU-086`, Kotlin, Mac and Windows): `EveryAddress` tries every address with a single TCP connect on healthy hosts and respects `ProxySelector.getDefault()` / `java.net.useSystemProxies=true`; `HttpsUpdates` and `UpdateEngine` add retries with backoff, `Range` `206`/`200`/`416` resume, verified-file reuse, Stop/Cancel support, non-`IOException` resilience, and protection against overwriting a newer known update with an older fallback copy.
+- **Mac and Windows swap/install failure messages reach the user:** `mac-swap.sh` calls `record_failure` on all failure paths and `DesktopInstaller` no longer permanently blocks healthy versions on non-startup swap failures (`app_still_running`, `move_old_failed`, `move_new_failed`); `windows-relaunch.ps1` writes BOM-free `failed-install.json` (with reason, exit code, timestamp, and version) and relaunches the previous app on cancel (`1602`) or failure; `UpdatePopup` and `UpdatesSection` show plain EN/HI explanations (including `QUARANTINE_REMAINS`, cancelled, and failed install copy).
+- **Android background/foreground update resume:** `AndroidUpdateInstall` automatically tracks app lifecycle via `ActivityLifecycleCallbacks`, queues installs finished in the background, verifies cached APK existence and SHA-256 on foreground (re-downloading cleanly if Android evicted it), and auto-resumes after "Install unknown apps" permission is granted.
+- **Android/TV release signing without breaking unmigrated apps (`kotlin-app-release.yml`):** desktop releases and `signed-updates: true` continue to require `KS_UPDATE_KEY` (hard fail before building and publishing), while Android-only and Google TV-only releases with `signed-updates: false` (default) now sign `SHA256SUMS.sig` automatically whenever `KS_UPDATE_KEY` is present and emit a clear warning if missing.
+- **`tell-site.mjs` fails red on error:** returns exit code `1` with `::error` instead of `0`, and `continue-on-error: true` is removed from `Tell the site` in `kotlin-app-release.yml`, `own-release-publish.yml`, and `tauri-app-release-publish.yml`.
+- **`affected-apps.mjs` reaches all 11 apps:** adds `ks-ludo` (`pachisi-ludo`) and `RUST_APPS = ["ks-code"]` (`karya-code`, notified on `rust/` changes), fixes `ks-expense-manager` slug from `dhan-book` to `dhan-khata`, and updates `UPDATE_UI_APPS`.
+
 ## [0.38.1] - 2026-12-27
 
 ### Fixed

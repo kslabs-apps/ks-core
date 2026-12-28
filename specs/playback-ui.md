@@ -46,7 +46,7 @@ The checked file is `kotlin/playback-ui/api/desktop/playback-ui.api`; `apiCheck`
 | `PlayerUiState`, `NextEpisodeCard`, `ResumePrompt` | What the screen draws |
 | `PlayerEvent` (sealed) | What the viewer did. `Close`, `ToggleFullScreen` and `AddSubtitle` also need the app; later versions may add events |
 | `PlayerConfig`, `PlayerFormFactor`, `BrightnessControl` | What is switched on, per device |
-| `PlayerSlots` (`video`, `top`, `extras`, `overlay`, `artwork`, `modifier`, `onKey`); `PlayerControlButton`, `PlayerControlMenu`, `PlayerMenuChoice` | The app's picture, buttons, panels, episode pictures and keys |
+| `PlayerSlots` (`video`, `top`, `extras`, `overlay`, `artwork`, `modifier`, `onKey`, `details`); `PlayerControlButton`, `PlayerControlMenu`, `PlayerMenuChoice` | The app's picture, buttons, panels, episode pictures and keys. Note: `top`, `extras`, `overlay`, and `details` receive `playback.positionMs = 0` so periodic position ticks never rebuild host slots |
 | `PlayerTheme` | The app's colours, type and logo (default accent as in the mockups) |
 | `PlayerStateHolder` (`open`, `onEvent`, `state`) | Makes the state from the engine and the app's data, and acts on events |
 | `EpisodeNavigator`, `EpisodeList`, `EpisodeItem`, `EpisodeSettings` | The app's episodes and the viewer's choices |

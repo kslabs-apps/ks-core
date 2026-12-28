@@ -56,6 +56,24 @@ interface PlayerEngine {
     /** Adds an external subtitle file ([uri]) and shows it. */
     fun addSubtitle(uri: String)
 
+    /** Adjusts subtitle timing offset in milliseconds (negative shows earlier); no-op where unsupported. */
+    fun setSubtitleDelay(delayMs: Long) {}
+
+    /** Adjusts audio timing offset in milliseconds (negative plays earlier); no-op where unsupported. */
+    fun setAudioDelay(delayMs: Long) {}
+
+    /** Pauses and steps forward one video frame; no-op where unsupported. */
+    fun stepFrameForward() {}
+
+    /** Pauses and steps back approximately one video frame; no-op where unsupported. */
+    fun stepFrameBack() {}
+
+    /** Saves the current video frame to [filePath] (local disk only); returns true only once verified non-empty on disk. */
+    fun takeSnapshot(filePath: String): Boolean = false
+
+    /** Human-readable reason the last [takeSnapshot] call failed, or null when it succeeded. */
+    fun lastSnapshotError(): String? = null
+
     /** What this engine can play on this device now; may take a moment on Android. */
     fun capabilities(): PlaybackCapabilities = PlaybackCapabilities()
 

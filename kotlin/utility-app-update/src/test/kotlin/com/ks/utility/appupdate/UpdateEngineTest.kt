@@ -270,4 +270,117 @@ class UpdateEngineTest {
         assertFailsWith<UpdateDamaged> { engine().download(offer(), downloads) }
         assertEquals(0, downloads.list()!!.size)
     }
+
+    @Test fun anAlreadyVerifiedFileIsKeptWithoutDownloadingAgain() {
+        release()
+        downloads.mkdirs()
+        val existing = File(downloads, "demo-v1.1.0.apk").apply { writeBytes(apk) }
+        File(downloads, "stale.apk").writeText("old")
+        val update = engine().download(offer(sha(apk)), downloads)
+        assertEquals(existing.path, update.file.path)
+        assertFalse(offer().assetUrl in net.asked, "verified file must not be downloaded again")
+        assertEquals(listOf("demo-v1.1.0.apk"), downloads.list()!!.toList())
+    }
+
+    @Test fun fallbackCopyNeverOverwritesANewerFoundUpdate() {
+        manifestAnswers(manifest("1.3.0"))
+        assertEquals("1.3.0", (engine().checkNow() as UpdateAnswer.Available).offer.version)
+        offline()
+        net.answers[UpdateManifest.FALLBACK_URL] = { HttpAnswer(200, manifest("1.2.0").toByteArray(), "\"cdn\"") }
+        val answer = engine().checkNow() as UpdateAnswer.Available
+        assertEquals("1.3.0", answer.offer.version)
+        assertEquals("1.3.0", engine().known()?.version)
+    }
+
+    @Test fun nonIoExceptionsDuringCheckDoNotCrash() {
+        net.answers[UpdateManifest.URL] = { throw SecurityException("blocked") }
+        net.answers[UpdateManifest.FALLBACK_URL] = { throw IllegalStateException("broken") }
+        assertEquals(UpdateAnswer.CouldNotCheck, engine().checkNow())
+        clock += DAY
+        val e = engine().apply { automatic = true }
+        assertEquals(UpdateAnswer.CouldNotCheck, e.checkAutomatically())
+    }
+
+    @Test fun transientDownloadFailuresRetryAndKeepPartialFile() {
+        val full = "0123456789abcdef".toByteArray()
+        release(sums = "${sha(full)}  demo-v1.1.0.apk\n", file = full)
+        var attempts = 0
+        val resumeNet = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int) = net.get(url, headers, maxBytes)
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
+                attempts++
+                if (attempts == 1) {
+                    to.writeBytes(full.copyOfRange(0, 8))
+                    throw IOException("dropped")
+                }
+                assertEquals(8L, to.length(), "partial file must be kept across retries")
+                to.appendBytes(full.copyOfRange(8, full.size))
+            }
+        }
+        val e = UpdateEngine(
+            repo, "demo", "app", UpdatePlatform.ANDROID, "1.0.0", store, resumeNet,
+            listOf(Base64.getEncoder().encodeToString(key.public.encoded)), now = { clock },
+        )
+        val update = e.downloadWithBackoff(offer(sha(full)), downloads, { false }, listOf(0L, 0L))
+        assertEquals(2, attempts)
+        assertEquals(full.decodeToString(), update.file.readText())
+    }
+
+    @Test fun cancellationStopsImmediatelyAndKeepsPartialFile() {
+        val full = "0123456789abcdef".toByteArray()
+        release(sums = "${sha(full)}  demo-v1.1.0.apk\n", file = full)
+        var cancelled = false
+        var attempts = 0
+        val cancelNet = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int) = net.get(url, headers, maxBytes)
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
+                attempts++
+                to.writeBytes(full.copyOfRange(0, 6))
+                cancelled = true
+                progress(6, full.size.toLong())
+            }
+        }
+        val e = UpdateEngine(
+            repo, "demo", "app", UpdatePlatform.ANDROID, "1.0.0", store, cancelNet,
+            listOf(Base64.getEncoder().encodeToString(key.public.encoded)), now = { clock },
+        )
+        assertFailsWith<UpdateCancelled> {
+            e.downloadWithBackoff(offer(sha(full)), downloads, { cancelled }, listOf(0L, 0L))
+        }
+        assertEquals(1, attempts)
+        assertEquals(6L, File(downloads, "demo-v1.1.0.apk.part").length())
+    }
+
+    @Test fun permanent404OnSignatureIsNotRetried() {
+        release()
+        var sigCalls = 0
+        net.answers[offer().signatureUrl] = { sigCalls++; HttpAnswer(404, ByteArray(0)) }
+        assertFailsWith<IOException> {
+            engine().downloadWithBackoff(offer(), downloads, { false }, listOf(0L, 0L))
+        }
+        assertEquals(1, sigCalls)
+    }
+
+    @Test fun stalePartialFromAnotherReleaseIsDiscarded() {
+        val full = "new release bytes".toByteArray()
+        release(sums = "${sha(full)}  demo-v1.1.0.apk\n", file = full)
+        downloads.mkdirs()
+        File(downloads, "demo-v1.1.0.apk.part").writeText("stale bytes")
+        File(downloads, "demo-v1.1.0.apk.part.sha256").writeText("f".repeat(64))
+        var seenLength = -1L
+        val checkNet = object : UpdateHttp {
+            override fun get(url: String, headers: Map<String, String>, maxBytes: Int) = net.get(url, headers, maxBytes)
+            override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
+                seenLength = if (to.exists()) to.length() else 0L
+                to.writeBytes(full)
+            }
+        }
+        val e = UpdateEngine(
+            repo, "demo", "app", UpdatePlatform.ANDROID, "1.0.0", store, checkNet,
+            listOf(Base64.getEncoder().encodeToString(key.public.encoded)), now = { clock },
+        )
+        val update = e.downloadWithBackoff(offer(sha(full)), downloads, { false }, listOf(0L))
+        assertEquals(0L, seenLength)
+        assertEquals(full.decodeToString(), update.file.readText())
+    }
 }

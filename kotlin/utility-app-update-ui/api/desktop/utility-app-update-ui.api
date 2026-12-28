@@ -1,6 +1,8 @@
 public abstract interface class com/ks/utility/appupdate/ui/AppUpdates {
 	public abstract fun checkNow ()V
 	public abstract fun dismissRolledBack ()V
+	public fun getLastHandedReason ()Ljava/lang/String;
+	public fun getRolledBackReason ()Ljava/lang/String;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun install ()V
 	public abstract fun notNow ()V
@@ -8,6 +10,11 @@ public abstract interface class com/ks/utility/appupdate/ui/AppUpdates {
 	public abstract fun openReleaseNotes ()V
 	public abstract fun setAutomatic (Z)V
 	public abstract fun showPopup ()V
+}
+
+public final class com/ks/utility/appupdate/ui/AppUpdates$DefaultImpls {
+	public static fun getLastHandedReason (Lcom/ks/utility/appupdate/ui/AppUpdates;)Ljava/lang/String;
+	public static fun getRolledBackReason (Lcom/ks/utility/appupdate/ui/AppUpdates;)Ljava/lang/String;
 }
 
 public final class com/ks/utility/appupdate/ui/DesktopUpdateInstall : com/ks/utility/appupdate/ui/UpdateInstall {
@@ -18,9 +25,13 @@ public final class com/ks/utility/appupdate/ui/DesktopUpdateInstall : com/ks/uti
 	public fun forgetRolledBack ()V
 	public fun getOpensLinks ()Z
 	public fun install (Lcom/ks/utility/appupdate/VerifiedUpdate;)Lcom/ks/utility/appupdate/ui/HandedTo;
+	public fun isInForeground ()Z
+	public fun lastHandedReason ()Ljava/lang/String;
 	public fun openInstallSettings ()V
 	public fun openLink (Ljava/lang/String;)V
 	public fun rolledBack ()Ljava/lang/String;
+	public fun rolledBackReason ()Ljava/lang/String;
+	public fun setForegroundListener (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/HandedTo : java/lang/Enum {
@@ -47,10 +58,13 @@ public final class com/ks/utility/appupdate/ui/SharedAppUpdates : com/ks/utility
 	public synthetic fun <init> (Lcom/ks/utility/appupdate/UpdateEngine;Lcom/ks/utility/appupdate/ui/UpdateInstall;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun checkNow ()V
 	public fun dismissRolledBack ()V
+	public fun getLastHandedReason ()Ljava/lang/String;
+	public fun getRolledBackReason ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun install ()V
 	public fun notNow ()V
 	public final fun onAppOpened ()V
+	public final fun onBackground ()V
 	public final fun onForeground ()V
 	public fun openInstallSettings ()V
 	public fun openReleaseNotes ()V
@@ -64,17 +78,25 @@ public abstract interface class com/ks/utility/appupdate/ui/UpdateInstall {
 	public fun forgetRolledBack ()V
 	public fun getOpensLinks ()Z
 	public abstract fun install (Lcom/ks/utility/appupdate/VerifiedUpdate;)Lcom/ks/utility/appupdate/ui/HandedTo;
+	public fun isInForeground ()Z
+	public fun lastHandedReason ()Ljava/lang/String;
 	public fun openInstallSettings ()V
 	public abstract fun openLink (Ljava/lang/String;)V
 	public fun rolledBack ()Ljava/lang/String;
+	public fun rolledBackReason ()Ljava/lang/String;
+	public fun setForegroundListener (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/UpdateInstall$DefaultImpls {
 	public static fun canInstall (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Z
 	public static fun forgetRolledBack (Lcom/ks/utility/appupdate/ui/UpdateInstall;)V
 	public static fun getOpensLinks (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Z
+	public static fun isInForeground (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Z
+	public static fun lastHandedReason (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
 	public static fun openInstallSettings (Lcom/ks/utility/appupdate/ui/UpdateInstall;)V
 	public static fun rolledBack (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
+	public static fun rolledBackReason (Lcom/ks/utility/appupdate/ui/UpdateInstall;)Ljava/lang/String;
+	public static fun setForegroundListener (Lcom/ks/utility/appupdate/ui/UpdateInstall;Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class com/ks/utility/appupdate/ui/UpdateNews {

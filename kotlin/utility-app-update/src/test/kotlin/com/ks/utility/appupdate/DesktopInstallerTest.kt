@@ -64,7 +64,7 @@ class DesktopInstallerTest {
         assertTrue('"' !in script("a b.msi"))
     }
 
-    /** Waits for the app, runs the installer visibly, and opens the app again only after 0 or 3010. */
+    /** Waits for the app, runs the installer visibly, writes a failure marker on cancel/failure, and relaunches the app. */
     @Test
     fun windowsRelaunchScriptWaitsInstallsAndOpensTheAppAgain() {
         val script = DesktopInstaller.windowsRelaunchScript(
@@ -81,10 +81,28 @@ class DesktopInstallerTest {
         assertTrue(script.endsWith(body))
         fun at(needle: String) = body.indexOf(needle).also { check(it >= 0) { "missing: $needle" } }
         assertTrue(at("WaitForExit(60000)") < at("msiexec.exe") && at("msiexec.exe") < at("\$installing.WaitForExit()"))
-        assertTrue(at("\$installing.WaitForExit()") < at("\$again.FileName = \$App"))
+        assertTrue(at("\$installing.WaitForExit()") < at("\$reason = if (\$code -eq 1602)"))
+        assertTrue(at("\$reason = if (\$code -eq 1602)") < at("\$again.FileName = \$App"))
+        assertTrue("failed-install.json" in body)
         assertTrue("\$code -eq 0 -or \$code -eq 3010" in body)
+        assertTrue("if (\$code -eq 1602) { 'cancelled' } else { 'failed' }" in body)
+        assertTrue("New-Object System.Text.UTF8Encoding \$false" in body, "must write failed-install.json without UTF-8 BOM")
+        assertTrue("\"version\":\"" in body, "failed-install.json must carry version")
+        assertTrue("Move-Item -LiteralPath \$tmp -Destination \$Failed -Force" in body, "failure marker is written atomically")
+        assertTrue("if (\$App -ne '') {\n    \$again = New-Object System.Diagnostics.ProcessStartInfo" in body ||
+            "if (\$App -ne '') {\r\n    \$again = New-Object System.Diagnostics.ProcessStartInfo" in body,
+            "previous app relaunches on cancel/failure as well as success",
+        )
         assertTrue("/q" !in body, "nothing silent")
         assertTrue("\$App = ''\r\n" in DesktopInstaller.windowsRelaunchScript(File("a.msi"), 1, null))
+        assertTrue(body.all { it.code < 128 }, "windows-relaunch.ps1 must stay pure ASCII")
+        val withMarker = DesktopInstaller.windowsRelaunchScript(
+            File("C:\\T\\app-v1.2.3-windows-x64.msi"), 9, File("C:\\P\\app.exe"),
+            File("C:\\L\\failed-install.json"), "1.2.3",
+        )
+        assertTrue("\$Failed = 'C:\\L\\failed-install.json'\r\n" in withMarker)
+        assertTrue("\$Version = '1.2.3'\r\n" in withMarker)
+        assertEquals("1.2.3", DesktopInstaller.versionFromFileName("app-v1.2.3-windows-x64.msi"))
     }
 
     @Test

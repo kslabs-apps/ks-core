@@ -148,7 +148,11 @@ fn windows_hands_the_installer_to_the_waiting_script_that_opens_the_app_again() 
     std::fs::write(&file, "image").unwrap();
     let r = install_with(&file, "Player", &format!("{IMAGE_SHA}  {MSI}\n").into_bytes(), Some(SIG_MSI_A), &trust("1.0.0"), &ctx);
     assert!(matches!(r, Ok(Installation::Handed { how: Opened::Windows, why: Why::NotMac })), "{r:?}");
-    assert_eq!(*started.borrow(), [super::super::windows_relaunch_command(&file, Some(&exe), 4242)]);
+    let expected_failed = confirm::failed_install_path(ID);
+    assert_eq!(
+        *started.borrow(),
+        [super::super::windows_relaunch_command_with_failed(&file, Some(&exe), 4242, expected_failed.as_deref(), "1.1.0")]
+    );
     // A refused file starts nothing.
     started.borrow_mut().clear();
     let r = install_with(&file, "Player", &format!("{IMAGE_SHA}  {MSI}\n").into_bytes(), Some(SIG_C), &trust("1.0.0"), &ctx);

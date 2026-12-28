@@ -300,7 +300,6 @@ test("publish tells the site last, whenever the release is public, and a rehears
     assert.equal(steps.at(-1)!.trimEnd(), [
       "      - name: Tell the site",
       "        if: always() && steps.public.outputs.yes == 'true'",
-      "        continue-on-error: true",
       "        env:",
       "          GH_TOKEN: ${{ secrets.KS_SITE_DISPATCH_TOKEN }}",
       '        run: node "$RUNNER_TEMP/ks-utility-tools/typescript/tools/tell-site.mjs"',

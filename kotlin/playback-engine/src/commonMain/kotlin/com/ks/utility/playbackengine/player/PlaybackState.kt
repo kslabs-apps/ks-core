@@ -86,6 +86,10 @@ data class PlaybackState(
      * can't be played on this device (KU-042; specs/playback-contract.md).
      */
     val unsupportedLayout: Boolean = false,
+    /** Subtitle timing offset in milliseconds (negative shows subtitles earlier; desktop libVLC). */
+    val subtitleDelayMs: Long = 0L,
+    /** Audio timing offset in milliseconds (negative plays audio earlier; desktop libVLC). */
+    val audioDelayMs: Long = 0L,
 ) {
     val isPlaying: Boolean get() = status == PlaybackStatus.Playing
     val canSeek: Boolean get() = durationMs > 0 && seekable

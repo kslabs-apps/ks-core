@@ -74,6 +74,7 @@ public class PlayerStateHolder internal constructor(
     private var itemId: String? = null
     private var itemMarks: List<PlaybackMark> = emptyList()
     private var marksJob: Job? = null
+    private var abRepeat: AbRepeat = AbRepeat()
     private var logged: Any? = null
     /** Where playback was last, for Retry: a failed engine may report no position. */
     private var lastPosition = 0L
@@ -277,6 +278,12 @@ public class PlayerStateHolder internal constructor(
             is PlayerEvent.SetSpeed -> engine.setSpeed(event.speed)
             is PlayerEvent.SelectAudioTrack -> engine.selectAudioTrack(event.id)
             is PlayerEvent.SelectSubtitleTrack -> engine.selectSubtitleTrack(event.id)
+            is PlayerEvent.SetSubtitleDelay -> engine.setSubtitleDelay(event.delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS))
+            is PlayerEvent.SetAudioDelay -> engine.setAudioDelay(event.delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS))
+            PlayerEvent.CycleAbRepeat -> abRepeat = cycleAbRepeat(abRepeat, engine.state.value.positionMs)
+            PlayerEvent.ClearAbRepeat -> abRepeat = AbRepeat()
+            PlayerEvent.StepFrameForward -> engine.stepFrameForward()
+            PlayerEvent.StepFrameBack -> engine.stepFrameBack()
             is PlayerEvent.PlayEpisode -> navigator?.play(event.id)
             PlayerEvent.Retry -> engine.state.value.media?.let { engine.open(it, lastPosition) }
             is PlayerEvent.SelectSound -> changeSound { if (isMusic()) it.copy(music = event.mode) else it.copy(video = event.mode) }
@@ -318,6 +325,7 @@ public class PlayerStateHolder internal constructor(
             itemId = item
             // The last item's marks never apply to this one.
             itemMarks = emptyList()
+            abRepeat = AbRepeat()
             lastPosition = 0
             marksJob?.cancel()
             outside = emptyList()
@@ -344,6 +352,9 @@ public class PlayerStateHolder internal constructor(
             engine.state.value.subtitleTracks.firstOrNull { it.id !in before }?.let { loaded[it.id] = file; loading = null }
         }
         val waiting = saved != null
+        if (!waiting && playback.isPlaying) {
+            abLoopTarget(abRepeat, playback.positionMs)?.let { engine.seekTo(it) }
+        }
         reporter.update(
             item, playback.positionMs, playback.durationMs, playback.status == PlaybackStatus.Playing,
             active = !waiting && (playback.status == PlaybackStatus.Playing || playback.status == PlaybackStatus.Paused || playback.status == PlaybackStatus.Ended),
@@ -355,6 +366,7 @@ public class PlayerStateHolder internal constructor(
             resume = saved?.prompt, marks = itemMarks,
             sound = soundState(),
             outsideSubtitles = outside.filter { file -> file !in loaded.values }, loadedSubtitles = loaded.toMap(),
+            abRepeat = abRepeat,
         )
         if (actions.isNotEmpty()) perform(actions)
         rearm()
@@ -381,3 +393,4 @@ private const val NO_WAKE = Long.MIN_VALUE
 
 /** A wake-up within this much of the one pending is the same one. */
 private const val WAKE_SLACK_MS = 2L
+private const val MAX_DELAY_MS = 60_000L

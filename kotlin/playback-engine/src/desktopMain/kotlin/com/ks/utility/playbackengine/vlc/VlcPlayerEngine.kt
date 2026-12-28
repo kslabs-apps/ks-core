@@ -115,6 +115,9 @@ class VlcPlayerEngine private constructor(
     private var wantedVolume = 100
     private var wantedMute = false
     private var wantedSpeed = 1f
+    @Volatile private var wantedSubtitleDelayMs = 0L
+    @Volatile private var wantedAudioDelayMs = 0L
+    @Volatile private var lastSnapshotFailure: String? = null
     @Volatile private var videoEffects: AudioChain? = null
     @Volatile private var musicEffects: AudioChain? = null
     @Volatile private var comparing = false
@@ -392,8 +395,10 @@ class VlcPlayerEngine private constructor(
         _state.update {
             it.copy(status = PlaybackStatus.Opening, media = media, positionMs = startPositionMs.coerceAtLeast(0), durationMs = 0, buffering = true, error = it.error.takeIf { e -> e == PlayerError.EngineMissing },
                 hasVideo = false, audioTracks = emptyList(), subtitleTracks = emptyList(), timedOut = false, chapters = emptyList(),
-                audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0)
+                audioTrackId = null, subtitleTrackId = null, seekable = true, refusedSeeks = 0, subtitleDelayMs = 0L, audioDelayMs = 0L)
         }
+        wantedSubtitleDelayMs = 0L
+        wantedAudioDelayMs = 0L
         // Arm the off-thread watchdog before queuing blocking native calls (stop/play) on the libVLC thread.
         if (media.isStream) armOpenWatchdog(generation)
         seeks.forget()
@@ -695,8 +700,87 @@ class VlcPlayerEngine private constructor(
         if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
     }
 
+    override fun setSubtitleDelay(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
+        wantedSubtitleDelayMs = clamped
+        _state.update { it.copy(subtitleDelayMs = clamped) }
+        call { mp -> libvlc_video_set_spu_delay(mp, clamped * 1_000L) }
+    }
+
+    override fun setAudioDelay(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
+        wantedAudioDelayMs = clamped
+        _state.update { it.copy(audioDelayMs = clamped) }
+        call { mp -> libvlc_audio_set_delay(mp, clamped * 1_000L) }
+    }
+
+    override fun stepFrameForward() {
+        stayAwake()
+        call { mp ->
+            libvlc_media_player_next_frame(mp)
+        }
+    }
+
+    override fun stepFrameBack() {
+        // libVLC 3.x has no previous-frame API; pause and step back ~1 frame (24 fps).
+        val target = (_state.value.positionMs - FRAME_BACK_MS).coerceAtLeast(0L)
+        stayAwake()
+        _state.update { it.copy(positionMs = target) }
+        call { mp ->
+            libvlc_media_player_set_pause(mp, 1)
+            libvlc_media_player_set_time(mp, target)
+        }
+    }
+
+    override fun takeSnapshot(filePath: String): Boolean {
+        val l = lib
+        if (l == null) {
+            lastSnapshotFailure = "Video engine unavailable"
+            return false
+        }
+        if (filePath.isBlank()) {
+            lastSnapshotFailure = "Empty snapshot path"
+            return false
+        }
+        val target = File(filePath)
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            lastSnapshotFailure = "Could not create folder ${parent.absolutePath}"
+            return false
+        }
+        val done = java.util.concurrent.CompletableFuture<Result<Unit>>()
+        stayAwake()
+        scope.launch {
+            val mp = player
+            if (mp == null) {
+                done.complete(Result.failure(IllegalStateException("Player is not ready")))
+                return@launch
+            }
+            val code = runCatching { l.libvlc_video_take_snapshot(mp, 0, target.absolutePath, 0, 0) }
+            when {
+                code.isFailure -> done.complete(Result.failure(code.exceptionOrNull()!!))
+                code.getOrNull() != 0 -> done.complete(Result.failure(IllegalStateException("libVLC returned ${code.getOrNull()}")))
+                !target.isFile || target.length() <= 0L -> done.complete(Result.failure(IllegalStateException("Snapshot file was not created or is empty")))
+                else -> done.complete(Result.success(Unit))
+            }
+        }
+        val outcome = runCatching { done.get(5, TimeUnit.SECONDS) }
+            .getOrElse { Result.failure(it) }
+        return if (outcome.isSuccess) {
+            lastSnapshotFailure = null
+            true
+        } else {
+            lastSnapshotFailure = outcome.exceptionOrNull()?.message ?: "Snapshot failed"
+            false
+        }
+    }
+
+    override fun lastSnapshotError(): String? = lastSnapshotFailure
+
     override fun stop() {
         dropOpen()
+        wantedSubtitleDelayMs = 0L
+        wantedAudioDelayMs = 0L
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
         // The picture goes at once; its buffers only after libVLC, which may be writing a frame
         // into them on its own threads, has stopped.
@@ -807,6 +891,8 @@ class VlcPlayerEngine private constructor(
                     l.libvlc_audio_set_mute(mp, if (wantedMute) 1 else 0)
                     // The speed carries over from one episode to the next.
                     l.libvlc_media_player_set_rate(mp, wantedSpeed)
+                    if (wantedSubtitleDelayMs != 0L) l.libvlc_video_set_spu_delay(mp, wantedSubtitleDelayMs * 1_000L)
+                    if (wantedAudioDelayMs != 0L) l.libvlc_audio_set_delay(mp, wantedAudioDelayMs * 1_000L)
                     everPlayed = true
                 }
                 if (everPlayed || status == PlaybackStatus.Playing || status == PlaybackStatus.Paused ||
@@ -950,13 +1036,13 @@ class VlcPlayerEngine private constructor(
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private val SEEK_KNOWN = setOf(PlaybackStatus.Playing, PlaybackStatus.Paused)
         private val PLAYING_STATES = setOf(LibVlc.STATE_PLAYING, LibVlc.STATE_PAUSED)
-        private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview")
+        private val VLC_ARGS = arrayOf("--no-video-title-show", "--no-snapshot-preview", "--no-osd")
 
         /** Passed in extra arguments (tests) to collect libVLC's playback statistics; see [stats]. */
         internal const val STATS_ARG = "--stats"
 
         /** For diagnosing playback problems: JAIPLAYER_VLC_LOG=<file> writes libVLC's detailed log there. */
-        private fun vlcArgs(withStats: Boolean): Array<String> {
+        internal fun vlcArgs(withStats: Boolean): Array<String> {
             val base = if (withStats) VLC_ARGS else VLC_ARGS + "--no-stats"
             val log = System.getenv("JAIPLAYER_VLC_LOG")?.takeIf { it.isNotBlank() }
             return if (log == null) base + "--quiet" else base + arrayOf("--file-logging", "--logfile=$log", "--log-verbose=2")
@@ -995,6 +1081,8 @@ class VlcPlayerEngine private constructor(
         private const val TRACK_TYPE_OFFSET = 12L
         private const val TRACK_LANGUAGE_OFFSET = 40L
         private const val TRACK_TEXT = 2
+        private const val MAX_DELAY_MS = 60_000L
+        private const val FRAME_BACK_MS = 42L
     }
 }
 

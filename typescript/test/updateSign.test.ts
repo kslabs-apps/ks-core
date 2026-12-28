@@ -105,12 +105,35 @@ test(`${file}: the publishing step signs with the key, and publishes nothing wit
 });
 }
 
-test("the Kotlin workflow signs a release without desktop files when the app asks for it, and tries the key before it builds", () => {
+test("the Kotlin workflow requires signing for desktop and signed-updates: true, and signs Android/TV-only whenever KS_UPDATE_KEY is present", () => {
   const w = readFileSync(join(root, ".github/workflows/kotlin-app-release.yml"), "utf8");
   assert.match(w, /\n      signed-updates:\n[^\n]*\n        type: boolean\n        default: false\n/);
   for (const name of ["The update key signs for the apps' public keys", "Sign SHA256SUMS", "Attach the signature"]) {
-    assert.ok(w.includes(`- name: ${name}\n        if: inputs.signed-updates || needs.version.outputs.mac == 'true' || needs.version.outputs.windows == 'true'\n`), name);
+    const idx = w.indexOf(`- name: ${name}\n`);
+    assert.ok(idx >= 0, `missing step: ${name}`);
+    const nextLine = w.slice(idx + `- name: ${name}\n`.length).split("\n")[0];
+    assert.match(nextLine, /^\s+env:/, `${name} must run unconditionally so Android/TV-only releases sign when KS_UPDATE_KEY is present, got: ${nextLine}`);
   }
+  assert.doesNotMatch(w, /if: inputs\.signed-updates/);
+  assert.match(w, /REQUIRE_SIG: \$\{\{ inputs\.signed-updates \|\| needs\.version\.outputs\.mac == 'true' \|\| needs\.version\.outputs\.windows == 'true' \}\}/);
+
+  // Desktop / signed-updates: true hard-fails without KS_UPDATE_KEY.
+  const required = signingStep({ REQUIRE_SIG: "true" }, true, "kotlin-app-release.yml");
+  assert.equal(required.status, 1, required.out);
+  assert.equal(required.signature, null);
+  assert.match(required.out, /::error::Missing secret KS_UPDATE_KEY .*nothing was published/);
+
+  // Android/TV-only without KS_UPDATE_KEY warns cleanly and continues so unmigrated apps still release.
+  const warn = signingStep({ REQUIRE_SIG: "false" }, true, "kotlin-app-release.yml");
+  assert.equal(warn.status, 0, warn.out);
+  assert.equal(warn.signature, null);
+  assert.match(warn.out, /::warning::KS_UPDATE_KEY is not set in the environment production: Android\/TV release published without SHA256SUMS\.sig/);
+
+  // Android/TV-only WITH KS_UPDATE_KEY still signs SHA256SUMS.sig automatically.
+  const keys = publicKeyText(throwaway);
+  const signedOpt = signingStep({ REQUIRE_SIG: "false", KS_UPDATE_KEY: throwaway, KEYS: keys }, true, "kotlin-app-release.yml");
+  assert.equal(signedOpt.status, 0, signedOpt.out);
+  assert.ok(accepted(data, signedOpt.signature!, keys));
 });
 
 test("the Tauri workflow signs only after the approval, holds the key apart from the token, and never in a DEV build", () => {

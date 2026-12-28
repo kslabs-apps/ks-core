@@ -73,6 +73,161 @@ const ANDROID_ROBOT = "M31,63.928c0,0 6.4,-11 12.1,-13.1";
 
 const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\s+["']ks-utility(\/app-update)?["']/];
 
+/**
+ * The three ways into ks-utility's Mac update that installs itself: it checks the signature, takes the
+ * download mark off and replaces the app, so macOS does not ask again. `DesktopInstaller.open` and
+ * `app_update::install::open` only open the image, and macOS blocks what the person drags out of it.
+ */
+const MAC_IN_PLACE = [
+  (t) => /\bDesktopUpdateInstall\s*\(/.test(t),
+  (t) => /\bDesktopInstaller\.Trust\s*\(/.test(t) && /\.\s*install\s*\(/.test(t),
+  (t) => /\bapp_update\b/.test(t) && /\binstall::install(?:_\w+)?\s*\(/.test(t),
+];
+
+/** What is wrong with the Mac update of the app whose card (ks-suite.json) is `card`; `sources` are its files, `{ path, text }`. */
+export function macUpdateProblems(card, sources) {
+  let platforms = [];
+  try { platforms = JSON.parse(card || "{}").platforms ?? []; } catch { return ["ks-suite.json is not valid JSON"]; }
+  if (!Array.isArray(platforms) || !platforms.includes("macos")) return [];
+  const own = sources.filter((s) => /\.(kt|rs)$/.test(s.path) && !/(^|\/)(\w*[tT]ests?|\w*Test)\/|(Test\.kt|_test\.rs|(^|\/)tests?\.rs)$/.test(s.path));
+  const code = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, " ").replace(/\s\/\/ .*$/gm, " ");
+  if (own.some((s) => { const t = code(s.text); return MAC_IN_PLACE.some((uses) => uses(t)); })) return [];
+  return ["the Mac app's update does not install itself, so macOS blocks each new version: use ks-utility's DesktopUpdateInstall, DesktopInstaller.install or app_update::install::install, not open (specs/app-update.md)"];
+}
+
+const isOwnSource = (path) => !/(^|\/)(\w*[tT]ests?|\w*Test)\/|(Test\.kt|_test\.rs|\.test\.(ts|js)|(^|\/)tests?\.rs)$/.test(path);
+const stripCodeComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, " ").replace(/\s\/\/ .*$/gm, " ");
+
+/**
+ * Update code of an app that opens its own connection: Java then tries only the server's first address (KU-086).
+ * The updater's file is one that uses com.ks.utility.appupdate; `sources` as above.
+ */
+export function updateDownloadProblems(sources) {
+  return sources
+    .filter((s) => /\.kt$/.test(s.path) && !/Test\//.test(s.path) && !/(^|\/)test\//.test(s.path) && !/Test\.kt$/.test(s.path))
+    .filter((s) => /\bcom\.ks\.utility\.appupdate\b/.test(s.text) && /\.\s*openConnection\s*\(/.test(s.text.replace(/^\s*(?:\/\/|\*).*$/gm, "")))
+    .map((s) => `${s.path}: the updater opens its own connection, so one silent address of GitHub stops every update: use ks-utility's HttpsUpdates or openUpdateConnection (specs/app-update.md)`);
+}
+
+/**
+ * Section B/C warning rules (Spec 55): warning mode first for apps that have not migrated yet,
+ * closing the gaps in PR #58 before turning strict.
+ */
+export function githubApiUpdateWarnings(sources) {
+  const warnings = [];
+  for (const s of sources) {
+    if (!/\.(kt|rs|ts|tsx|mts|js|mjs)$/.test(s.path) || !isOwnSource(s.path)) continue;
+    const code = stripCodeComments(s.text);
+    const hits = [];
+    if (/\bapi\.github\.com\b/i.test(code)) hits.push("api.github.com");
+    if (/\breleasesApiUrl\b/.test(code)) hits.push("releasesApiUrl");
+    if (hits.length) {
+      warnings.push(`${s.path}: uses ${hits.join(" / ")} directly (rate-limited at 60/h); migrate to ks-core's HttpsUpdates / SharedAppUpdates (Spec 55)`);
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Detects custom `.openConnection()` in split update helper files that do not directly import
+ * `com.ks.utility.appupdate` (files that do import it are already hard errors in `updateDownloadProblems`).
+ */
+export function splitOpenConnectionWarnings(sources) {
+  const updatePath = /(?:update|updater|github|release|download)/i;
+  const updateHint = /\b(?:releasesApiUrl|api\.github\.com|SHA256SUMS|sha256|AppUpdate|updateUrl|latestRelease|downloadUpdate)\b|\.apk\b|\.dmg\b|\.msi\b/i;
+  const warnings = [];
+  for (const s of sources) {
+    if (!/\.kt$/.test(s.path) || !isOwnSource(s.path)) continue;
+    if (/\bcom\.ks\.utility\.appupdate\b/.test(s.text)) continue;
+    const code = stripCodeComments(s.text);
+    if (!/\.\s*openConnection\s*\(/.test(code)) continue;
+    if (!updatePath.test(s.path) && !updateHint.test(code)) continue;
+    warnings.push(`${s.path}: opens its own connection in a split update helper (without importing com.ks.utility.appupdate); use ks-core's HttpsUpdates or openUpdateConnection (Spec 55)`);
+  }
+  return warnings;
+}
+
+/**
+ * Detects custom package installer or `msiexec` usage even when another file in the app uses
+ * ks-core's in-place install (`DesktopUpdateInstall`, `DesktopInstaller.install`, `app_update::install::install`).
+ */
+export function customInstallerWarnings(sources) {
+  const warnings = [];
+  for (const s of sources) {
+    if (!/\.(kt|rs)$/.test(s.path) || !isOwnSource(s.path)) continue;
+    const code = stripCodeComments(s.text);
+    if (/\bmsiexec(?:\.exe)?\b/i.test(code)) {
+      warnings.push(`${s.path}: invokes msiexec directly; use ks-core's DesktopUpdateInstall / DesktopInstaller.install (Spec 55)`);
+    }
+    if (/\b(?:ACTION_INSTALL_PACKAGE|EXTRA_INSTALLER_PACKAGE_NAME|PackageInstaller\.Session)\b|application\/vnd\.android\.package-archive/.test(code)) {
+      warnings.push(`${s.path}: uses a custom Android package installer path; use ks-core's AndroidUpdateInstall (Spec 55)`);
+    }
+    const directDesktopOpen = /\bDesktopInstaller\s*\([^)]*\)\s*\.\s*open\s*\(/.test(code);
+    const assignedVars = [...code.matchAll(/\b(?:val|var)\s+(\w+)\s*(?::\s*DesktopInstaller)?\s*=\s*DesktopInstaller\s*\(/g)].map((m) => m[1]);
+    const varDesktopOpen = assignedVars.some((v) => new RegExp(`\\b${v}\\s*\\.\\s*open\\s*\\(`).test(code));
+    const rustOpen = /\b(?:app_update::)?install::open\s*\(/.test(code);
+    if (directDesktopOpen || varDesktopOpen || rustOpen) {
+      warnings.push(`${s.path}: opens an installer directly instead of in-place install (even if another file uses in-place install); use DesktopUpdateInstall / DesktopInstaller.install / app_update::install::install (Spec 55)`);
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Detects a Compose app missing `SharedAppUpdates` or `OfflineUpdatesSection`.
+ */
+export function composeSharedUpdaterWarnings(sources, depTexts = []) {
+  const usesCompose =
+    depTexts.some((t) => /\b(?:androidx\.compose|org\.jetbrains\.compose)\b/.test(t)) ||
+    sources.some((s) => /\.kt$/.test(s.path) && isOwnSource(s.path) && /\b(?:androidx\.compose|org\.jetbrains\.compose)\b/.test(s.text));
+  if (!usesCompose) return [];
+  const hasShared = sources.some((s) => /\.kt$/.test(s.path) && isOwnSource(s.path) && /\b(?:SharedAppUpdates|OfflineUpdatesSection)\b/.test(stripCodeComments(s.text)));
+  if (hasShared) return [];
+  return ["Compose app does not use SharedAppUpdates or OfflineUpdatesSection; migrate to ks-core's shared updater UI (Spec 55)"];
+}
+
+/**
+ * Detects release workflows that disable signing (`signed-updates: false`) or publish releases
+ * without signing `SHA256SUMS.sig` / calling ks-core's shared signed release workflows.
+ */
+export function unsignedReleaseWorkflowWarnings(workflows) {
+  const warnings = [];
+  const sharedSigned = /\b(?:kotlin-app-release|tauri-app-release-publish|own-release-publish)\.ya?ml\b/;
+  for (const w of workflows) {
+    const code = w.text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, "")).join("\n");
+    if (/\bkotlin-app-release\.ya?ml\b/.test(code) && /^\s*signed-updates\s*:\s*["']?false["']?\s*$/m.test(code)) {
+      warnings.push(`${w.path}: passes signed-updates: false (every release is now signed with SHA256SUMS.sig; remove the deprecated flag)`);
+    }
+    const publishesRelease = /\bgh\s+release\s+(?:create|upload)\b|\bsoftprops\/action-gh-release\b/.test(code);
+    if (publishesRelease && !sharedSigned.test(code) && !/\b(?:SHA256SUMS\.sig|update-sign\.mjs)\b/.test(code)) {
+      warnings.push(`${w.path}: publishes a release without signing SHA256SUMS.sig (use ks-core's shared release workflow or sign with update-sign.mjs)`);
+    }
+  }
+  return warnings;
+}
+
+/** Runs all Section B/C warning-mode checks on the app at `root` (never failing the check yet). */
+export function updateMigrationWarnings(root) {
+  if (isUtility(root)) return [];
+  const all = files(root);
+  const rel = (f) => relative(root, f).replaceAll("\\", "/");
+  let exceptions = {};
+  try { exceptions = JSON.parse(read(join(root, "ks-suite-check.json")) || "{}"); } catch { /* reported by suiteCheck */ }
+  const noUpdater = typeof exceptions["no-updater"] === "string" && exceptions["no-updater"].trim().length > 0;
+  const workflows = all.filter((f) => isWorkflow(rel(f))).map((f) => ({ path: rel(f), text: read(f) }));
+  const warnings = [...unsignedReleaseWorkflowWarnings(workflows)];
+  if (noUpdater) return [...new Set(warnings)];
+  const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts|js|mjs)$/.test(f)).map((f) => ({ path: rel(f), text: read(f) }));
+  const depTexts = all.filter((f) => /(\.gradle\.kts|libs\.versions\.toml)$/.test(basename(f))).map(read);
+  warnings.push(
+    ...githubApiUpdateWarnings(sources),
+    ...splitOpenConnectionWarnings(sources),
+    ...customInstallerWarnings(sources),
+    ...composeSharedUpdaterWarnings(sources, depTexts),
+  );
+  return [...new Set(warnings)];
+}
+
 /** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
 export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-lang", "utility-theme", "utility-sync", "utility-selftest"]);
 
@@ -568,6 +723,10 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
     problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
   }
+  if (!noUpdater) {
+    const texts = sources.map((f) => ({ path: rel(f).replaceAll("\\", "/"), text: read(f) }));
+    problems.push(...macUpdateProblems(read(join(root, "ks-suite.json")), texts), ...updateDownloadProblems(texts));
+  }
 
   // 6b. The issue ledger and its regression-test markers.
   problems.push(...issueLedgerProblems(root, typeof exceptions["issue-prefix"] === "string" ? exceptions["issue-prefix"] : null));
@@ -632,8 +791,11 @@ function main(argv) {
   const here = dirname(fileURLToPath(import.meta.url));
   const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
   problems.push(...ciProblems(root), ...soloProblems(root, process.env));
+  const warnings = updateMigrationWarnings(root);
+  for (const w of warnings) console.log(`::warning::ks-suite-check: ${w}`);
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
-  console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s).` : "ks-suite-check: OK.");
+  const warnNote = warnings.length ? ` (${warnings.length} warning(s))` : "";
+  console.log(problems.length ? `ks-suite-check: ${problems.length} problem(s)${warnNote}.` : `ks-suite-check: OK${warnNote}.`);
   return problems.length ? 1 : 0;
 }
 

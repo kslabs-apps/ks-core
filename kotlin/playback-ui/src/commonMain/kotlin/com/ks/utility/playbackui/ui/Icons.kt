@@ -99,22 +99,22 @@ internal object PlayerIcons {
         moveTo(15.5f, 16f); lineTo(20.5f, 16f)
     })
 
+    // Full screen / Exit full screen: two opposing diagonal arrows (distinct from Fill/Fit's corner-marked square).
     val FullScreen = icon("fullscreen", stroked = {
-        moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
-        moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
-        moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
-        moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+        moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f)
+        moveTo(20f, 4f); lineTo(13.5f, 10.5f)
+        moveTo(10f, 20f); lineTo(4f, 20f); lineTo(4f, 14f)
+        moveTo(4f, 20f); lineTo(10.5f, 13.5f)
     })
 
     val ExitFullScreen = icon("exitfullscreen", stroked = {
-        moveTo(9f, 4f); lineTo(9f, 9f); lineTo(4f, 9f)
-        moveTo(15f, 4f); lineTo(15f, 9f); lineTo(20f, 9f)
-        moveTo(20f, 15f); lineTo(15f, 15f); lineTo(15f, 20f)
-        moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
+        moveTo(14f, 4f); lineTo(14f, 10f); lineTo(20f, 10f)
+        moveTo(20f, 4f); lineTo(14f, 10f)
+        moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f)
+        moveTo(4f, 20f); lineTo(10f, 14f)
     })
 
-    /** A screen with a small picture in its lower right corner. */
-    // Four corners of a square: pointing out to fill the screen, in to fit the whole picture.
+    // Fit / Fill keeps the square icon with corner marks (Page 52 §C binding rule, 2026-12-01).
     val FillScreen = icon("fillscreen", stroked = {
         moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
         moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
@@ -127,6 +127,13 @@ internal object PlayerIcons {
         moveTo(20f, 9f); lineTo(15f, 9f); lineTo(15f, 4f)
         moveTo(15f, 20f); lineTo(15f, 15f); lineTo(20f, 15f)
         moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
+    })
+
+    /** Three horizontal dots for the desktop More menu. */
+    val More = icon("more", filled = {
+        addCircle(6f, 12f, 1.8f)
+        addCircle(12f, 12f, 1.8f)
+        addCircle(18f, 12f, 1.8f)
     })
 
     /** A phone with an arrow turning round it. */
@@ -178,6 +185,30 @@ internal object PlayerIcons {
 
     val Folder = icon("folder", stroked = {
         moveTo(3.5f, 6f); lineTo(9.5f, 6f); lineTo(11.5f, 8f); lineTo(20.5f, 8f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
+    })
+
+    /** Frame step back: a frame bar plus a stepped left arrowhead (distinct from Previous). */
+    val FrameBack = icon("frameback", stroked = {
+        moveTo(4f, 5f); lineTo(4f, 19f)
+        moveTo(20f, 5f); lineTo(20f, 19f)
+        moveTo(11f, 8f); lineTo(7f, 12f); lineTo(11f, 16f)
+        moveTo(16f, 8f); lineTo(12f, 12f); lineTo(16f, 16f)
+    })
+
+    /** Frame step forward: a stepped right arrowhead plus a frame bar (distinct from Next). */
+    val FrameForward = icon("frameforward", stroked = {
+        moveTo(4f, 5f); lineTo(4f, 19f)
+        moveTo(20f, 5f); lineTo(20f, 19f)
+        moveTo(8f, 8f); lineTo(12f, 12f); lineTo(8f, 16f)
+        moveTo(13f, 8f); lineTo(17f, 12f); lineTo(13f, 16f)
+    })
+
+    /** A–B repeat: opposing horizontal loop arrows (distinct from 10 s seek). */
+    val AbRepeat = icon("abrepeat", stroked = {
+        moveTo(4f, 10f); lineTo(4f, 7f); lineTo(18f, 7f)
+        moveTo(15f, 4.5f); lineTo(18.5f, 7f); lineTo(15f, 9.5f)
+        moveTo(20f, 14f); lineTo(20f, 17f); lineTo(6f, 17f)
+        moveTo(9f, 14.5f); lineTo(5.5f, 17f); lineTo(9f, 19.5f)
     })
 
     private fun PathBuilder.addCircle(cx: Float, cy: Float, r: Float) {

@@ -165,8 +165,19 @@ class SignedUpdateTest {
         val list = sums(msi)
         val result = installer("Windows 11").install(msi, list, sign(list), trust, null, 1)
         assertEquals(Installation.Handed(DesktopInstaller.Opened.WINDOWS, Why.NOT_MAC), result)
-        // The installer runs once the app has ended, and the app opens again after it.
-        assertEquals(listOf(DesktopInstaller.windowsRelaunchCommand(msi, ProcessHandle.current().pid(), PROGRAM)), commands)
+        // The installer runs once the app has ended, writes failed-install.json on cancel/failure, and opens the app again.
+        assertEquals(
+            listOf(
+                DesktopInstaller.windowsRelaunchCommand(
+                    msi,
+                    ProcessHandle.current().pid(),
+                    PROGRAM,
+                    UpdateConfirm.failedInstallFile(ID),
+                    "1.1.0",
+                ),
+            ),
+            commands,
+        )
     }
 
     // issue: KU-036
@@ -303,6 +314,11 @@ class SignedUpdateTest {
         failedWith(Sha256.hex(dmg))
         assertEquals(Installation.Installing, install(retry = true))
         assertFalse(record.exists())
+        // Non-startup swap errors never permanently block a healthy version when retryFailed = false.
+        for (reason in listOf("app_still_running", "move_old_failed", "move_new_failed")) {
+            record.writeText("{\"version\":\"1.1.0\",\"sha256\":\"${Sha256.hex(dmg)}\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"$reason\"}\n")
+            assertEquals(Installation.Installing, install(retry = false), "reason=$reason must not block install")
+        }
     }
 
     // issue: KU-038

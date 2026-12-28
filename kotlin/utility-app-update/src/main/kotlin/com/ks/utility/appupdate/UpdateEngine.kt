@@ -2,6 +2,9 @@ package com.ks.utility.appupdate
 
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** The app's own small storage for the updater's few values (its preferences). */
 interface UpdateStore {
@@ -37,6 +40,12 @@ class UpdateNotVerified(message: String) : Exception(message)
 
 /** The file is not the one the release lists; it was deleted. */
 class UpdateDamaged : IOException("The download does not match its checksum")
+
+/** The download was stopped by the user; any partial bytes are kept so a later try can resume. */
+class UpdateCancelled : IOException("The download was stopped")
+
+/** A permanent HTTP error that should not be retried. */
+internal class NonRetryableHttp(status: Int) : IOException("HTTP $status")
 
 /**
  * The shared updater without a screen (specs/app-update.md, decision D67): when to ask, what the
@@ -140,26 +149,37 @@ class UpdateEngine(
         }
         val answer = try {
             http.get(url, headers, UpdateManifest.MAX_BYTES)
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             return Asked.Failed
         }
         if (AppUpdate.isRateLimited(answer.status)) return Asked.Refused(answer.retryAfterSeconds)
         // "Not changed" says nothing about this copy: an update put off with "Not now" is still one.
-        val offer = when {
-            answer.status == 304 && etag != null -> saved
-            answer.status == 200 && answer.body.size <= UpdateManifest.MAX_BYTES ->
-                UpdateManifest.read(answer.body.decodeToString(), repo, app, part, platform)
-            else -> null
+        val offer = try {
+            when {
+                answer.status == 304 && etag != null -> saved
+                answer.status == 200 && answer.body.size <= UpdateManifest.MAX_BYTES ->
+                    UpdateManifest.read(answer.body.decodeToString(), repo, app, part, platform)
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         } ?: return Asked.Failed
         // The CDN copy has an ETag of its own, which the primary address would not know: none is kept after it.
-        return Asked.Answered(succeeded(offer, if (!primary) null else if (answer.status == 304) etag else answer.etag))
+        return Asked.Answered(succeeded(offer, primary, if (!primary) null else if (answer.status == 304) etag else answer.etag))
     }
 
-    private fun succeeded(offer: UpdateOffer, etag: String?): UpdateAnswer {
+    private fun succeeded(offer: UpdateOffer, primary: Boolean, etag: String?): UpdateAnswer {
         store.put(LAST_SUCCESS, now().toString())
-        store.put(FOUND, (listOf(offer.version, offer.tag, offer.asset, offer.sha256.orEmpty()) + offer.summary).joinToString("\n"))
+        val existing = saved()
+        // A lagging fallback CDN copy must never overwrite a newer update already discovered.
+        val kept = if (!primary && existing != null && AppUpdate.isNewer(existing.version, offer.version)) {
+            existing
+        } else {
+            store.put(FOUND, (listOf(offer.version, offer.tag, offer.asset, offer.sha256.orEmpty()) + offer.summary).joinToString("\n"))
+            offer
+        }
         store.put(ETAG, etag)
-        return UpdateManifest.answer(offer, currentVersion, platform)
+        return UpdateManifest.answer(kept, currentVersion, platform)
     }
 
     /** What the last answer listed for this app, checked again. */
@@ -172,35 +192,130 @@ class UpdateEngine(
     private fun time(key: String): Long? = store.get(key)?.toLongOrNull()
 
     /**
-     * Downloads [offer] into [dir] (emptied first): the checksum list and its signature, then the
-     * installer. Throws [UpdateNotVerified], [UpdateDamaged] or [IOException], and then leaves no installer.
+     * Downloads [offer] into [dir]: checks the checksum list and its signature first, keeps an
+     * already-verified file on disk without downloading again, retries transient errors with backoff
+     * while preserving partial bytes in `<asset>.part` so HTTP `Range` can resume, and verifies the
+     * final file's SHA-256. Throws [UpdateNotVerified], [UpdateDamaged], [UpdateCancelled] or [IOException].
      */
-    fun download(offer: UpdateOffer, dir: File, progress: (Long, Long) -> Unit = { _, _ -> }): VerifiedUpdate {
-        dir.deleteRecursively()
+    fun download(offer: UpdateOffer, dir: File, progress: (Long, Long) -> Unit = { _, _ -> }): VerifiedUpdate =
+        download(offer, dir, { Thread.currentThread().isInterrupted }, progress)
+
+    /** Same as [download], checking [isCancelled] before attempts, during backoff, and on progress. */
+    fun download(offer: UpdateOffer, dir: File, isCancelled: () -> Boolean, progress: (Long, Long) -> Unit = { _, _ -> }): VerifiedUpdate =
+        downloadWithBackoff(offer, dir, isCancelled, DEFAULT_RETRY_DELAYS_MS, progress)
+
+    internal fun downloadWithBackoff(
+        offer: UpdateOffer,
+        dir: File,
+        isCancelled: () -> Boolean,
+        retryDelaysMs: List<Long>,
+        progress: (Long, Long) -> Unit = { _, _ -> },
+    ): VerifiedUpdate {
         if (!dir.mkdirs() && !dir.isDirectory) throw IOException("The download folder could not be made")
-        fun small(url: String): ByteArray {
+        fun stopped() = isCancelled() || Thread.currentThread().isInterrupted
+        fun checkStopped() { if (stopped()) throw UpdateCancelled() }
+        fun sleepBackoff(ms: Long) {
+            var left = ms
+            while (left > 0L) {
+                checkStopped()
+                val step = minOf(left, CANCEL_POLL_MS)
+                try {
+                    Thread.sleep(step)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw UpdateCancelled()
+                }
+                left -= step
+            }
+        }
+        fun <T> withRetry(block: () -> T): T {
+            var last: IOException? = null
+            val totalAttempts = 1 + retryDelaysMs.size
+            for (attempt in 0 until totalAttempts) {
+                checkStopped()
+                try {
+                    return block()
+                } catch (e: UpdateCancelled) {
+                    throw e
+                } catch (e: NonRetryableHttp) {
+                    throw e
+                } catch (e: UpdateDamaged) {
+                    throw e
+                } catch (e: InterruptedIOException) {
+                    if (stopped()) throw UpdateCancelled()
+                    last = e
+                } catch (e: IOException) {
+                    if (stopped()) throw UpdateCancelled()
+                    last = e
+                }
+                if (attempt < retryDelaysMs.size) sleepBackoff(retryDelaysMs[attempt])
+            }
+            throw last ?: IOException("Download failed")
+        }
+        fun small(url: String): ByteArray = withRetry {
             val answer = http.get(url, mapOf("User-Agent" to repo.name), MAX_SUMS_BYTES)
-            if (answer.status != 200) throw IOException("HTTP ${answer.status}")
-            return answer.body
+            when {
+                answer.status == 200 -> answer.body
+                answer.status == 408 || answer.status == 429 || answer.status in 500..599 -> throw IOException("HTTP ${answer.status}")
+                else -> throw NonRetryableHttp(answer.status)
+            }
         }
         val sums = small(offer.sumsUrl)
         val signature = small(offer.signatureUrl).decodeToString()
         if (UpdateSignature.check(sums, signature, publicKeys) != UpdateSignature.Check.VALID) throw UpdateNotVerified("The signature is not ours")
         val expected = UpdateSignature.checksum(sums, offer.asset) ?: throw UpdateNotVerified("The release does not list this file")
         if (offer.sha256 != null && offer.sha256 != expected) throw UpdateNotVerified("The manifest names another file")
+
         val file = File(dir, offer.asset)
-        try {
-            http.download(offer.assetUrl, file, progress)
-            if (!Sha256.matches(Sha256.hex(file), expected)) throw UpdateDamaged()
-        } catch (e: IOException) {
-            file.delete()
-            throw e
+        val part = File(dir, "${offer.asset}.part")
+        val partSha = File(dir, "${offer.asset}.part.sha256")
+        fun keepOnlyTarget() {
+            for (entry in dir.listFiles().orEmpty()) {
+                if (entry.name != offer.asset) entry.deleteRecursively()
+            }
         }
+        // Keep an already-verified file on disk instead of wiping and downloading it again.
+        if (file.isFile && runCatching { Sha256.matches(Sha256.hex(file), expected) }.getOrDefault(false)) {
+            keepOnlyTarget()
+            return VerifiedUpdate(file, sums, signature)
+        }
+        file.delete()
+
+        // Only resume a partial download whose recorded checksum matches this signed release.
+        val recordedSha = runCatching { partSha.readText().trim() }.getOrNull()
+        if (!recordedSha.equals(expected, ignoreCase = true)) {
+            part.delete()
+            runCatching { partSha.writeText(expected) }
+        } else if (!part.isFile) {
+            runCatching { partSha.writeText(expected) }
+        }
+
+        val wrappedProgress: (Long, Long) -> Unit = { done, all ->
+            checkStopped()
+            progress(done, all)
+            checkStopped()
+        }
+        withRetry {
+            http.download(offer.assetUrl, part, wrappedProgress)
+        }
+        checkStopped()
+        if (!part.isFile || !Sha256.matches(Sha256.hex(part), expected)) {
+            part.delete()
+            partSha.delete()
+            throw UpdateDamaged()
+        }
+        if (!part.renameTo(file)) {
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        partSha.delete()
+        keepOnlyTarget()
         return VerifiedUpdate(file, sums, signature)
     }
 
     companion object {
         private const val MAX_SUMS_BYTES = 64 * 1024
+        private const val CANCEL_POLL_MS = 50L
+        internal val DEFAULT_RETRY_DELAYS_MS: List<Long> = listOf(500L, 1_500L)
 
         /** The store's keys. `update.auto` is the one earlier versions of the apps used: a choice made there stays. */
         const val AUTOMATIC = "update.automatic"

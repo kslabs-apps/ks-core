@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::{Opened, mark_from_internet, open, plan, windows_relaunch_command};
+use super::{Opened, mark_from_internet, open, plan, windows_relaunch_command_with_failed};
 use super::spawn_detached;
 use crate::app_update::confirm;
 use crate::app_update::signature::{self, Check, SUITE_PUBLIC_KEYS};
@@ -484,7 +484,10 @@ fn install_steps(
             if cfg!(windows) {
                 mark_from_internet(file);
             }
-            (ctx.start)(&windows_relaunch_command(file, ctx.exe.as_deref(), ctx.pid))?;
+            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let version = crate::app_update::version_in_name(name).unwrap_or_default();
+            let failed = confirm::failed_install_path(&trust.bundle_id);
+            (ctx.start)(&windows_relaunch_command_with_failed(file, ctx.exe.as_deref(), ctx.pid, failed.as_deref(), &version))?;
             return Ok(Installation::Handed { how: Opened::Windows, why });
         }
         Ok(Installation::Handed { how: open(file, app_name)?, why })
@@ -503,7 +506,9 @@ fn install_steps(
     let failed = confirm::failed_path(&trust.bundle_id, &options.home);
     if options.retry_failed {
         let _ = std::fs::remove_file(&failed);
-    } else if confirm::failed_update_in(&failed).is_some_and(|f| f.sha256.eq_ignore_ascii_case(&sha256)) {
+    } else if confirm::is_startup_rollback(&failed)
+        && confirm::failed_update_in(&failed).is_some_and(|f| f.sha256.eq_ignore_ascii_case(&sha256))
+    {
         return Err(InstallError::Refused(Refusal::PreviouslyFailed));
     }
     let mut new_version = String::new();

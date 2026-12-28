@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // @ts-ignore: a plain JavaScript tool
-import { affectedApps, ALL_APPS, APP_REPOS, APP_SLUGS, APPLOCK_APPS, UPDATE_UI_APPS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, TAURI_APPS } from "../tools/affected-apps.mjs";
+import { affectedApps, ALL_APPS, APP_REPOS, APP_SLUGS, APPLOCK_APPS, UPDATE_UI_APPS, appsForModule, ARCHIVE_APPS, DEFAULT_OWNER, dependants, FILE_APPS, KOTLIN_APPS, moduleGraph, PLAYBACK_APPS, repoFullName, RUST_APPS, TAURI_APPS } from "../tools/affected-apps.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +78,7 @@ test("app lock changes notify only the apps that take it, by module and by workf
 });
 
 test("changes to the updater's screens notify only the apps that take them, by module and by workflow", () => {
+  assert.deepEqual(UPDATE_UI_APPS, ["ks-jaiplayer", "ks-ludo", "ks-vault", "ks-expense-manager", "ks-zipextractor"]);
   assert.deepEqual(affectedApps(["kotlin/utility-app-update-ui/src/commonMain/kotlin/A.kt"]), UPDATE_UI_APPS);
   assert.deepEqual(affectedApps([".github/workflows/app-update-ui.yml"]), UPDATE_UI_APPS);
 });
@@ -88,8 +89,9 @@ test("Kotlin helper and Kotlin release workflow changes notify Kotlin apps only"
   assert.deepEqual(affectedApps([".github/workflows/kotlin-app-release.yml"]), KOTLIN_APPS);
 });
 
-test("Rust, TypeScript library, and Tauri workflow changes notify Tauri apps only", () => {
-  assert.deepEqual(affectedApps(["rust/src/app_update.rs"]), TAURI_APPS);
+test("Rust crate notifies Tauri and native Rust apps; TypeScript library and Tauri workflows notify Tauri apps only", () => {
+  assert.deepEqual(affectedApps(["rust/src/app_update.rs"]), [...TAURI_APPS, ...RUST_APPS]);
+  assert.deepEqual(RUST_APPS, ["ks-code"]);
   assert.deepEqual(affectedApps(["typescript/src/theme.ts"]), TAURI_APPS);
   assert.deepEqual(affectedApps([".github/workflows/tauri-app-release-publish.yml"]), TAURI_APPS);
   assert.deepEqual(affectedApps([".github/actions/tauri-dev-cache/action.yml"]), TAURI_APPS);
@@ -103,7 +105,7 @@ test("shared catalogue, tools, unknown paths, or empty diff notify every app", (
 });
 
 test("mixed Kotlin and Tauri changes combine both without duplicates", () => {
-  assert.deepEqual(affectedApps(["kotlin/playback-engine/A.kt", "rust/src/lib.rs"]), ["ks-jaiplayer", "ks-streamflix", "ks-download-manager", "ks-forge"]);
+  assert.deepEqual(affectedApps(["kotlin/playback-engine/A.kt", "rust/src/lib.rs"]), ["ks-jaiplayer", "ks-streamflix", "ks-download-manager", "ks-forge", "ks-code"]);
 });
 
 test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
@@ -126,7 +128,15 @@ test("CLI outputs valid JSON and notify-apps.yml uses it", () => {
   assert.match(wf, /repos\/\$repo\/dispatches/);
 });
 
-test("repoFullName and APP_REPOS map every app to this repository's owner", () => {
+test("repoFullName and APP_REPOS map all 11 apps to this repository's owner", () => {
+  assert.equal(ALL_APPS.length, 11);
+  assert.equal(APP_SLUGS["ks-expense-manager"], "dhan-khata");
+  assert.equal(APP_SLUGS["ks-ludo"], "pachisi-ludo");
+  assert.equal(APP_SLUGS["ks-code"], "karya-code");
+  assert.ok(KOTLIN_APPS.includes("ks-ludo"));
+  assert.ok(RUST_APPS.includes("ks-code"));
+  assert.ok(ALL_APPS.includes("ks-ludo"));
+  assert.ok(ALL_APPS.includes("ks-code"));
   for (const app of ALL_APPS) {
     assert.equal(repoFullName(app), `${DEFAULT_OWNER}/${APP_SLUGS[app]}`);
     assert.equal(APP_REPOS[app], `${DEFAULT_OWNER}/${APP_SLUGS[app]}`);

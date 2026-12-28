@@ -16,4 +16,7 @@ internal fun desktopCapabilities(platformHdr: Boolean) = PlaybackCapabilities(
     hdrOutput = if (platformHdr) HdrOutput.Platform else HdrOutput.ToneMapped,
     // Through the module's local route (PinnedProxy).
     pinnedStreams = true,
+    supportsDelays = true,
+    supportsFrameStep = true,
+    supportsSnapshot = true,
 )

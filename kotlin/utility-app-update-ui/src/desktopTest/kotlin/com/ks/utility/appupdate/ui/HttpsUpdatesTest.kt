@@ -56,4 +56,14 @@ class HttpsUpdatesTest {
         }
         to.delete()
     }
+
+    @Test fun parseContentRangeValidatesFormatAndBounds() {
+        assertEquals(HttpsUpdates.ContentRange(10, 99, 100), HttpsUpdates.parseContentRange("bytes 10-99/100"))
+        assertEquals(HttpsUpdates.ContentRange(0, 9, null), HttpsUpdates.parseContentRange("BYTES 0-9/*"))
+        assertEquals(null, HttpsUpdates.parseContentRange(null))
+        assertEquals(null, HttpsUpdates.parseContentRange("items 0-9/10"))
+        assertEquals(null, HttpsUpdates.parseContentRange("bytes 10-5/100"))
+        assertEquals(null, HttpsUpdates.parseContentRange("bytes 0-100/100"))
+        assertEquals(null, HttpsUpdates.parseContentRange("bytes */100"))
+    }
 }

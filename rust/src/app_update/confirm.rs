@@ -19,6 +19,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::app_update::json::Json;
@@ -39,6 +40,15 @@ pub struct FailedUpdate {
     pub version: String,
     pub sha256: String,
     pub at: String,
+}
+
+/// The record of a Windows installer that was cancelled or failed (`failed-install.json`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedInstall {
+    pub reason: String,
+    pub code: i64,
+    pub at: String,
+    pub version: String,
 }
 
 /// What [`on_start`] removed.
@@ -90,6 +100,46 @@ pub fn clear_failed_update(bundle_id: &str) {
     let _ = fs::remove_file(failed_path(bundle_id, &user_home()));
 }
 
+/// The optional `reason` field recorded in `failed-update.json` for `bundle_id`.
+pub fn failed_update_reason(bundle_id: &str) -> Option<String> {
+    failed_update_reason_in(&failed_path(bundle_id, &user_home()))
+}
+
+/// The base directory for Windows `failed-install.json`: `%LOCALAPPDATA%`, falling back to `%TEMP%`.
+fn windows_failed_base() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("TEMP").filter(|s| !s.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// The Windows `failed-install.json` path under an explicit `base` directory.
+pub fn failed_install_file(bundle_id: &str, base: &Path) -> PathBuf {
+    let safe: String = bundle_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    base.join("KS-Suite").join("updates").join(safe).join("failed-install.json")
+}
+
+/// The Windows `failed-install.json` path (`%LOCALAPPDATA%\KS-Suite\updates\<safeBundleId>\failed-install.json`,
+/// falling back to `%TEMP%`).
+pub fn failed_install_path(bundle_id: &str) -> Option<PathBuf> {
+    Some(failed_install_file(bundle_id, &windows_failed_base()?))
+}
+
+/// Reads the Windows `failed-install.json` record for `bundle_id`, if present and valid.
+pub fn failed_install(bundle_id: &str) -> Option<FailedInstall> {
+    failed_install_in(&failed_install_path(bundle_id)?)
+}
+
+/// Removes the Windows `failed-install.json` marker for `bundle_id`.
+pub fn clear_failed_install(bundle_id: &str) {
+    if let Some(path) = failed_install_path(bundle_id) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 // ---- The pieces, with the app and the clock given, for the tests. ----
 
 pub fn staged_path(app: &Path) -> PathBuf {
@@ -114,7 +164,7 @@ pub fn user_home() -> PathBuf {
 }
 
 pub fn failed_path(bundle_id: &str, home: &Path) -> PathBuf {
-    home.join("Library/Application Support").join(bundle_id).join("failed-update.json")
+    home.join("Library").join("Application Support").join(bundle_id).join("failed-update.json")
 }
 
 /// A random 128-bit nonce as 32 hex digits (from `/dev/urandom`; the clock and process id when that cannot be read).
@@ -122,8 +172,13 @@ pub fn new_nonce() -> String {
     let mut bytes = [0u8; 16];
     let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
     if read.is_err() {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        bytes.copy_from_slice(&(nanos ^ (u128::from(std::process::id()) << 64)).to_be_bytes());
+        let hi = (u64::from(std::process::id()) << 32) ^ seq;
+        let lo = nanos as u64;
+        bytes[..8].copy_from_slice(&hi.to_be_bytes());
+        bytes[8..].copy_from_slice(&lo.to_be_bytes());
     }
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -272,10 +327,45 @@ fn confirm_with(app: Option<&Path>, background: impl FnOnce(Box<dyn FnOnce() + S
     known || started
 }
 
+fn read_json_strip_bom(file: &Path) -> Option<Json> {
+    let text = fs::read_to_string(file).ok()?;
+    let trimmed = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    Json::parse(trimmed)
+}
+
 pub fn failed_update_in(file: &Path) -> Option<FailedUpdate> {
-    let json = Json::parse(&fs::read_to_string(file).ok()?)?;
+    let json = read_json_strip_bom(file)?;
     let field = |key: &str| json.get(key).and_then(Json::as_str).map(str::to_owned);
     Some(FailedUpdate { version: field("version")?, sha256: field("sha256")?, at: field("at")? })
+}
+
+/// Reads the optional `reason` string from `failed-update.json` (stripping a leading UTF-8 BOM).
+pub fn failed_update_reason_in(file: &Path) -> Option<String> {
+    let json = read_json_strip_bom(file)?;
+    json.get("reason").and_then(Json::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// True ONLY when `file` records a startup rollback (`reason` absent, `"dead"`, `"timeout"`, or
+/// `"open_failed"`). Returns `false` for swap/launch failures (`"app_still_running"`,
+/// `"move_old_failed"`, `"move_new_failed"`) or a missing/corrupt marker.
+pub fn is_startup_rollback(file: &Path) -> bool {
+    if failed_update_in(file).is_none() {
+        return false;
+    }
+    matches!(
+        failed_update_reason_in(file).as_deref(),
+        None | Some("dead") | Some("timeout") | Some("open_failed")
+    )
+}
+
+/// Reads a Windows `failed-install.json` marker (stripping a leading UTF-8 BOM defensively).
+pub fn failed_install_in(file: &Path) -> Option<FailedInstall> {
+    let json = read_json_strip_bom(file)?;
+    let reason = json.get("reason").and_then(Json::as_str)?.to_owned();
+    let code = json.get("code").and_then(Json::as_i64)?;
+    let at = json.get("at").and_then(Json::as_str)?.to_owned();
+    let version = json.get("version").and_then(Json::as_str).unwrap_or_default().to_owned();
+    Some(FailedInstall { reason, code, at, version })
 }
 
 #[cfg(test)]
@@ -474,6 +564,42 @@ mod tests {
         assert_eq!(failed_update_in(&file), Some(FailedUpdate { version: "1.1.0".into(), sha256: "a".repeat(64), at: "2026-12-14T20:00:00Z".into() }));
         fs::write(&file, "{\"version\":\"1.1.0\"").unwrap();
         assert_eq!(failed_update_in(&file), None);
-        assert_eq!(file, f.0.join("Library/Application Support/com.example.player/failed-update.json"));
+        assert_eq!(file, f.0.join("Library").join("Application Support").join("com.example.player").join("failed-update.json"));
+    }
+
+    #[test]
+    fn failed_install_and_startup_rollback_rules_strip_bom_and_honor_reason() {
+        let f = Folder::new();
+        let win = failed_install_file("com.example/player", &f.0);
+        assert_eq!(win, f.0.join("KS-Suite").join("updates").join("com.example_player").join("failed-install.json"));
+        fs::create_dir_all(win.parent().unwrap()).unwrap();
+        fs::write(&win, "\u{feff}{\"reason\":\"cancelled\",\"code\":1602,\"at\":\"2026-12-27T00:00:00Z\",\"version\":\"1.2.0\"}").unwrap();
+        assert_eq!(
+            failed_install_in(&win),
+            Some(FailedInstall { reason: "cancelled".into(), code: 1602, at: "2026-12-27T00:00:00Z".into(), version: "1.2.0".into() })
+        );
+        fs::write(&win, "{\"reason\":\"failed\",\"code\":-1,\"at\":\"2026-12-27T00:00:00Z\"}").unwrap();
+        assert_eq!(
+            failed_install_in(&win),
+            Some(FailedInstall { reason: "failed".into(), code: -1, at: "2026-12-27T00:00:00Z".into(), version: String::new() })
+        );
+
+        let mac = failed_path("com.example.player", &f.0);
+        fs::create_dir_all(mac.parent().unwrap()).unwrap();
+        let sha = "a".repeat(64);
+        assert!(!is_startup_rollback(&mac), "missing file");
+        fs::write(&mac, format!("\u{feff}{{\"version\":\"1.1.0\",\"sha256\":\"{sha}\",\"at\":\"2026-12-27T00:00:00Z\"}}")).unwrap();
+        assert!(is_startup_rollback(&mac), "legacy marker without reason");
+        assert_eq!(failed_update_reason_in(&mac), None);
+        for reason in ["dead", "timeout", "open_failed"] {
+            fs::write(&mac, format!("{{\"version\":\"1.1.0\",\"sha256\":\"{sha}\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"{reason}\"}}")).unwrap();
+            assert_eq!(failed_update_reason_in(&mac).as_deref(), Some(reason));
+            assert!(is_startup_rollback(&mac), "{reason}");
+        }
+        for reason in ["app_still_running", "move_old_failed", "move_new_failed"] {
+            fs::write(&mac, format!("{{\"version\":\"1.1.0\",\"sha256\":\"{sha}\",\"at\":\"2026-12-27T00:00:00Z\",\"reason\":\"{reason}\"}}")).unwrap();
+            assert_eq!(failed_update_reason_in(&mac).as_deref(), Some(reason));
+            assert!(!is_startup_rollback(&mac), "{reason}");
+        }
     }
 }

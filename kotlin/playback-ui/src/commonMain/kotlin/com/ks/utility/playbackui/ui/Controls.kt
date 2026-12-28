@@ -5,6 +5,8 @@ package com.ks.utility.playbackui.ui
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +29,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.composed
@@ -78,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.focusable
@@ -131,6 +141,10 @@ internal class ControlsScope(
     val inline: Boolean = false,
     /** Live playback position read strictly by the seek bar and clock readouts. */
     val clock: PlaybackClock = PlaybackClock(state.playback.positionMs),
+    /** Desktop: keeps the floating control bar visible while the mouse hovers over it. */
+    val onBarHover: (Boolean) -> Unit = {},
+    val initialMoreOpen: Boolean = false,
+    val initialVolumeOpen: Boolean = false,
 ) {
     fun opener(menu: Menu): Modifier = if (opened == menu) Modifier.focusRequester(openerFocus) else Modifier
 
@@ -228,6 +242,9 @@ private fun ControlsScope.Chips(named: (String?) -> Unit) {
     if (picture) FillButton(size = 56.px, iconSize = 26.px, background = Overlay.button, named = named)
     if (config.episodeMenu && list != null) {
         Chip(null, PlayerIcons.Episodes, listName(), opener(Menu.Episodes)) { open(Menu.Episodes) }
+    }
+    if (playback.chapters.size > 1) {
+        Chip(null, PlayerIcons.Episodes, stringResource(Res.string.player_chapters), opener(Menu.Chapters)) { open(Menu.Chapters) }
     }
 }
 
@@ -488,39 +505,70 @@ internal fun Modifier.probe(name: String): Modifier = composed {
     if (report == null) this else onGloballyPositioned { report(name, it.boundsInRoot()) }
 }
 
-/** Under this width the desktop controls stack in two lines instead of three groups on one (KU-039). */
-internal val DesktopStackBelow = 720.dp
+/** Under this width the desktop controls omit optional inline prev/next buttons (always in More + keys). */
+internal val DesktopStackBelow = 380.dp
 
 @Composable
 private fun ControlsScope.DesktopControls() {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val stacked = maxWidth < DesktopStackBelow
+        val barWidth = minOf(420.dp, maxWidth * 0.88f)
         val compact = maxWidth < 600.dp
-        DesktopControlsAt(stacked, compact)
+        DesktopControlsAt(barWidth, compact)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ControlsScope.DesktopControlsAt(stacked: Boolean, compact: Boolean) {
+private fun DesktopTip(text: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip(containerColor = Overlay.panel, contentColor = Color.White) { Text(text) } },
+        state = rememberTooltipState(),
+    ) {
+        content()
+    }
+}
+
+/**
+ * Spec 51 desktop controls: bright frame with no full-screen veil, soft top fade for the title,
+ * and a compact translucent dark floating bar (no live blur) in the lower middle.
+ */
+@Composable
+private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
+    val onMenu = LocalMenuOpen.current
+    var moreOpen by remember { mutableStateOf(initialMoreOpen) }
+    var volumeOpen by remember { mutableStateOf(initialVolumeOpen) }
+    fun setMore(open: Boolean) { moreOpen = open; onMenu(open || volumeOpen) }
+    fun setVolume(open: Boolean) { volumeOpen = open; onMenu(open || moreOpen) }
+    DisposableEffect(Unit) { onDispose { onBarHover(false) } }
+
     Box(Modifier.fillMaxSize()) {
-        // The title lies where the window's title bar is; the traffic lights keep the left end.
+        // Soft top shade + subtle title shadow so white text stays crisp even over pure white frames.
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = config.titleBarInset).height(44.dp)
-                .background(Overlay.dim.copy(alpha = 0.6f))
+                .background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent)))
                 .padding(start = 80.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.probe("back"), verticalAlignment = Alignment.CenterVertically) {
-                PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
+                DesktopTip(stringResource(Res.string.player_close) + " (Esc)") {
+                    PlayerControlButton(PlayerIcons.ArrowBack, stringResource(Res.string.player_close), { send(PlayerEvent.Close) })
+                }
                 logo?.let { Box(Modifier.padding(start = 8.dp)) { it() } }
             }
-            // Give the title all remaining room between the ends cleanly without wrapping or overlap.
             Text(
                 if (cover) "" else listOfNotNull(title, detail).joinToString(" · "),
                 Modifier.weight(1f).probe("title"),
-                color = Overlay.soft,
+                color = Color.White,
                 fontSize = 14.text,
+                style = androidx.compose.ui.text.TextStyle(
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = Color(0xD9000000),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 6f,
+                    ),
+                ),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -528,75 +576,316 @@ private fun ControlsScope.DesktopControlsAt(stacked: Boolean, compact: Boolean) 
             )
             Row(Modifier.probe("top"), verticalAlignment = Alignment.CenterVertically) { slots.top(this, state) }
         }
+
+        // Compact floating dark translucent bar (~420 dp, <= 88 % window width; no live blur).
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().measured(barHeight).padding(if (compact) 12.dp else 24.dp).clip(RoundedCornerShape(16.dp))
-                .background(Color(0xE612161C)).padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                ElapsedTimeText(clock, Overlay.soft, 13.text)
-                Box(Modifier.weight(1f)) { SeekBar(trackHeight = 5, thumb = 14) }
-                RemainingTimeText(clock, playback.durationMs, playback.speed, Overlay.soft, 13.text)
-            }
-            if (stacked) {
-                // Two lines: play and volume (and the app's own buttons) above, the choices below, wrapping.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    DesktopTransport(Modifier.probe("left"))
-                    Spacer(Modifier.weight(1f))
-                    Row(Modifier.probe("extras"), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
+            Modifier.align(Alignment.BottomCenter)
+                .measured(barHeight)
+                .padding(bottom = if (compact) 12.dp else 20.dp)
+                .width(barWidth)
+                .probe("bar")
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            when (awaitPointerEvent().type) {
+                                PointerEventType.Enter, PointerEventType.Move -> onBarHover(true)
+                                PointerEventType.Exit -> onBarHover(false)
+                                else -> Unit
+                            }
+                        }
+                    }
                 }
-                FlowRow(
-                    Modifier.fillMaxWidth().probe("right"), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) { DesktopChoices() }
-            } else {
-                Box(Modifier.fillMaxWidth()) {
-                    DesktopTransport(Modifier.align(Alignment.CenterStart).probe("left"))
-                    Row(Modifier.align(Alignment.Center).probe("extras"), verticalAlignment = Alignment.CenterVertically) { slots.extras(this, state) }
-                    Row(Modifier.align(Alignment.CenterEnd).probe("right"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        DesktopChoices()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xC212161C))
+                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Upper row (Spec 51 order): volume, [prev], back 10 s, play/pause (larger), forward 10 s, [next], subtitles, More, full screen.
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val latestVolume by androidx.compose.runtime.rememberUpdatedState(playback.volume)
+                val latestMuted by androidx.compose.runtime.rememberUpdatedState(playback.muted)
+                Box(
+                    Modifier.probe("volume").pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Scroll && config.volumeControls) {
+                                    val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (dy != 0f) {
+                                        val delta = if (dy < 0f) 5 else -5
+                                        val next = (latestVolume + delta).coerceIn(0, 100)
+                                        if (latestMuted && delta > 0) send(PlayerEvent.SetMuted(false))
+                                        send(PlayerEvent.SetVolume(next))
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    if (config.volumeControls) {
+                        val volLabel = stringResource(Res.string.player_volume)
+                        DesktopTip("$volLabel (↑/↓ · M)") {
+                            RoundButton(
+                                if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
+                                volLabel,
+                                { setVolume(!volumeOpen) },
+                                size = 34.dp,
+                                iconSize = 18.dp,
+                                background = Color.Transparent,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = volumeOpen,
+                            onDismissRequest = { setVolume(false) },
+                            offset = DpOffset(0.dp, (-12).dp),
+                            containerColor = Overlay.panel,
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RoundButton(
+                                    if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
+                                    stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
+                                    { send(PlayerEvent.SetMuted(!playback.muted)) },
+                                    size = 32.dp,
+                                    iconSize = 18.dp,
+                                    background = Color.Transparent,
+                                )
+                                VolumeSlider()
+                                Text(
+                                    if (playback.muted) "0%" else "${playback.volume}%",
+                                    color = Overlay.soft,
+                                    fontSize = 12.text,
+                                    modifier = Modifier.width(34.dp),
+                                    textAlign = TextAlign.End,
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(34.dp))
+                    }
+                }
+
+                DesktopTransport(showPlaylistButtons = list != null && barWidth >= DesktopStackBelow)
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hasSubtitles()) {
+                        DesktopTip(stringResource(Res.string.player_subtitles) + " (C)") {
+                            RoundButton(
+                                PlayerIcons.Subtitles,
+                                stringResource(Res.string.player_subtitles),
+                                { open(Menu.Subtitles) },
+                                size = 34.dp,
+                                iconSize = 18.dp,
+                                background = Color.Transparent,
+                            )
+                        }
+                    }
+                    Box(Modifier.probe("more")) {
+                        val moreLabel = stringResource(Res.string.player_more)
+                        DesktopTip(moreLabel) {
+                            RoundButton(
+                                PlayerIcons.More,
+                                moreLabel,
+                                { setMore(!moreOpen) },
+                                size = 34.dp,
+                                iconSize = 18.dp,
+                                background = Color.Transparent,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = moreOpen,
+                            onDismissRequest = { setMore(false) },
+                            offset = DpOffset(0.dp, (-12).dp),
+                            containerColor = Overlay.panel,
+                        ) {
+                            DesktopMoreItems(close = { setMore(false) })
+                        }
+                    }
+                    if (config.fullScreenButton) {
+                        val fsLabel = stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen)
+                        DesktopTip("$fsLabel (F)") {
+                            RoundButton(
+                                if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
+                                fsLabel,
+                                { send(PlayerEvent.ToggleFullScreen) },
+                                Modifier.probe("fullscreen"),
+                                size = 34.dp,
+                                iconSize = 18.dp,
+                                background = Color.Transparent,
+                            )
+                        }
                     }
                 }
             }
+
+            // Lower row: time played, seek bar, whole length.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ElapsedTimeText(clock, Overlay.soft, 12.text, maxLines = 1)
+                Box(Modifier.weight(1f)) { SeekBar(trackHeight = 4, thumb = 12) }
+                DurationTimeText(playback.durationMs, Overlay.soft, 12.text)
+            }
         }
     }
 }
 
-/** Play, skip and the volume. */
+/** Play/pause (larger), back/forward 10 s, and optional previous/next when a playlist fits comfortably. */
 @Composable
-private fun ControlsScope.DesktopTransport(modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Transport(Modifier, small = 40, smallIcon = 22, large = 40, largeIcon = 20, gap = 4, largeFilled = true, sides = Color.Transparent, ends = Color.Transparent)
-        if (config.volumeControls) {
-            Spacer(Modifier.width(10.dp))
-            PlayerControlButton(
-                if (playback.muted || playback.volume == 0) PlayerIcons.Muted else PlayerIcons.Volume,
-                stringResource(if (playback.muted) Res.string.player_unmute else Res.string.player_mute),
-                { send(PlayerEvent.SetMuted(!playback.muted)) },
-            )
-            VolumeSlider()
+private fun ControlsScope.DesktopTransport(showPlaylistButtons: Boolean) {
+    recordRecomposition("transport")
+    val waiting = playback.loadingPicture && !playback.isPlaying
+    Row(Modifier.probe("left"), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (showPlaylistButtons && list?.previous != null) {
+            val prevLabel = stringResource(if (song != null) Res.string.player_previous_song else Res.string.player_previous)
+            DesktopTip("$prevLabel (P)") {
+                RoundButton(PlayerIcons.Previous, prevLabel, { send(PlayerEvent.Previous) }, size = 32.dp, iconSize = 18.dp, background = Color.Transparent)
+            }
+        }
+        val backLabel = pluralStringResource(Res.plurals.player_seek_back, 10, "10")
+        DesktopTip("$backLabel (←)") {
+            RoundButton(PlayerIcons.Back10, backLabel, { send(PlayerEvent.SeekBy(-SEEK_STEP_MS)) }, size = 34.dp, iconSize = 20.dp, background = Color.Transparent, inside = "10")
+        }
+        val playLabel = stringResource(if (playback.isPlaying) Res.string.common_pause else if (waiting) Res.string.common_loading else Res.string.player_play)
+        DesktopTip("$playLabel (Space)") {
+            Box(contentAlignment = Alignment.Center) {
+                RoundButton(
+                    if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+                    playLabel,
+                    { if (!waiting) send(PlayerEvent.TogglePlay) },
+                    Modifier.focusRequester(playFocus).alpha(if (waiting) 0f else 1f),
+                    size = 42.dp,
+                    iconSize = 20.dp,
+                    filled = true,
+                )
+                if (waiting) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
+            }
+        }
+        val fwdLabel = pluralStringResource(Res.plurals.player_seek_forward, 10, "10")
+        DesktopTip("$fwdLabel (→)") {
+            RoundButton(PlayerIcons.Forward10, fwdLabel, { send(PlayerEvent.SeekBy(SEEK_STEP_MS)) }, size = 34.dp, iconSize = 20.dp, background = Color.Transparent, inside = "10")
+        }
+        if (showPlaylistButtons && list?.next != null) {
+            val nextLabel = stringResource(if (song != null) Res.string.player_next_song else Res.string.player_next)
+            DesktopTip("$nextLabel (N)") {
+                RoundButton(PlayerIcons.Next, nextLabel, { send(PlayerEvent.Next) }, size = 32.dp, iconSize = 18.dp, background = Color.Transparent)
+            }
         }
     }
 }
 
-/** Sound, audio, subtitles, speed, episodes, fill and full screen: each one is a flow item, so a narrow line wraps. */
+/** Everything moved off the main floating bar so zero existing desktop actions become unreachable. */
 @Composable
-private fun ControlsScope.DesktopChoices() {
-    if (config.soundMenu && state.sound != null) PlayerControlButton(PlayerIcons.Effects, stringResource(Res.string.player_sound), { open(Menu.Sound) })
-    if (config.trackMenus) AudioButton(Modifier.probe("audio"), height = 40.dp, fontSize = 14.text, padding = 10.dp, corner = 8.dp, background = Color.Transparent)
-    if (hasSubtitles()) PlayerControlButton(PlayerIcons.Subtitles, stringResource(Res.string.player_subtitles), { open(Menu.Subtitles) })
+private fun ControlsScope.DesktopMoreItems(close: () -> Unit) {
+    val sound = state.sound
+    if (config.soundMenu && sound != null) {
+        MoreMenuRow(PlayerIcons.Effects, stringResource(Res.string.player_sound), trailing = stringResource(sound.playing.title)) {
+            close(); open(Menu.Sound)
+        }
+    }
+    if (config.trackMenus && playback.audioTracks.isNotEmpty()) {
+        val count = playback.audioTracks.size
+        val named = if (count == 1) pluralStringResource(Res.plurals.player_track_count, count, count.toString()) else audioName(state)
+        MoreMenuRow(PlayerIcons.Audio, stringResource(Res.string.player_audio), trailing = named) {
+            close(); open(Menu.Audio)
+        }
+    }
     if (config.speedMenu) {
-        Pill(formatSpeed(playback.speed), { open(Menu.Speed) }, label = stringResource(Res.string.player_speed), height = 40.dp, fontSize = 14.text, corner = 8.dp, background = Color.Transparent, padding = 8.dp)
+        MoreMenuRow(PlayerIcons.Settings, stringResource(Res.string.player_speed), trailing = formatSpeed(playback.speed)) {
+            close(); open(Menu.Speed)
+        }
     }
-    if (config.episodeMenu && list != null) PlayerControlButton(PlayerIcons.Episodes, listName(), { open(Menu.Episodes) })
-    if (picture) FillButton(size = 40.dp, iconSize = 22.dp)
-    if (config.fullScreenButton) {
-        PlayerControlButton(
-            if (config.fullScreen) PlayerIcons.ExitFullScreen else PlayerIcons.FullScreen,
-            stringResource(if (config.fullScreen) Res.string.player_exit_full_screen else Res.string.player_full_screen),
-            { send(PlayerEvent.ToggleFullScreen) },
-        )
+    if (config.episodeMenu && list != null) {
+        MoreMenuRow(PlayerIcons.Episodes, listName()) {
+            close(); open(Menu.Episodes)
+        }
     }
+    if (playback.chapters.size > 1) {
+        MoreMenuRow(PlayerIcons.Episodes, stringResource(Res.string.player_chapters)) {
+            close(); open(Menu.Chapters)
+        }
+        MoreMenuRow(PlayerIcons.Previous, stringResource(Res.string.player_chapter_previous), trailing = "PgUp") {
+            close()
+            com.ks.utility.playbackui.previousChapterMs(playback.chapters, clock.positionMs)?.let { send(PlayerEvent.SeekTo(it)) }
+        }
+        MoreMenuRow(PlayerIcons.Next, stringResource(Res.string.player_chapter_next), trailing = "PgDn") {
+            close()
+            com.ks.utility.playbackui.nextChapterMs(playback.chapters, clock.positionMs)?.let { send(PlayerEvent.SeekTo(it)) }
+        }
+    }
+    if (list?.previous != null) {
+        MoreMenuRow(PlayerIcons.Previous, stringResource(if (song != null) Res.string.player_previous_song else Res.string.player_previous), trailing = "P") {
+            close(); send(PlayerEvent.Previous)
+        }
+    }
+    if (list?.next != null) {
+        MoreMenuRow(PlayerIcons.Next, stringResource(if (song != null) Res.string.player_next_song else Res.string.player_next), trailing = "N") {
+            close(); send(PlayerEvent.Next)
+        }
+    }
+    if (picture) {
+        MoreMenuRow(
+            if (fill) PlayerIcons.FitScreen else PlayerIcons.FillScreen,
+            stringResource(if (fill) Res.string.player_fit_screen else Res.string.player_fill_screen),
+        ) {
+            close(); setFill(!fill)
+        }
+    }
+    if (config.frameStepControls && picture) {
+        MoreMenuRow(PlayerIcons.FrameBack, stringResource(Res.string.player_frame_back), trailing = ",") {
+            close(); send(PlayerEvent.StepFrameBack)
+        }
+        MoreMenuRow(PlayerIcons.FrameForward, stringResource(Res.string.player_frame_forward), trailing = ".") {
+            close(); send(PlayerEvent.StepFrameForward)
+        }
+    }
+    val ab = state.abRepeat
+    val abLabel = when {
+        ab.startMs == null -> stringResource(Res.string.player_ab_set_a)
+        ab.endMs == null -> stringResource(Res.string.player_ab_set_b)
+        else -> stringResource(Res.string.player_ab_clear)
+    }
+    MoreMenuRow(PlayerIcons.AbRepeat, abLabel, trailing = "L") {
+        close(); send(PlayerEvent.CycleAbRepeat)
+    }
+    if (config.snapshotControls && picture) {
+        MoreMenuRow(PlayerIcons.Film, stringResource(Res.string.player_save_picture), trailing = "T") {
+            close(); send(PlayerEvent.SaveSnapshot)
+        }
+    }
+    // Host-supplied controls (e.g. Picture in picture, Keep on top) stack vertically as labeled rows inside More.
+    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = 0.14f))
+    androidx.compose.runtime.CompositionLocalProvider(LocalInMoreMenu provides true) {
+        FlowRow(
+            Modifier.fillMaxWidth().probe("extras"),
+            maxItemsInEachRow = 1,
+        ) {
+            slots.extras(this, state)
+        }
+    }
+}
+
+@Composable
+private fun MoreMenuRow(icon: ImageVector, label: String, trailing: String? = null, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = Overlay.soft) },
+        trailingIcon = trailing?.let { t -> { Text(t, color = Overlay.faint, fontSize = 12.text) } },
+        onClick = onClick,
+    )
+}
+
+/** Whole length readout for the compact desktop bar; never recomposes on position ticks. */
+@Composable
+private fun DurationTimeText(durationMs: Long, color: Color, fontSize: TextUnit) {
+    Text(formatPlaybackTime(durationMs.coerceAtLeast(0L)), color = color, fontSize = fontSize, maxLines = 1)
 }
 
 /**
@@ -755,6 +1044,25 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                             val to = (mark.endMs.toFloat() / duration).coerceIn(0f, 1f)
                             drawRect(if (phone) Overlay.softer else Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
                         }
+                        if (state.chapters.size > 1) {
+                            val tickW = 2.dp.toPx()
+                            for (chapter in state.chapters) {
+                                if (chapter.startMs <= 0L || chapter.startMs >= duration) continue
+                                val at = (chapter.startMs.toFloat() / duration).coerceIn(0f, 1f)
+                                drawRect(Color.White.copy(alpha = 0.72f), Offset(size.width * at - tickW / 2f, 0f), Size(tickW, size.height))
+                            }
+                        }
+                        val ab = this@SeekBar.state.abRepeat
+                        if (ab.startMs != null) {
+                            val aAt = (ab.startMs.toFloat() / duration).coerceIn(0f, 1f)
+                            val markerW = 3.dp.toPx()
+                            if (ab.endMs != null && ab.endMs > ab.startMs) {
+                                val bAt = (ab.endMs.toFloat() / duration).coerceIn(0f, 1f)
+                                drawRect(Color(0x66FFD166), Offset(size.width * aAt, 0f), Size(size.width * (bAt - aAt), size.height))
+                                drawRect(Color(0xFFFFD166), Offset(size.width * bAt - markerW / 2f, -2.dp.toPx()), Size(markerW, size.height + 4.dp.toPx()))
+                            }
+                            drawRect(Color(0xFFFFD166), Offset(size.width * aAt - markerW / 2f, -2.dp.toPx()), Size(markerW, size.height + 4.dp.toPx()))
+                        }
                         drawRoundRect(accent, size = Size(size.width * fraction, size.height), cornerRadius = round)
                     },
                 )
@@ -810,13 +1118,25 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                     }
                 },
         )
-        // The time under the finger or the pointer.
+        // The time under the finger or the pointer. On desktop the compact floating bar sits above the seek bar,
+        // so float the preview above the whole bar instead of covering the transport buttons.
         (dragging ?: hover)?.takeIf { state.canSeek }?.let { at ->
             val time = (at * duration).toLong()
             val mark = marks.firstOrNull { it.kind != MarkKind.Credits && time >= it.startMs && time < it.endMs }
+            val previewText = listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · ")
+            val offsetX = if (form == PlayerFormFactor.Desktop && mark == null) {
+                (width * at - 24.dp).coerceIn(0.dp, (width - 52.dp).coerceAtLeast(0.dp))
+            } else {
+                (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp))
+            }
+            val offsetY = when {
+                phone -> (-30).dp
+                form == PlayerFormFactor.Desktop -> (-82).dp
+                else -> (-34).dp
+            }
             Text(
-                listOfNotNull(formatPlaybackTime(time), mark?.let { markEnds(it) }).joinToString(" · "),
-                Modifier.offset(x = (width * at - 60.dp).coerceIn(0.dp, (width - 160.dp).coerceAtLeast(0.dp)), y = (if (phone) -30 else -34).dp)
+                previewText,
+                Modifier.offset(x = offsetX, y = offsetY)
                     .clip(RoundedCornerShape(6.dp)).background(Overlay.onFocus).padding(horizontal = 8.dp, vertical = 4.dp),
                 color = Color.White, fontSize = if (phone) 16.text else 12.text, textAlign = TextAlign.Center,
             )

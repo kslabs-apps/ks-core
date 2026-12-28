@@ -35,8 +35,18 @@ internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boo
         Key.RightBracket -> PlayerAction.Faster
         Key.N -> PlayerAction.NextItem
         Key.P -> PlayerAction.PreviousItem
+        Key.PageDown -> PlayerAction.NextChapter
+        Key.PageUp -> PlayerAction.PreviousChapter
         Key.S -> PlayerAction.Skip
         Key.C -> PlayerAction.Subtitles
+        Key.G -> PlayerAction.SubtitleEarlier
+        Key.H -> PlayerAction.SubtitleLater
+        Key.J -> PlayerAction.AudioEarlier
+        Key.K -> PlayerAction.AudioLater
+        Key.Comma -> PlayerAction.FrameBack
+        Key.Period -> PlayerAction.FrameForward
+        Key.L -> PlayerAction.CycleAbRepeat
+        Key.T -> PlayerAction.SaveSnapshot
         Key.Slash -> PlayerAction.Help
         else -> null
     }

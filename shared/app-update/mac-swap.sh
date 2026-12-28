@@ -31,26 +31,27 @@ version="$8"; sha="$9"; failed="${10}"; grace="${11}"; ceiling="${12}"
 UNSEEN=20; GONE=5
 # Every path removed below is one of these: never run without them.
 if [ -z "$app" ] || [ -z "$new" ] || [ -z "$old" ] || [ -z "$state" ]; then exit 2; fi
+record_failure() {
+    r=$(printf '%s' "${1:-swap_failed}" | tr -c 'A-Za-z0-9._+-' '_')
+    mkdir -p "$(dirname "$failed")" 2>/dev/null
+    v=$(printf '%s' "$version" | tr -c 'A-Za-z0-9._+-' '_')
+    s=$(printf '%s' "$sha" | tr -c 'A-Fa-f0-9' '_')
+    # Written beside it and renamed, so a reader never sees half a record.
+    if printf '{"version":"%s","sha256":"%s","at":"%s","reason":"%s"}\n' "$v" "$s" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$r" > "$failed.$$.tmp" 2>/dev/null; then
+        mv -f "$failed.$$.tmp" "$failed" 2>/dev/null || rm -f "$failed.$$.tmp"
+    fi
+}
 tries=0
 while kill -0 "$pid" 2>/dev/null; do
     tries=$((tries + 1))
     # An app that never quits keeps itself: nothing is replaced under a running program.
-    if [ "$tries" -gt 600 ]; then rm -rf "$new"; rm -f "$state" "$0"; exit 1; fi
+    if [ "$tries" -gt 600 ]; then record_failure "app_still_running"; rm -rf "$new"; rm -f "$state" "$0"; exit 1; fi
     sleep 0.2
 done
 # The new app's own program, as a pattern for pgrep (the path, with regular-expression marks escaped).
 pattern=$(printf '%s/Contents/MacOS/' "$app" | sed 's/[][\\.*^$()+?{}|]/\\&/g')
 running() { pgrep -f "$pattern" >/dev/null 2>&1; }
 marked() { grep -q "^$1 $nonce\$" "$state" 2>/dev/null; }
-record_failure() {
-    mkdir -p "$(dirname "$failed")" 2>/dev/null
-    v=$(printf '%s' "$version" | tr -c 'A-Za-z0-9._+-' '_')
-    s=$(printf '%s' "$sha" | tr -c 'A-Fa-f0-9' '_')
-    # Written beside it and renamed, so a reader never sees half a record.
-    if printf '{"version":"%s","sha256":"%s","at":"%s"}\n' "$v" "$s" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$failed.$$.tmp" 2>/dev/null; then
-        mv -f "$failed.$$.tmp" "$failed" 2>/dev/null || rm -f "$failed.$$.tmp"
-    fi
-}
 # Puts the old app back and opens it. Without an old app nothing is touched (status 1).
 restore() {
     [ -d "$old" ] || return 1
@@ -72,7 +73,7 @@ rollback() {
     if marked confirmed; then rm -rf "$old"; rm -f "$state"; return; fi
     # Nothing to go back to: the new app stays, and stays running.
     if [ ! -d "$old" ]; then rm -f "$state"; return; fi
-    record_failure
+    record_failure "${verdict:-open_failed}"
     if running; then pkill -TERM -f "$pattern" 2>/dev/null; sleep 1; pkill -KILL -f "$pattern" 2>/dev/null; fi
     restore || rm -f "$state"
 }
@@ -80,7 +81,8 @@ rm -rf "$old"
 # A leftover that cannot be removed would take the app inside it: then nothing is replaced.
 if [ ! -e "$old" ] && mv "$app" "$old"; then
     if ! mv "$new" "$app"; then
-        # The new app could not be put in place (nothing about it is wrong): the old one comes back.
+        # The new app could not be put in place: record failure and bring the old one back.
+        record_failure "move_new_failed"
         restore || rm -f "$state"
     elif ! "$opener" -n "$app"; then
         rollback
@@ -108,6 +110,7 @@ if [ ! -e "$old" ] && mv "$app" "$old"; then
         esac
     fi
 else
+    record_failure "move_old_failed"
     rm -rf "$new"
     rm -f "$state"
     "$opener" -n "$app"
