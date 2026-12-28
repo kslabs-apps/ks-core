@@ -14,7 +14,9 @@ import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHo
 // @ts-ignore: a plain JavaScript module
 import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
-import { MIN_FREE_DISK_BYTES, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+import { MIN_FREE_DISK_BYTES, appsOf, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, desktopAppsForVerify, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isMultiApp, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+// @ts-ignore: a plain JavaScript module
+import { uploadDraftRelease, writeChecksums } from "../tools/release-files.mjs";
 // @ts-ignore: a plain JavaScript module
 import { isLink, removeBuildFolder, removeWithoutFollowing, unlinkLink } from "../tools/remove-build-folder.mjs";
 
@@ -25,6 +27,7 @@ const hex = (s: string) => createHash("sha256").update(s).digest("hex");
 const cargoApp = loadConfig(at("own-build/cargo-app.json"));
 const tauriApp = loadConfig(at("own-build/tauri-app.json"));
 const gradleApp = loadConfig(at("own-build/gradle-app.json"));
+const multiApp = loadConfig(at("own-build/multi-app.json"));
 const posix = { skip: process.platform === "win32" };
 function write(path: string, text: string) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); }
 
@@ -736,4 +739,166 @@ test("mac.firstSigned allows only the exact ad-hoc previousVersion -> version tr
   assert.ok(log.some((l) => l.startsWith("open sh scripts/mac/sign-app.sh " + absBundle)), "repo-relative mac.bundle resolved to src/");
   assert.ok(log.some((l) => l.startsWith("closed ./gradlew ")));
   assert.ok(log.some((l) => l.startsWith("closed sh scripts/mac/make-dmg.sh ")));
+});
+
+test("multi-app release-build.json: validation, uniqueness, desktop-apps output, and plan", () => {
+  assert.equal(isMultiApp(multiApp), true);
+  assert.equal(isMultiApp(cargoApp), false);
+  assert.equal(appsOf(multiApp).length, 2);
+  assert.equal(appsOf(cargoApp).length, 1);
+  assert.deepEqual(configProblems(multiApp), []);
+  assert.equal(desktopAppsForVerify(cargoApp), null);
+  const verifyApps = desktopAppsForVerify(multiApp);
+  assert.equal(verifyApps.length, 2);
+  assert.equal(verifyApps[0]["file-infix"], "server");
+  assert.equal(verifyApps[0].former, true);
+  assert.equal(verifyApps[0]["renamed-from"], "KS SampleHub Server");
+  assert.equal(verifyApps[0].mac, true);
+  assert.equal(verifyApps[0].windows, true);
+  assert.equal(verifyApps[1]["file-infix"], "");
+  assert.equal(verifyApps[1]["bundle-id"], "com.ks.samplehub.client");
+
+  assert.deepEqual(expectedPrimaryFiles(multiApp, "v1.14.0"), [
+    "sample-hub-v1.14.0-server-macos-arm64.dmg",
+    "sample-hub-v1.14.0-server-windows-x64.msi",
+    "sample-hub-v1.14.0-macos-arm64.dmg",
+    "sample-hub-v1.14.0-windows-x64.msi",
+  ]);
+  assert.deepEqual(expectedPrimaryFiles(multiApp, "windows-v1.14.0"), [
+    "sample-hub-v1.14.0-server-windows-x64.msi",
+    "sample-hub-v1.14.0-windows-x64.msi",
+  ]);
+  assert.deepEqual(expectedPrimaryFiles(multiApp, "mac-v1.14.0", "all", "dev"), [
+    "sample-hub-dev-1.14.0-server-macos-arm64.dmg",
+    "sample-hub-dev-1.14.0-macos-arm64.dmg",
+  ]);
+
+  const bad = (change: (c: any) => void) => { const c = structuredClone(multiApp); change(c); return configProblems(c).join("; "); };
+  assert.match(bad((c) => { c.apps = [c.apps[0]]; }), /two or more apps/);
+  assert.match(bad((c) => { c.files = cargoApp.files; }), /files: cannot be combined with apps/);
+  assert.match(bad((c) => { c.mac = cargoApp.mac; }), /mac: cannot be combined with apps/);
+  assert.match(bad((c) => { c.steps = cargoApp.steps; }), /steps: cannot be combined with apps/);
+  assert.match(bad((c) => { c.apps[1].app = c.apps[0].app; }), /duplicate app/);
+  assert.match(bad((c) => { c.apps[1].name = c.apps[0].name; }), /duplicate name/);
+  assert.match(bad((c) => { c.apps[1].fileInfix = c.apps[0].fileInfix; }), /duplicate fileInfix/);
+  assert.match(bad((c) => { c.apps[1].bundleId = c.apps[0].bundleId; }), /duplicate bundleId/);
+  assert.match(bad((c) => { c.apps[1].files.windows.prod = c.apps[0].files.windows.prod; }), /duplicate file/);
+  assert.match(bad((c) => { c.apps[1].mac.installed = c.apps[0].mac.installed; }), /duplicate mac\.installed/);
+  assert.match(bad((c) => { c.apps[1].former = true; }), /only one app can be "former"/);
+  assert.match(bad((c) => { c.apps[1].renamedFrom = "Old"; }), /belongs to the former app/);
+  assert.match(bad((c) => { delete c.apps[1].bundleId; }), /required for macOS/);
+
+  const cli = (...args: string[]) => spawnSync(process.execPath, [tool, ...args], { encoding: "utf8" });
+  const deskSingle = cli("desktop-apps", "--config", at("own-build/cargo-app.json"));
+  assert.equal(deskSingle.status, 0, deskSingle.stderr);
+  assert.equal(deskSingle.stdout.trim(), "");
+  const deskMulti = cli("desktop-apps", "--config", at("own-build/multi-app.json"));
+  assert.equal(deskMulti.status, 0, deskMulti.stderr);
+  assert.deepEqual(JSON.parse(deskMulti.stdout), verifyApps);
+
+  const plan = cli("plan", "--version", "1.14.0", "--config", at("own-build/multi-app.json"));
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /\[sample-hub-server\] Sample Hub Server \(server\)/);
+  assert.match(plan.stdout, /\[sample-hub-client\] Sample Hub Client/);
+  assert.match(plan.stdout, /sample-hub-v1\.14\.0-server-windows-x64\.msi/);
+  assert.match(plan.stdout, /sample-hub-v1\.14\.0-windows-x64\.msi/);
+});
+
+test("multi-app buildHere produces both apps + one sums.txt, upload-draft puts all in one draft, and rehearse checks both apps", posix, async () => {
+  // 1. Windows buildHere creates both MSIs and one sums.txt with both entries.
+  const w = workFolder("prod", { config: multiApp, platform: "windows", version: "1.14.0" }, multiApp);
+  write(join(w.root, "src", multiApp.cargo.lock), LOCK);
+  const seenVerify: string[][] = [];
+  const run = (_: string, argv: string[]) => {
+    if (argv[0] === "sh") write(argv.at(-1)!, `msi:${basename(argv.at(-1)!)}`);
+  };
+  const exec = (cmd: string, args: string[]) => {
+    if (cmd === "rustc") return "rustc 1.99";
+    if (cmd === process.execPath) seenVerify.push(args);
+    return "";
+  };
+  const res = await buildHere(w.root, w.job, { run, start: async (...a: any[]) => run(a[0], a[1]), exec });
+  assert.deepEqual(readdirSync(join(w.root, "out")).sort(), [
+    "sample-hub-v1.14.0-server-windows-x64.msi",
+    "sample-hub-v1.14.0-windows-x64.msi",
+  ]);
+  const sums = readFileSync(join(w.root, "sums.txt"), "utf8");
+  assert.equal(sums.trim().split("\n").length, 2);
+  assert.equal(Object.keys(res.sizes).length, 2);
+  assert.equal(seenVerify.length, 2);
+  for (const args of seenVerify) assert.ok(args.includes("--apps"), "identity check receives --apps");
+
+  // 2. Mac buildHere signs both apps inside ONE keychain unlock.
+  const m = workFolder("prod", { config: multiApp, platform: "mac", version: "1.14.0", keychain: "k" }, multiApp);
+  write(join(m.root, "src", multiApp.cargo.lock), LOCK);
+  let unlocks = 0;
+  const macSignLog: string[] = [];
+  const sign = (_: string, fn: (path: string) => unknown) => { unlocks++; return fn("/k"); };
+  const baseExec = keys([]);
+  await buildHere(m.root, m.job, {
+    sign,
+    exec: (cmd: string, args: string[]) => {
+      if (cmd.endsWith("PlistBuddy")) return "1.14.0\n";
+      return baseExec(cmd, args);
+    },
+    run: (_: string, argv: string[]) => {
+      if (argv[0] === "./gradlew") {
+        for (const a of multiApp.apps) mkdirSync(join(m.root, "src", a.mac.bundle.prod, "Contents"), { recursive: true });
+      }
+      if (argv[1] === "scripts/mac/sign-app.sh") macSignLog.push(basename(argv[2]));
+      if (argv[1] === "scripts/mac/make-dmg.sh") write(argv.at(-1)!, `dmg:${basename(argv.at(-1)!)}`);
+    },
+  });
+  assert.equal(unlocks, 1, "both Mac apps share one keychain unlock");
+  assert.deepEqual(macSignLog, ["Sample Hub Server.app", "Sample Hub Client.app"]);
+  assert.deepEqual(readdirSync(join(m.root, "out")).sort(), [
+    "sample-hub-v1.14.0-macos-arm64.dmg",
+    "sample-hub-v1.14.0-server-macos-arm64.dmg",
+  ]);
+
+  // 3. upload-draft creates ONE single draft holding all 4 installers + SHA256SUMS + files-sha256.
+  const filesDir = temp(), metaDir = temp();
+  for (const name of expectedPrimaryFiles(multiApp, "v1.14.0")) write(join(filesDir, name), name);
+  writeChecksums(filesDir, metaDir);
+  const ghCalls: string[] = [];
+  const fakeGh = (cmd: string, args: string[]) => {
+    assert.equal(cmd, "gh");
+    ghCalls.push(args.join(" "));
+    if (args[0] === "api" && args[1] === "--paginate") return JSON.stringify([[]]);
+    return "";
+  };
+  const uploaded = uploadDraftRelease({ repo: "o/sample-hub", tag: "v1.14.0", title: "Sample Hub 1.14.0", notesFile: "notes.md", filesDir, metaDir, exec: fakeGh });
+  assert.equal(uploaded.assetCount, 6);
+  const createCalls = ghCalls.filter((c) => c.startsWith("release create "));
+  assert.equal(createCalls.length, 1, "one draft release only");
+  for (const name of expectedPrimaryFiles(multiApp, "v1.14.0")) assert.ok(createCalls[0].includes(name), name);
+
+  // 4. rehearse checks BOTH apps with --apps passed to release-verify.mjs.
+  const verifyAppsCalls: string[] = [];
+  const bin = temp();
+  const prevRelease = {
+    tag_name: "v1.13.0", draft: false, prerelease: false,
+    assets: expectedPrimaryFiles(multiApp, "v1.13.0").map((name: string) => ({ name, size: 3, digest: `sha256:${hex("old")}`, download_count: 1, browser_download_url: `https://github.com/o/sample-hub/releases/download/v1.13.0/${name}` })),
+  };
+  writeFileSync(join(bin, "releases.json"), JSON.stringify([prevRelease]));
+  writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$*" in
+  "release download"*) while [ $# -gt 0 ]; do case "$1" in --dir|-D) dir=$2;; --pattern|-p) name=$2;; esac; shift; done; mkdir -p "$dir"; printf old > "$dir/$name";;
+  *) cat "${bin}/releases.json";;
+esac
+`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const problems = rehearse(
+    { config: multiApp, repoDir: temp(), version: "1.14.0", platforms: ["mac", "windows"], repo: "o/sample-hub", signing: false },
+    {
+      exec: (cmd: string, args: string[], options: any) => {
+        if (cmd === process.execPath && args.includes("--apps")) verifyAppsCalls.push(args[1]);
+        const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...(options?.env ?? process.env), PATH: `${bin}:${process.env.PATH}` } });
+        if (r.status !== 0) throw new Error((r.stdout + r.stderr).trim() || `${cmd} failed`);
+        return r.stdout;
+      },
+    },
+  );
+  assert.deepEqual(problems, []);
+  for (const step of ["previous", "updater", "published", "baseline"]) assert.ok(verifyAppsCalls.includes(step), `missing --apps on ${step}`);
 });

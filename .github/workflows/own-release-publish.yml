@@ -114,6 +114,9 @@ jobs:
       statuses: read
     outputs:
       windows: ${{ steps.files.outputs.windows }}
+      windows-files: ${{ steps.files.outputs.windows-files }}
+      has-windows: ${{ steps.files.outputs.has-windows }}
+      apps: ${{ steps.apps.outputs.apps }}
     steps:
       # All commits: the status may be on a parent with the same tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,6 +141,16 @@ jobs:
           node ks-core/typescript/tools/release-build.mjs fetch-draft --repo "$KS_REPO" --tag "$KS_TAG" --files draft --meta release/meta
           mkdir -p release/files
           # fetch script: end
+      - name: Desktop apps
+        id: apps
+        run: |
+          # apps script: begin
+          apps=""
+          if [ -f release-build.json ]; then
+            apps="$(node ks-core/typescript/tools/release-build.mjs desktop-apps --config release-build.json)"
+          fi
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          # apps script: end
       - name: The files are the ones we built from this tree
         id: files
         env:
@@ -153,15 +166,28 @@ jobs:
               *) cp "$f" release/files/ ;;
             esac
           done
-          windows="$(find release/files -maxdepth 1 -name '*windows-x64*' \( -name '*.msi' -o -name '*.exe' \) -exec basename {} \;)"
-          [ "$(wc -l <<< "$windows")" -eq 1 ] || { echo "::error::more than one Windows package: $windows"; exit 1; }
-          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          windows_list="$(find release/files -maxdepth 1 -name '*windows-x64*' \( -name '*.msi' -o -name '*.exe' \) -exec basename {} \; | LC_ALL=C sort)"
+          if [ -n "$windows_list" ]; then
+            windows_json="$(jq -Rsc 'split("\n") | map(select(length > 0))' <<< "$windows_list")"
+            echo "windows-files=$windows_json" >> "$GITHUB_OUTPUT"
+            echo "has-windows=true" >> "$GITHUB_OUTPUT"
+            if [ "$(wc -l <<< "$windows_list")" -eq 1 ]; then
+              echo "windows=$windows_list" >> "$GITHUB_OUTPUT"
+            else
+              echo "windows=" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "windows-files=[]" >> "$GITHUB_OUTPUT"
+            echo "has-windows=false" >> "$GITHUB_OUTPUT"
+            echo "windows=" >> "$GITHUB_OUTPUT"
+          fi
           # files script: end
       - name: Files, SHA256SUMS and the updater
         env:
           GH_TOKEN: ${{ github.token }}
+          KS_APPS: ${{ steps.apps.outputs.apps }}
         run: |
-          verify() { node ks-core/typescript/tools/release-verify.mjs "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION"; }
+          verify() { node ks-core/typescript/tools/release-verify.mjs "$@" --dir release --repo "$KS_REPO" --tag "$KS_TAG" --version "$KS_VERSION" ${KS_APPS:+--apps "$KS_APPS"}; }
           verify files
           verify updater
       # The app's own command, so in this job: publish runs no code of the app.
@@ -193,7 +219,11 @@ jobs:
   verify-windows:
     name: Verify on Windows
     needs: verify-draft
-    if: ${{ !cancelled() && needs.verify-draft.result == 'success' && needs.verify-draft.outputs.windows != '' }}
+    if: ${{ !cancelled() && needs.verify-draft.result == 'success' && needs.verify-draft.outputs.has-windows == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        file: ${{ fromJson(needs.verify-draft.outputs.windows-files || '["none"]') }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -216,17 +246,18 @@ jobs:
       - name: The app's own look at it
         if: inputs.windows-test != ''
         env:
-          KS_FILE: files/${{ needs.verify-draft.outputs.windows }}
+          KS_FILE: files/${{ matrix.file }}
           TEST: ${{ inputs.windows-test }}
         run: bash -eo pipefail -c "$TEST"
       - name: Identity, install, start, uninstall
         uses: ./ks-core/.github/actions/verify-installer
         with:
-          file: files/${{ needs.verify-draft.outputs.windows }}
+          file: files/${{ matrix.file }}
           tag: ${{ inputs.tag }}
           version: ${{ inputs.version }}
           variant: prod
           renamed-from: ${{ inputs.renamed-from }}
+          apps: ${{ needs.verify-draft.outputs.apps }}
 
   publish:
     name: Publish
@@ -236,7 +267,7 @@ jobs:
       && !inputs.rehearsal
       && github.event_name == 'push' && github.ref_type == 'tag'
       && needs.verify-draft.result == 'success'
-      && (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && needs.verify-draft.outputs.windows == '')) }}
+      && (needs.verify-windows.result == 'success' || (needs.verify-windows.result == 'skipped' && needs.verify-draft.outputs.has-windows != 'true')) }}
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 20

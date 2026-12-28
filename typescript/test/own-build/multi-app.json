@@ -1,0 +1,99 @@
+{
+  "app": "sample-hub",
+  "repo": "o/sample-hub",
+  "submodules": true,
+  "cargo": {
+    "lock": "ks-utility/rust/ks-sync/Cargo.lock",
+    "manifest": "ks-utility/rust/ks-sync/Cargo.toml",
+    "config": "ks-utility/rust/ks-sync/.cargo/config.toml",
+    "cleanOwn": false
+  },
+  "gradle": { "isolatedHome": true },
+  "apps": [
+    {
+      "app": "sample-hub-server",
+      "name": "Sample Hub Server",
+      "fileInfix": "server",
+      "bundleId": "com.ks.samplehub",
+      "former": true,
+      "renamedFrom": "KS SampleHub Server",
+      "files": {
+        "mac": {
+          "prod": "sample-hub-v{version}-server-macos-arm64.dmg",
+          "dev": "sample-hub-dev-{version}-server-macos-arm64.dmg"
+        },
+        "windows": {
+          "prod": "sample-hub-v{version}-server-windows-x64.msi",
+          "dev": "sample-hub-dev-{version}-server-windows-x64.msi"
+        }
+      },
+      "mac": {
+        "bundle": {
+          "prod": "desktop/mac/build/compose/binaries/main-release/app/Sample Hub Server.app",
+          "dev": "desktop/mac/build/compose/binaries/main/app/Sample Hub Server DEV.app"
+        },
+        "installed": "/Applications/Sample Hub Server.app"
+      },
+      "steps": {
+        "compile": [
+          { "run": ["./gradlew", "--no-daemon", ":desktop:mac:createReleaseDistributable", "-PversionName={version}", "-PksVariant=prod"], "platform": "mac", "variant": "prod" },
+          { "run": ["./gradlew", "--no-daemon", ":desktop:mac:createDistributable", "-PversionName={version}", "-PksVariant=dev"], "platform": "mac", "variant": "dev" },
+          { "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:packageReleaseMsi", "-PversionName={version}", "-PksVariant=prod"], "platform": "windows", "variant": "prod" },
+          { "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:packageMsi", "-PversionName={version}", "-PksVariant=dev"], "platform": "windows", "variant": "dev" }
+        ],
+        "mac.sign": [
+          { "run": ["sh", "scripts/mac/sign-app.sh", "{bundle}", "{identity}", "scripts/mac/entitlements.plist"], "rehearse": true },
+          { "run": ["sh", "scripts/mac/verify-signed.sh", "{bundle}", "{identity}"], "rehearse": true }
+        ],
+        "mac.package": [
+          { "run": ["sh", "scripts/mac/make-dmg.sh", "{bundle}", "{file}"] }
+        ],
+        "windows.package": [
+          { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main-release/msi/*.msi \"$1\"", "_", "{file}"], "variant": "prod" },
+          { "run": ["sh", "-c", "cp desktop/windows/build/compose/binaries/main/msi/*.msi \"$1\"", "_", "{file}"], "variant": "dev" }
+        ]
+      }
+    },
+    {
+      "app": "sample-hub-client",
+      "name": "Sample Hub Client",
+      "bundleId": "com.ks.samplehub.client",
+      "files": {
+        "mac": {
+          "prod": "sample-hub-v{version}-macos-arm64.dmg",
+          "dev": "sample-hub-dev-{version}-macos-arm64.dmg"
+        },
+        "windows": {
+          "prod": "sample-hub-v{version}-windows-x64.msi",
+          "dev": "sample-hub-dev-{version}-windows-x64.msi"
+        }
+      },
+      "mac": {
+        "bundle": {
+          "prod": "desktop/mac/client/build/compose/binaries/main-release/app/Sample Hub Client.app",
+          "dev": "desktop/mac/client/build/compose/binaries/main/app/Sample Hub Client DEV.app"
+        },
+        "installed": "/Applications/Sample Hub Client.app"
+      },
+      "steps": {
+        "compile": [
+          { "run": ["./gradlew", "--no-daemon", ":desktop:mac:client:createReleaseDistributable", "-PversionName={version}", "-PksVariant=prod"], "platform": "mac", "variant": "prod" },
+          { "run": ["./gradlew", "--no-daemon", ":desktop:mac:client:createDistributable", "-PversionName={version}", "-PksVariant=dev"], "platform": "mac", "variant": "dev" },
+          { "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:client:packageReleaseMsi", "-PversionName={version}", "-PksVariant=prod"], "platform": "windows", "variant": "prod" },
+          { "run": ["./gradlew.bat", "--no-daemon", ":desktop:windows:client:packageMsi", "-PversionName={version}", "-PksVariant=dev"], "platform": "windows", "variant": "dev" }
+        ],
+        "mac.sign": [
+          { "run": ["sh", "scripts/mac/sign-app.sh", "{bundle}", "{identity}", "scripts/mac/entitlements.plist"], "rehearse": true },
+          { "run": ["sh", "scripts/mac/verify-signed.sh", "{bundle}", "{identity}"], "rehearse": true }
+        ],
+        "mac.package": [
+          { "run": ["sh", "scripts/mac/make-dmg.sh", "{bundle}", "{file}"] }
+        ],
+        "windows.package": [
+          { "run": ["sh", "-c", "cp desktop/windows/client/build/compose/binaries/main-release/msi/*.msi \"$1\"", "_", "{file}"], "variant": "prod" },
+          { "run": ["sh", "-c", "cp desktop/windows/client/build/compose/binaries/main/msi/*.msi \"$1\"", "_", "{file}"], "variant": "dev" }
+        ]
+      }
+    }
+  ]
+}

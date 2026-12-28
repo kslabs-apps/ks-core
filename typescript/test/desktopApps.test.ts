@@ -60,6 +60,15 @@ test("desktop-apps is checked, with every reason it is wrong", () => {
   bad([server, { ...client, "self-test": true, "self-test-required": " " }], /self-test-required cannot be empty/);
   const withSelfTest = parseApps(JSON.stringify([{ ...server, "self-test": true, "self-test-app": "ks-app-server", "self-test-required": "server/req.json" }, client]));
   assert.equal(withSelfTest[0]["self-test"], true);
+  // Own-build multi-app entries may specify boolean mac/windows flags instead of Gradle module paths.
+  const ownMulti = parseApps(JSON.stringify([
+    { name: "KS App Server", "file-infix": "server", mac: true, windows: true, "bundle-id": "com.ks.app", former: true },
+    { name: "KS App Client", mac: true, windows: true, "bundle-id": "com.ks.app.client" },
+  ]));
+  assert.equal(ownMulti.length, 2);
+  bad([{ name: "KS App Server", "file-infix": "server", mac: true }, client], /needs its bundle-id/);
+  bad([{ name: "KS App Server", "file-infix": "server", mac: "yes", "bundle-id": "com.ks.app" }, client], /"mac" is true or false/);
+  bad([{ name: "KS App Server", "file-infix": "server" }, client], /no mac-module and no windows-module/);
   bad([server, { ...client, stem: "x" }], /unknown field "stem"/);
   const cli = spawnSync(process.execPath, [fileURLToPath(new URL("../tools/desktop-apps.mjs", import.meta.url)), input], { encoding: "utf8" });
   assert.equal(cli.status, 0, cli.stderr);
