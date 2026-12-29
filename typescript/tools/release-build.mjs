@@ -37,6 +37,7 @@ import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
+import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
 import { parseSums } from "./release-verify.mjs";
 import { isSafeRemoteBuildDir, unlinkLink } from "./remove-build-folder.mjs";
 
@@ -59,54 +60,84 @@ const VERIFY_KIND = { mac: "macos-arm64", windows: "windows-x64" };
 const PLACEHOLDERS = new Set(["version", "variant", "target", "out", "file", "bundle", "identity"]);
 const SECTIONS = ["prepare", "compile", "mac.bundle", "mac.sign", "mac.package", "windows.package"];
 
+const TAKEN_INFIX = new Set(["macos", "windows", "android", "google", "googletv", "tv", "x64", "x86", "amd64", "intel", "arm64", "aarch64", "apple", "universal", "dev", "setup", "install"]);
+const MULTI_APP_KEYS = ["app", "name", "fileInfix", "bundleId", "former", "renamedFrom", "ownFilesSince", "files", "mac", "steps"];
+
 /** Goes into a path or a command: names of letters, digits, `_`, `-` and `.`, with `/` between them, and never up. */
 const isPlainPath = (path) => typeof path === "string" && /^[\w.-]+(?:\/[\w.-]+)*$/.test(path) && !/(?:^|\/)\.{2,}(?:\/|$)/.test(path);
 const PLAIN = "a plain path inside the repository (letters, digits, _ - . and /, without ..)";
 
-/** What is wrong with a release-build.json, one line each. */
-export function configProblems(c) {
-  const problems = [];
-  if (!c || typeof c !== "object" || Array.isArray(c)) return ["it is not an object"];
-  if (!/^[a-z][a-z0-9-]*$/.test(c.app ?? "")) problems.push("app: a name of small letters, digits and dashes");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo ?? "")) problems.push("repo: <owner>/<name>");
-  for (const key of ["lock", "manifest"]) if (!isPlainPath(c.cargo?.[key])) problems.push(`cargo.${key}: ${PLAIN}`);
-  for (const [name, path] of [["cargo.config", c.cargo?.config], ["target", c.target]]) if (path !== undefined && !isPlainPath(path)) problems.push(`${name}: ${PLAIN}`);
-  if (c.cargo?.cleanOwn !== undefined && typeof c.cargo.cleanOwn !== "boolean") problems.push("cargo.cleanOwn: true or false");
-  if (c.submodules !== undefined && typeof c.submodules !== "boolean") problems.push("submodules: true or false");
-  if (c.gradle !== undefined) {
-    if (!c.gradle || typeof c.gradle !== "object" || Array.isArray(c.gradle)) problems.push("gradle: an object");
-    else {
-      for (const key of Object.keys(c.gradle)) if (key !== "isolatedHome") problems.push(`gradle.${key}: unknown`);
-      if (c.gradle.isolatedHome !== undefined && typeof c.gradle.isolatedHome !== "boolean") problems.push("gradle.isolatedHome: true or false");
-    }
-  }
-  const platforms = PLATFORMS.filter((p) => c.files?.[p]);
-  if (!platforms.length) problems.push("files: at least one of mac and windows");
+/** Whether a release-build.json builds two or more desktop apps from one tag. */
+export const isMultiApp = (c) => Array.isArray(c?.apps);
+
+const cacheIdOf = (c) => c.app || String(c.repo ?? "").split("/")[1] || "app";
+
+/** Returns normalized app entries (always an array: 1 item for single-app, >= 2 for multi-app). */
+export function appsOf(config) {
+  if (!isMultiApp(config)) return [{ ...config, fileInfix: "" }];
+  const shared = {
+    repo: config.repo,
+    cargo: config.cargo,
+    ...(config.gradle !== undefined ? { gradle: config.gradle } : {}),
+    ...(config.submodules !== undefined ? { submodules: config.submodules } : {}),
+    ...(config.target !== undefined ? { target: config.target } : {}),
+  };
+  return config.apps.map((entry) => ({
+    ...shared,
+    ...entry,
+    fileInfix: entry.fileInfix ?? "",
+  }));
+}
+
+/** Converts a multi-app release-build.json into the JSON array expected by release-verify.mjs --apps (null for single-app). */
+export function desktopAppsForVerify(config) {
+  if (!isMultiApp(config)) return null;
+  return config.apps.map((a) => ({
+    name: a.name,
+    "file-infix": a.fileInfix ?? "",
+    ...(a.files?.mac ? { mac: true } : {}),
+    ...(a.files?.windows ? { windows: true } : {}),
+    ...(a.bundleId ? { "bundle-id": a.bundleId } : {}),
+    ...(a.former === true ? { former: true } : {}),
+    ...(a.renamedFrom !== undefined ? { "renamed-from": a.renamedFrom } : {}),
+    ...(a.ownFilesSince !== undefined ? { "own-files-since": a.ownFilesSince } : {}),
+  }));
+}
+
+function validateFilesConfig(files, prefix, problems) {
+  const platforms = PLATFORMS.filter((p) => files?.[p]);
+  if (!platforms.length) problems.push(`${prefix}: at least one of mac and windows`);
   for (const p of platforms) for (const v of VARIANTS) {
-    if (!/^[\w.-]*\{version\}[\w.-]*$/.test(c.files[p][v] ?? "")) problems.push(`files.${p}.${v}: a file name with {version}`);
+    if (!/^[\w.-]*\{version\}[\w.-]*$/.test(files[p][v] ?? "")) problems.push(`${prefix}.${p}.${v}: a file name with {version}`);
   }
-  if (c.files?.mac) {
-    for (const v of VARIANTS) if (!/\.app$/.test(c.mac?.bundle?.[v] ?? "") || !isPlainPath(c.mac.bundle[v].replace(/^\{target\}\//, "").replaceAll(" ", "_"))) problems.push(`mac.bundle.${v}: the .app, a plain path (spaces are allowed), {target}/ in front where it is there`);
-    if (!/^\/Applications\/\w[\w. -]*\.app$/.test(c.mac?.installed ?? "")) problems.push("mac.installed: the released app in /Applications, whose certificate must be the same");
-    if (c.mac?.firstSigned !== undefined) {
-      const fs = c.mac.firstSigned;
-      if (!fs || typeof fs !== "object" || Array.isArray(fs)) problems.push("mac.firstSigned: an object with version, previousVersion and reason");
-      else {
-        for (const key of Object.keys(fs)) if (!["version", "previousVersion", "reason"].includes(key)) problems.push(`mac.firstSigned.${key}: unknown`);
-        if (!/^\d+\.\d+\.\d+$/.test(fs.version ?? "")) problems.push("mac.firstSigned.version: X.Y.Z");
-        if (!/^\d+\.\d+\.\d+$/.test(fs.previousVersion ?? "")) problems.push("mac.firstSigned.previousVersion: X.Y.Z");
-        if (typeof fs.reason !== "string" || !fs.reason.trim()) problems.push("mac.firstSigned.reason: a non-empty explanation");
-      }
+  return platforms;
+}
+
+function validateMacConfig(mac, prefix, problems) {
+  for (const v of VARIANTS) if (!/\.app$/.test(mac?.bundle?.[v] ?? "") || !isPlainPath(mac.bundle[v].replace(/^\{target\}\//, "").replaceAll(" ", "_"))) {
+    problems.push(`${prefix}.bundle.${v}: the .app, a plain path (spaces are allowed), {target}/ in front where it is there`);
+  }
+  if (!/^\/Applications\/\w[\w. -]*\.app$/.test(mac?.installed ?? "")) problems.push(`${prefix}.installed: the released app in /Applications, whose certificate must be the same`);
+  if (mac?.firstSigned !== undefined) {
+    const fs = mac.firstSigned;
+    if (!fs || typeof fs !== "object" || Array.isArray(fs)) problems.push(`${prefix}.firstSigned: an object with version, previousVersion and reason`);
+    else {
+      for (const key of Object.keys(fs)) if (!["version", "previousVersion", "reason"].includes(key)) problems.push(`${prefix}.firstSigned.${key}: unknown`);
+      if (!/^\d+\.\d+\.\d+$/.test(fs.version ?? "")) problems.push(`${prefix}.firstSigned.version: X.Y.Z`);
+      if (!/^\d+\.\d+\.\d+$/.test(fs.previousVersion ?? "")) problems.push(`${prefix}.firstSigned.previousVersion: X.Y.Z`);
+      if (typeof fs.reason !== "string" || !fs.reason.trim()) problems.push(`${prefix}.firstSigned.reason: a non-empty explanation`);
     }
   }
-  for (const key of Object.keys(c)) if (!["app", "repo", "cargo", "gradle", "submodules", "target", "files", "mac", "steps", "renamedFrom"].includes(key)) problems.push(`${key}: unknown`);
-  if (c.renamedFrom !== undefined && typeof c.renamedFrom !== "string") problems.push("renamedFrom: the app's earlier names, with commas between");
-  if (!c.steps?.compile?.length) problems.push("steps.compile: at least one step");
-  for (const [section, steps] of Object.entries(c.steps ?? {})) {
-    if (!SECTIONS.includes(section)) { problems.push(`steps.${section}: not one of ${SECTIONS.join(", ")}`); continue; }
-    if (!Array.isArray(steps)) { problems.push(`steps.${section}: a list`); continue; }
+}
+
+function validateStepsConfig(stepsObj, platforms, prefix, problems) {
+  const before = problems.length;
+  if (!stepsObj?.compile?.length) problems.push(`${prefix}.compile: at least one step`);
+  for (const [section, steps] of Object.entries(stepsObj ?? {})) {
+    if (!SECTIONS.includes(section)) { problems.push(`${prefix}.${section}: not one of ${SECTIONS.join(", ")}`); continue; }
+    if (!Array.isArray(steps)) { problems.push(`${prefix}.${section}: a list`); continue; }
     steps.forEach((s, i) => {
-      const at = `steps.${section}[${i}]`;
+      const at = `${prefix}.${section}[${i}]`;
       if (!Array.isArray(s?.run) || !s.run.length || s.run.some((a) => typeof a !== "string")) { problems.push(`${at}.run: a list of words`); return; }
       if (s.variant !== undefined && !VARIANTS.includes(s.variant)) problems.push(`${at}.variant: dev or prod`);
       if (s.platform !== undefined && !PLATFORMS.includes(s.platform)) problems.push(`${at}.platform: mac or windows`);
@@ -119,9 +150,107 @@ export function configProblems(c) {
       }
     });
   }
-  if (!problems.length) for (const platform of platforms) for (const variant of VARIANTS) {
-    if (stepsOf(c, "compile", { platform, variant }).every((s) => s.beside)) problems.push(`steps.compile: no step makes the app itself for ${platform} ${variant}`);
+  if (before === problems.length && stepsObj?.compile?.length && Array.isArray(stepsObj.compile)) {
+    const validEntries = Object.entries(stepsObj).every(([sec, st]) => SECTIONS.includes(sec) && Array.isArray(st) && st.every((s) => Array.isArray(s?.run)));
+    if (validEntries) {
+      for (const platform of platforms) for (const variant of VARIANTS) {
+        if (stepsOf({ steps: stepsObj }, "compile", { platform, variant }).every((s) => s.beside)) {
+          problems.push(`${prefix}.compile: no step makes the app itself for ${platform} ${variant}`);
+        }
+      }
+    }
   }
+}
+
+/** What is wrong with a release-build.json, one line each. */
+export function configProblems(c) {
+  const problems = [];
+  if (!c || typeof c !== "object" || Array.isArray(c)) return ["it is not an object"];
+  if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo ?? "")) problems.push("repo: <owner>/<name>");
+  for (const key of ["lock", "manifest"]) if (!isPlainPath(c.cargo?.[key])) problems.push(`cargo.${key}: ${PLAIN}`);
+  for (const [name, path] of [["cargo.config", c.cargo?.config], ["target", c.target]]) if (path !== undefined && !isPlainPath(path)) problems.push(`${name}: ${PLAIN}`);
+  if (c.cargo?.cleanOwn !== undefined && typeof c.cargo.cleanOwn !== "boolean") problems.push("cargo.cleanOwn: true or false");
+  if (c.submodules !== undefined && typeof c.submodules !== "boolean") problems.push("submodules: true or false");
+  if (c.gradle !== undefined) {
+    if (!c.gradle || typeof c.gradle !== "object" || Array.isArray(c.gradle)) problems.push("gradle: an object");
+    else {
+      for (const key of Object.keys(c.gradle)) if (key !== "isolatedHome") problems.push(`gradle.${key}: unknown`);
+      if (c.gradle.isolatedHome !== undefined && typeof c.gradle.isolatedHome !== "boolean") problems.push("gradle.isolatedHome: true or false");
+    }
+  }
+  for (const key of Object.keys(c)) if (!["app", "repo", "cargo", "gradle", "submodules", "target", "files", "mac", "steps", "renamedFrom", "apps"].includes(key)) problems.push(`${key}: unknown`);
+
+  if (c.apps !== undefined) {
+    if (c.app !== undefined && !/^[a-z][a-z0-9-]*$/.test(c.app)) problems.push("app: a name of small letters, digits and dashes");
+    for (const mixed of ["files", "mac", "steps", "renamedFrom"]) if (c[mixed] !== undefined) problems.push(`${mixed}: cannot be combined with apps`);
+    if (!Array.isArray(c.apps) || c.apps.length < 2) {
+      problems.push("apps: list two or more apps (one app omits apps)");
+      return problems;
+    }
+    const seen = new Map();
+    const unique = (what, value, at) => {
+      const key = `${what}\0${value}`;
+      if (seen.has(key)) problems.push(`${at}: duplicate ${what} "${value}"`);
+      seen.set(key, true);
+    };
+    let formers = 0;
+    c.apps.forEach((a, i) => {
+      const at = `apps[${i}]`;
+      if (!a || typeof a !== "object" || Array.isArray(a)) { problems.push(`${at}: it is not an object`); return; }
+      for (const key of Object.keys(a)) if (!MULTI_APP_KEYS.includes(key)) problems.push(`${at}.${key}: unknown`);
+      if (!/^[a-z][a-z0-9-]*$/.test(a.app ?? "")) problems.push(`${at}.app: a name of small letters, digits and dashes`);
+      else unique("app", a.app, at);
+      if (typeof a.name !== "string" || !a.name.trim()) problems.push(`${at}.name: non-empty production display name`);
+      else if (/\bDEV\b/i.test(a.name)) problems.push(`${at}.name: give the production name; a DEV build adds " DEV" itself`);
+      else unique("name", a.name, at);
+      const infix = a.fileInfix ?? "";
+      if (typeof infix !== "string") problems.push(`${at}.fileInfix: text`);
+      else {
+        if (infix && (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(infix) || infix.split("-").some((w) => TAKEN_INFIX.has(w)))) {
+          problems.push(`${at}.fileInfix: "${infix}" is lower-case words that name no platform, architecture or DEV build`);
+        }
+        unique("fileInfix", infix, at);
+      }
+      if (a.former !== undefined && typeof a.former !== "boolean") problems.push(`${at}.former: true or false`);
+      if (a.former === true) formers++;
+      for (const k of ["renamedFrom", "ownFilesSince"]) if (a[k] !== undefined && a.former !== true) problems.push(`${at}.${k}: belongs to the former app only (former: true)`);
+      if (a.renamedFrom !== undefined) {
+        try { parseRenamedFrom(a.renamedFrom); } catch (e) { problems.push(`${at}.renamedFrom: ${e.message}`); }
+      }
+      if (a.ownFilesSince !== undefined && !/^(mac-|windows-)?v\d+\.\d+\.\d+$/.test(a.ownFilesSince)) {
+        problems.push(`${at}.ownFilesSince: tag of the first release whose copies take only their own file`);
+      }
+      const platforms = validateFilesConfig(a.files, `${at}.files`, problems);
+      for (const p of platforms) for (const v of VARIANTS) {
+        const template = a.files?.[p]?.[v];
+        if (typeof template === "string" && template.includes("{version}")) unique(`file`, template.replaceAll("{version}", "0.0.0"), at);
+      }
+      if (a.files?.mac) {
+        if (typeof a.bundleId !== "string" || !/^com\.ks\.[a-z0-9.-]+$/.test(a.bundleId) || /\.(dev|debug)$/.test(a.bundleId)) {
+          problems.push(`${at}.bundleId: production bundle ID com.ks.<app> (required for macOS)`);
+        } else unique("bundleId", a.bundleId, at);
+        validateMacConfig(a.mac, `${at}.mac`, problems);
+        if (typeof a.mac?.installed === "string") unique("mac.installed", a.mac.installed, at);
+        for (const v of VARIANTS) if (typeof a.mac?.bundle?.[v] === "string") unique(`mac.bundle.${v}`, a.mac.bundle[v], at);
+      } else if (a.bundleId !== undefined) {
+        if (typeof a.bundleId !== "string" || !/^com\.ks\.[a-z0-9.-]+$/.test(a.bundleId) || /\.(dev|debug)$/.test(a.bundleId)) {
+          problems.push(`${at}.bundleId: production bundle ID com.ks.<app>`);
+        } else unique("bundleId", a.bundleId, at);
+      }
+      validateStepsConfig(a.steps, platforms, `${at}.steps`, problems);
+    });
+    if (formers > 1) problems.push('only one app can be "former"');
+    if (!problems.length) {
+      try { parseApps(JSON.stringify(desktopAppsForVerify(c))); } catch (e) { problems.push(`desktop-apps: ${e.message.split("\n").join("; ")}`); }
+    }
+    return problems;
+  }
+
+  if (!/^[a-z][a-z0-9-]*$/.test(c.app ?? "")) problems.push("app: a name of small letters, digits and dashes");
+  const platforms = validateFilesConfig(c.files, "files", problems);
+  if (c.files?.mac) validateMacConfig(c.mac, "mac", problems);
+  if (c.renamedFrom !== undefined && typeof c.renamedFrom !== "string") problems.push("renamedFrom: the app's earlier names, with commas between");
+  validateStepsConfig(c.steps, platforms, "steps", problems);
   return problems;
 }
 
@@ -134,10 +263,12 @@ export function loadConfig(file) {
   return config;
 }
 
+const appsOnPlatform = (config, platform) => appsOf(config).filter((a) => a.files?.[platform]);
+
 const platformsOf = (config, platform = "all") => {
-  const has = PLATFORMS.filter((p) => config.files[p]);
+  const has = PLATFORMS.filter((p) => appsOf(config).some((a) => a.files?.[p]));
   if (platform === "all") return has;
-  if (!has.includes(platform)) throw new Error(`${config.app} has no ${platform} package`);
+  if (!has.includes(platform)) throw new Error(`${cacheIdOf(config)} has no ${platform} package`);
   return [platform];
 };
 
@@ -147,7 +278,14 @@ export const fileName = (config, platform, variant, version) => config.files[pla
 export function expectedPrimaryFiles(config, tag, platform = "all", variant = "prod") {
   const m = /^(?:(mac|windows)-)?v(\d+\.\d+\.\d+)$/.exec(tag ?? "");
   if (!m) throw new Error(`invalid release tag: ${tag}`);
-  return platformsOf(config, m[1] ?? platform).map((p) => fileName(config, p, variant, m[2]));
+  const wantPlatforms = platformsOf(config, m[1] ?? platform);
+  const out = [];
+  for (const app of appsOf(config)) {
+    for (const p of wantPlatforms) {
+      if (app.files?.[p]) out.push(fileName(app, p, variant, m[2]));
+    }
+  }
+  return out;
 }
 
 /** The steps of a section for this build, with the placeholders filled in. */
@@ -384,12 +522,15 @@ export const buildEnv = (targetDir, cargoHome) => ({ CARGO_TARGET_DIR: targetDir
 /** The name of the folder with kept compiled code: another one for anything that changes the result. */
 export function targetCacheName(config, src, platform, variant, rustcVersion) {
   const text = (path) => (path && existsSync(join(src, path)) ? readFileSync(join(src, path), "utf8") : "");
+  const buildSteps = isMultiApp(config)
+    ? appsOnPlatform(config, platform).map((a) => ({ app: a.app, compile: stepsOf(a, "compile", { platform, variant }) }))
+    : stepsOf(config, "compile", { platform, variant });
   return computeTargetCacheKey({
     cargoLock: text(config.cargo.lock),
     cargoToml: text(config.cargo.manifest),
     cargoConfig: text(config.cargo.config),
     rustcVersion,
-    build: JSON.stringify(stepsOf(config, "compile", { platform, variant })),
+    build: JSON.stringify(buildSteps),
     variant,
   });
 }
@@ -447,49 +588,72 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     const gradleEnv = job.gradleHome ? { GRADLE_USER_HOME: slashes(assertDedicatedReleaseGradleHome(job.gradleHome)) } : {};
     if (job.gradleHome) mkdirSync(job.gradleHome, { recursive: true });
     const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv };
-    const file = fileName(config, platform, variant, version);
-    const values = { version, variant, target: slashes(target), out: slashes(out), file: slashes(join(out, file)) };
-    if (platform === "mac") {
-      const rawBundle = config.mac.bundle[variant];
-      values.bundle = rawBundle.includes("{target}") ? rawBundle.replaceAll("{target}", target) : join(src, rawBundle);
-    }
-    const all = (section, more = {}) => stepsOf(config, section, { platform, variant, warm }, { ...values, ...more })
-      .forEach((s, i) => step(`${section}-${i + 1}`, () => run(platform, s.run, { cwd: join(src, s.in), env })));
+    const targets = appsOnPlatform(config, platform);
+    const verifyApps = desktopAppsForVerify(config);
+    const verifyAppsArgs = verifyApps ? ["--apps", JSON.stringify(verifyApps)] : [];
+    const valuesFor = (app) => {
+      const file = fileName(app, platform, variant, version);
+      const vals = { version, variant, target: slashes(target), out: slashes(out), file: slashes(join(out, file)) };
+      if (platform === "mac") {
+        const rawBundle = app.mac.bundle[variant];
+        vals.bundle = rawBundle.includes("{target}") ? rawBundle.replaceAll("{target}", target) : join(src, rawBundle);
+      }
+      return { file, vals };
+    };
+    const runAppSteps = (app, section, prefix, values, more = {}) => stepsOf(app, section, { platform, variant, warm }, { ...values, ...more })
+      .forEach((s, i) => step(`${prefix}${section}-${i + 1}`, () => run(platform, s.run, { cwd: join(src, s.in), env })));
 
-    all("prepare");
+    // Run prepare (deduped across apps in multi-app mode).
+    const seenPrep = new Set();
+    targets.forEach((app) => {
+      const prefix = isMultiApp(config) ? `${app.app}:` : "";
+      stepsOf(app, "prepare", { platform, variant, warm }, valuesFor(app).vals).forEach((s, i) => {
+        const key = `${s.in}\0${JSON.stringify(s.run)}`;
+        if (isMultiApp(config) && seenPrep.has(key)) return;
+        seenPrep.add(key);
+        step(`${prefix}prepare-${i + 1}`, () => run(platform, s.run, { cwd: join(src, s.in), env }));
+      });
+    });
+
     // Our own code is compiled anew every time, and no package of an earlier version may stay (D112);
-    // also after a build that stopped half-way. Skipped when cargo.cleanOwn is false (e.g. library crate
-    // or Gradle-driven build with no root Rust app crate).
-    const besideTarget = join(target, "beside"), compile = stepsOf(config, "compile", { platform, variant, warm }, values);
-    const programs = compile.flatMap((s) => s.beside ?? []);
+    // also after a build that stopped half-way. Skipped when cargo.cleanOwn is false.
+    const besideTarget = join(target, "beside");
+    const allPrograms = targets.flatMap((app) => stepsOf(app, "compile", { platform, variant, warm }).flatMap((s) => s.beside ?? []));
     const skipCleanOwn = config.cargo.cleanOwn === false;
     const crates = skipCleanOwn ? [] : ownCrates(lock());
     for (const [name, folder] of [["clean-own-code", target], ["clean-own-code-beside", besideTarget]]) if (!skipCleanOwn && existsSync(join(folder, "release"))) step(name, () => {
-      for (const old of ["bundle", ...programs]) rmSync(join(folder, "release", old), { recursive: true, force: true });
+      for (const old of ["bundle", ...allPrograms]) rmSync(join(folder, "release", old), { recursive: true, force: true });
       if (crates.length) run(platform, ["cargo", "clean", "--release", "--manifest-path", config.cargo.manifest, ...crates.flatMap((c) => ["-p", c])], { cwd: src, env: { ...env, CARGO_TARGET_DIR: slashes(folder) } });
     });
-    if (!programs.length) all("compile");
-    else {
-      // Neither half needs the other, and each has its own target folder, so Cargo's lock never holds
-      // one up. The app is the longer one: the others get only the processor time that it leaves
-      // ("nice" is the priority "Idle" on Windows). A failure is reported after both have ended.
-      const inside = stepsOf(config, "compile", { platform, variant, warm }, { ...values, target: slashes(besideTarget) });
-      const half = async (beside) => {
-        for (const [i, s] of (beside ? inside : compile).entries()) {
-          if (Boolean(s.beside) !== beside) continue;
-          const end = begin(`compile-${i + 1}`);
-          try { await start(platform, beside ? ["nice", "-n", "19", ...s.run] : s.run, { cwd: join(src, s.in), env: beside ? { ...env, CARGO_TARGET_DIR: slashes(besideTarget) } : env }); } catch (e) { end(e); throw e; }
-          end();
-        }
-      };
-      const failed = (await Promise.allSettled([half(false), half(true)])).find((r) => r.status === "rejected");
-      if (failed) throw failed.reason;
-      step("collect-programs", () => { for (const f of programs) copyFileSync(join(besideTarget, "release", f), join(target, "release", f)); });
+
+    // Compile all apps on this platform before unlocking the keychain once for macOS signing.
+    const built = [];
+    for (const app of targets) {
+      const prefix = isMultiApp(config) ? `${app.app}:` : "";
+      const { file, vals } = valuesFor(app);
+      const compile = stepsOf(app, "compile", { platform, variant, warm }, vals);
+      const programs = compile.flatMap((s) => s.beside ?? []);
+      if (!programs.length) runAppSteps(app, "compile", prefix, vals);
+      else {
+        const inside = stepsOf(app, "compile", { platform, variant, warm }, { ...vals, target: slashes(besideTarget) });
+        const half = async (beside) => {
+          for (const [i, s] of (beside ? inside : compile).entries()) {
+            if (Boolean(s.beside) !== beside) continue;
+            const end = begin(`${prefix}compile-${i + 1}`);
+            try { await start(platform, beside ? ["nice", "-n", "19", ...s.run] : s.run, { cwd: join(src, s.in), env: beside ? { ...env, CARGO_TARGET_DIR: slashes(besideTarget) } : env }); } catch (e) { end(e); throw e; }
+            end();
+          }
+        };
+        const failed = (await Promise.allSettled([half(false), half(true)])).find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+        step(`${prefix}collect-programs`, () => { for (const f of programs) copyFileSync(join(besideTarget, "release", f), join(target, "release", f)); });
+      }
+      built.push({ app, prefix, file, vals });
     }
     if (result.targetCache.enabled) step("prune-kept-code", () => pruneTargetCacheDirs(job.targetCacheRoot, variant, { keep: TARGET_CACHE_KEEP, activeName: result.targetCache.key }));
     for (const f of existsSync(join(target, "release")) ? readdirSync(join(target, "release"), { withFileTypes: true }) : []) {
-      const file = join(target, "release", f.name);
-      if (f.isFile() && (platform === "windows" ? /\.exe$/i.test(f.name) : !f.name.includes(".") && statSync(file).mode & 0o111)) result.programs[f.name] = statSync(file).size;
+      const entryFile = join(target, "release", f.name);
+      if (f.isFile() && (platform === "windows" ? /\.exe$/i.test(f.name) : !f.name.includes(".") && statSync(entryFile).mode & 0o111)) result.programs[f.name] = statSync(entryFile).size;
     }
     if (warm) return result;
 
@@ -501,32 +665,41 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
       symlinkSync(join(target, "release"), link, process.platform === "win32" ? "junction" : "dir");
     }
     if (platform === "mac") {
-      all("mac.bundle");
+      for (const { app, prefix, vals } of built) runAppSteps(app, "mac.bundle", prefix, vals);
       if (variant === "prod") {
         step("mac.sign", () => sign(job.keychain, (keychain) => {
           const identity = resolveKeychainSigningIdentity(keychain, { requireTrusted: true, exec });
-          const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp: job.refApp, version, firstSigned: config.mac?.firstSigned, exec });
-          if (!match.ok) throw new Error(match.problem);
-          all("mac.sign", { identity: identity.sha1 });
+          for (const { app, prefix, vals } of built) {
+            const refApp = !isMultiApp(config) ? job.refApp : app.mac?.installed;
+            const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp, version, firstSigned: app.mac?.firstSigned, exec });
+            if (!match.ok) throw new Error(`${isMultiApp(config) ? `${app.name}: ` : ""}${match.problem}`);
+            runAppSteps(app, "mac.sign", prefix, vals, { identity: identity.sha1 });
+          }
         }));
-      } else all("mac.sign", { identity: "-" });
-      step("check-app", () => {
-        const got = exec("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", join(values.bundle, "Contents/Info.plist")], { encoding: "utf8" }).trim();
-        if (got !== version) throw new Error(`the app says version ${got}, not ${version}`);
-        exec("codesign", ["--verify", "--deep", "--strict", values.bundle], { stdio: "inherit" });
+      } else {
+        for (const { app, prefix, vals } of built) runAppSteps(app, "mac.sign", prefix, vals, { identity: "-" });
+      }
+      for (const { prefix, vals } of built) {
+        step(`${prefix}check-app`, () => {
+          const got = exec("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", join(vals.bundle, "Contents/Info.plist")], { encoding: "utf8" }).trim();
+          if (got !== version) throw new Error(`the app says version ${got}, not ${version}`);
+          exec("codesign", ["--verify", "--deep", "--strict", vals.bundle], { stdio: "inherit" });
+        });
+      }
+    }
+    for (const { app, prefix, file, vals } of built) {
+      runAppSteps(app, `${platform}.package`, prefix, vals);
+      if (!existsSync(join(out, file))) throw new Error(`the steps made no ${file}`);
+      step(`${prefix}check-identity`, () => {
+        const dir = join(root, "verify");
+        mkdirSync(join(dir, "files"), { recursive: true });
+        copyFileSync(join(out, file), join(dir, "files", file));
+        const previous = job.previous ? ["--previous", join(root, "previous")] : [];
+        const renamed = !isMultiApp(config) && config.renamedFrom ? ["--renamed-from", config.renamedFrom] : [];
+        exec(process.execPath, [VERIFY, "identity", "--dir", dir, ...previous, "--repo", job.repo, "--tag", `v${version}`, "--version", version, "--only", VERIFY_KIND[platform], ...verifyAppsArgs, ...renamed, ...(variant === "dev" ? ["--report"] : [])], { stdio: "inherit" });
+        rmSync(dir, { recursive: true, force: true });
       });
     }
-    all(`${platform}.package`);
-    if (!existsSync(join(out, file))) throw new Error(`the steps made no ${file}`);
-
-    step("check-identity", () => {
-      const dir = join(root, "verify");
-      mkdirSync(join(dir, "files"), { recursive: true });
-      copyFileSync(join(out, file), join(dir, "files", file));
-      const previous = job.previous ? ["--previous", join(root, "previous")] : [];
-      exec(process.execPath, [VERIFY, "identity", "--dir", dir, ...previous, "--repo", job.repo, "--tag", `v${version}`, "--version", version, "--only", VERIFY_KIND[platform], ...(config.renamedFrom ? ["--renamed-from", config.renamedFrom] : []), ...(variant === "dev" ? ["--report"] : [])], { stdio: "inherit" });
-      rmSync(dir, { recursive: true, force: true });
-    });
     const { sumsText } = writeChecksums(out, join(root, "sums"));
     writeFileSync(join(root, "sums.txt"), sumsText);
     for (const name of parseSums(sumsText).keys()) result.sizes[name] = statSync(join(out, name)).size;
@@ -601,7 +774,7 @@ export function buildOnWindows(root, job, exec = execFileSync) {
   assertDedicatedReleaseCargoHome(winCargoHome);
   if (winGradleHome) assertDedicatedReleaseGradleHome(winGradleHome);
   for (const path of [winCargoHome, winGradleHome, winTargetCacheRoot].filter(Boolean)) plainFolder(path);
-  const remoteBase = `${REMOTE_BUILD_ROOT}/${job.config.app}-${job.variant}-${job.version}-${commit.slice(0, 12)}-${Date.now()}`;
+  const remoteBase = `${REMOTE_BUILD_ROOT}/${cacheIdOf(job.config)}-${job.variant}-${job.version}-${commit.slice(0, 12)}-${Date.now()}`;
   const script = remoteScript(remoteBase);
   const stage = join(root, "stage"), inherit = { stdio: "inherit" };
   mkdirSync(stage, { recursive: true });
@@ -655,13 +828,17 @@ function fetchCrates({ config, src, platforms, cargoHome }) {
   console.log(`${check.verifiedCount} crate(s) match Cargo.lock.`);
 }
 
-/** The previous release's package, for the identity check. True when there is one. */
+/** The previous release's package(s), for the identity check. True when there is one. */
 function fetchPrevious({ config, platform, version, repo, root }) {
   const stand = mkdtempSync(join(tmpdir(), "ks-previous-"));
   try {
     mkdirSync(join(stand, "files"));
-    writeFileSync(join(stand, "files", fileName(config, platform, "prod", version)), "");
-    execFileSync(process.execPath, [VERIFY, "previous", "--dir", stand, "--previous", join(root, "previous"), "--repo", repo, "--tag", `v${version}`, "--version", version, "--only", VERIFY_KIND[platform]], { stdio: "inherit" });
+    for (const app of appsOnPlatform(config, platform)) {
+      writeFileSync(join(stand, "files", fileName(app, platform, "prod", version)), "");
+    }
+    const verifyApps = desktopAppsForVerify(config);
+    const appsArgs = verifyApps ? ["--apps", JSON.stringify(verifyApps)] : [];
+    execFileSync(process.execPath, [VERIFY, "previous", "--dir", stand, "--previous", join(root, "previous"), "--repo", repo, "--tag", `v${version}`, "--version", version, "--only", VERIFY_KIND[platform], ...appsArgs], { stdio: "inherit" });
     return existsSync(join(root, "previous"));
   } finally {
     rmSync(stand, { recursive: true, force: true });
@@ -731,7 +908,7 @@ async function buildVariant(o, variant, work) {
     failed.push(`${h.platform}${stop ? ` stopped at ${stop.step}: ${stop.reason}` : " failed"}`);
     if (h.log) console.error(readFileSync(h.log, "utf8").split("\n").slice(-40).join("\n"));
   });
-  console.log(`release-build metrics: ${formatReleaseMetrics({ app: config.app, version, variant, commit, results, totalSeconds: Math.round((Date.now() - start) / 1000) })}`);
+  console.log(`release-build metrics: ${formatReleaseMetrics({ app: cacheIdOf(config), version, variant, commit, results, totalSeconds: Math.round((Date.now() - start) / 1000) })}`);
   if (failed.length) {
     // Several GB that nobody needs; the logs and the other computer's files stay.
     for (const h of halves) for (const f of ["src", "cargo-target"]) rmSync(join(h.root, f), { recursive: true, force: true });
@@ -743,7 +920,7 @@ async function buildVariant(o, variant, work) {
 /** `build` and `warm-cache`. Returns each variant's folders. */
 async function build(o) {
   const { config, repoDir, version, commit } = o;
-  const base = o.work ? resolve(o.work) : mkdtempSync(join(tmpdir(), `${config.app}-release-${version}-${commit.slice(0, 12)}-`));
+  const base = o.work ? resolve(o.work) : mkdtempSync(join(tmpdir(), `${cacheIdOf(config)}-release-${version}-${commit.slice(0, 12)}-`));
   assertEmptyOrNewDir(base);
   mkdirSync(base, { recursive: true });
   o.src = join(base, "src");
@@ -763,9 +940,11 @@ async function build(o) {
     }
     const { filesSha256 } = writeChecksums(outDir, metaDir);
     const tree = execFileSync("git", ["-C", repoDir, "rev-parse", `${commit}^{tree}`], { encoding: "utf8" }).trim();
-    writeFileSync(join(metaDir, "build-meta.json"), `${JSON.stringify({ app: config.app, version, variant, commit, tree, filesSha256, files: readdirSync(outDir).sort() }, null, 2)}\n`);
+    writeFileSync(join(metaDir, "build-meta.json"), `${JSON.stringify({ app: cacheIdOf(config), version, variant, commit, tree, filesSha256, files: readdirSync(outDir).sort() }, null, 2)}\n`);
     for (const h of halves) rmSync(h.root, { recursive: true, force: true });
-    if (variant === "dev" && o.platforms.includes("mac")) console.log(`KS_DEV_DMG=${join(outDir, fileName(config, "mac", "dev", version))}`);
+    if (variant === "dev" && o.platforms.includes("mac")) {
+      for (const app of appsOnPlatform(config, "mac")) console.log(`KS_DEV_DMG=${join(outDir, fileName(app, "mac", "dev", version))}`);
+    }
     console.log(`release-build ${variant}: files=${outDir} meta=${metaDir} files-sha256=${filesSha256}`);
     done.push({ variant, outDir, metaDir });
   }
@@ -789,24 +968,34 @@ export function rehearse({ config, repoDir, version, platforms, repo, keychain, 
   const quiet = { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] };
   try {
     if (signing && platforms.includes("mac")) attempt("signing", () => {
-      const app = join(dir, basename(config.mac.bundle.prod));
-      const program = basename(app, ".app");
-      mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-      copyFileSync("/usr/bin/true", join(app, "Contents", "MacOS", program));
-      writeFileSync(join(app, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ks.rehearsal</string><key>CFBundleExecutable</key><string>${program}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`);
+      const macApps = appsOnPlatform(config, "mac");
+      const prepared = macApps.map((targetApp) => {
+        const appDir = join(dir, basename(targetApp.mac.bundle.prod));
+        const program = basename(appDir, ".app");
+        mkdirSync(join(appDir, "Contents", "MacOS"), { recursive: true });
+        copyFileSync("/usr/bin/true", join(appDir, "Contents", "MacOS", program));
+        writeFileSync(join(appDir, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${targetApp.bundleId || "com.ks.rehearsal"}</string><key>CFBundleExecutable</key><string>${program}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`);
+        return { targetApp, appDir };
+      });
       sign(keychain, (path) => {
         const identity = resolveKeychainSigningIdentity(path, { requireTrusted: true, exec });
-        const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp, version, firstSigned: config.mac?.firstSigned, exec });
-        if (!match.ok) throw new Error(match.problem);
-        const own = stepsOf({ steps: { "mac.sign": (config.steps["mac.sign"] ?? []).filter((s) => s.rehearse) } }, "mac.sign", { platform: "mac", variant: "prod" }, { version, variant: "prod", target: dir, out: dir, file: dir, bundle: app, identity: identity.sha1 });
-        if (own.length) for (const s of own) exec(s.run[0], s.run.slice(1), { cwd: join(repoDir, s.in), stdio: "inherit" });
-        else exec("codesign", ["--force", "--sign", identity.sha1, app], { stdio: "inherit" });
-        exec("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
+        for (const { targetApp, appDir } of prepared) {
+          const checkRefApp = !isMultiApp(config) ? refApp : targetApp.mac?.installed;
+          const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp: checkRefApp, version, firstSigned: targetApp.mac?.firstSigned, exec });
+          if (!match.ok) throw new Error(`${isMultiApp(config) ? `${targetApp.name}: ` : ""}${match.problem}`);
+          const own = stepsOf({ steps: { "mac.sign": (targetApp.steps["mac.sign"] ?? []).filter((s) => s.rehearse) } }, "mac.sign", { platform: "mac", variant: "prod" }, { version, variant: "prod", target: dir, out: dir, file: dir, bundle: appDir, identity: identity.sha1 });
+          if (own.length) for (const s of own) exec(s.run[0], s.run.slice(1), { cwd: join(repoDir, s.in), stdio: "inherit" });
+          else exec("codesign", ["--force", "--sign", identity.sha1, appDir], { stdio: "inherit" });
+          exec("codesign", ["--verify", "--deep", "--strict", appDir], { stdio: "inherit" });
+        }
       });
     });
     const files = join(dir, "files"), meta = join(dir, "meta");
     mkdirSync(files);
-    const names = platforms.map((p) => fileName(config, p, "prod", version));
+    const names = [];
+    for (const targetApp of appsOf(config)) for (const p of platforms) {
+      if (targetApp.files?.[p]) names.push(fileName(targetApp, p, "prod", version));
+    }
     for (const name of names) writeFileSync(join(files, name), `a stand-in for ${name}\n`);
     let digest = "";
     attempt("checksums", () => {
@@ -818,7 +1007,9 @@ export function rehearse({ config, repoDir, version, platforms, repo, keychain, 
     const tag = platforms.length === platformsOf(config).length ? `v${version}` : `${platforms[0]}-v${version}`;
     const assets = [...names, "SHA256SUMS"].map((name) => ({ name, digest: `sha256:${sha256File(name === "SHA256SUMS" ? join(meta, name) : join(files, name))}`, download_count: 0, size: 1, browser_download_url: `https://github.com/${repo}/releases/download/${tag}/${name}` }));
     writeFileSync(join(meta, "release.json"), JSON.stringify({ id: 0, tag_name: tag, draft: true, prerelease: false, assets }));
-    const verify = (command, ...more) => exec(process.execPath, [VERIFY, command, "--dir", dir, "--repo", repo, "--tag", tag, "--version", version, ...more], quiet);
+    const verifyApps = desktopAppsForVerify(config);
+    const appsArgs = verifyApps ? ["--apps", JSON.stringify(verifyApps)] : [];
+    const verify = (command, ...more) => exec(process.execPath, [VERIFY, command, "--dir", dir, "--repo", repo, "--tag", tag, "--version", version, ...appsArgs, ...more], quiet);
     attempt("the list of releases", () => writeFileSync(join(meta, "releases.json"), exec("gh", ["api", `repos/${repo}/releases?per_page=100`, "--jq", "[.[] | select(.draft | not)]"], quiet)));
     attempt("the previous release", () => verify("previous", "--previous", join(dir, "previous")));
     attempt("the updater", () => verify("updater"));
@@ -859,7 +1050,7 @@ function rehearsed(problems) {
 const NEEDS = {
   plan: ["version"], build: ["version"], rehearse: ["version"], checksums: ["files", "meta"], "record-status": ["commit", "files", "meta"],
   "check-pre-tag": ["commit", "platforms"], "upload-draft": ["tag", "title", "notes", "files", "meta"], "verify-draft": ["tag", "files"],
-  "check-workflows": ["run"], "fetch-draft": ["repo", "tag", "files", "meta"], "attach-signature": ["repo", "meta"], "publish-draft": ["repo", "tag", "sha", "meta"], worker: ["root"], windows: ["root"], preflight: [], "warm-cache": [],
+  "check-workflows": ["run"], "desktop-apps": [], "fetch-draft": ["repo", "tag", "files", "meta"], "attach-signature": ["repo", "meta"], "publish-draft": ["repo", "tag", "sha", "meta"], worker: ["root"], windows: ["root"], preflight: [], "warm-cache": [],
 };
 
 async function main(argv) {
@@ -900,6 +1091,11 @@ async function main(argv) {
 
   const repoDir = resolve(typeof o["repo-dir"] === "string" ? o["repo-dir"] : ".");
   const config = loadConfig(typeof o.config === "string" ? resolve(o.config) : join(repoDir, "release-build.json"));
+  if (cmd === "desktop-apps") {
+    const verifyApps = desktopAppsForVerify(config);
+    if (verifyApps) console.log(JSON.stringify(verifyApps));
+    return 0;
+  }
   const repo = o.repo || config.repo;
   const version = o.version ?? "0.0.0";
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`invalid version: ${version}`);
@@ -910,10 +1106,14 @@ async function main(argv) {
 
   if (cmd === "plan") {
     const values = { version, target: "<target>", out: "<out>", bundle: "<app>", identity: "<certificate's SHA-1>" };
-    for (const variant of variants) for (const platform of platforms) {
-      console.log(`${platform} ${variant}: ${fileName(config, platform, variant, version)}`);
-      for (const section of SECTIONS.filter((s) => !s.includes(".") || s.startsWith(`${platform}.`))) {
-        for (const s of stepsOf(config, section, { platform, variant }, { ...values, variant, file: `<out>/${fileName(config, platform, variant, version)}` })) console.log(`  ${section}${s.beside ? " (beside the app)" : ""}: ${s.in === "." ? "" : `(in ${s.in}) `}${s.run.join(" ")}`);
+    for (const app of appsOf(config)) {
+      if (isMultiApp(config)) console.log(`[${app.app}] ${app.name}${app.fileInfix ? ` (${app.fileInfix})` : ""}`);
+      for (const variant of variants) for (const platform of platforms) {
+        if (!app.files?.[platform]) continue;
+        console.log(`${platform} ${variant}: ${fileName(app, platform, variant, version)}`);
+        for (const section of SECTIONS.filter((s) => !s.includes(".") || s.startsWith(`${platform}.`))) {
+          for (const s of stepsOf(app, section, { platform, variant }, { ...values, variant, file: `<out>/${fileName(app, platform, variant, version)}` })) console.log(`  ${section}${s.beside ? " (beside the app)" : ""}: ${s.in === "." ? "" : `(in ${s.in}) `}${s.run.join(" ")}`);
+        }
       }
     }
     return 0;
@@ -955,17 +1155,22 @@ async function main(argv) {
   const keychain = o.keychain || DEFAULT_KEYCHAIN;
   const refApp = o["ref-app"] || config.mac?.installed;
   const signs = platforms.includes("mac") && (cmd === "rehearse" ? !o["no-signing"] : cmd === "build" && variants.includes("prod"));
-  if (signs) preflightMacSigningCert({ keychainName: keychain, refApp, version, firstSigned: config.mac?.firstSigned });
+  if (signs) {
+    for (const targetApp of appsOnPlatform(config, "mac")) {
+      preflightMacSigningCert({ keychainName: keychain, refApp: !isMultiApp(config) ? refApp : targetApp.mac?.installed, version, firstSigned: targetApp.mac?.firstSigned });
+    }
+  }
   if (cmd === "rehearse") return rehearsed(rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] }));
   if (cmd !== "preflight") {
+    const id = cacheIdOf(config);
     const useGradleHome = config.gradle?.isolatedHome === true || typeof o["gradle-home"] === "string" || typeof o["win-gradle-home"] === "string";
     await build({
       config, repoDir, repo, version, commit: pf.commit, platforms, variants, warm: cmd === "warm-cache", work: o.work, winHost, keychain, refApp,
-      cargoHome: o["cargo-home"] || join(homedir(), "Library/Caches", `ks-release-cargo-home-${config.app}`),
-      winCargoHome: o["win-cargo-home"] || `C:/ks-release-cargo-home/${config.app}`,
-      gradleHome: useGradleHome ? (typeof o["gradle-home"] === "string" ? o["gradle-home"] : join(homedir(), "Library/Caches", `ks-release-gradle-home-${config.app}`)) : "",
-      winGradleHome: useGradleHome ? (typeof o["win-gradle-home"] === "string" ? o["win-gradle-home"] : `C:/ks-release-gradle-home/${config.app}`) : "",
-      winTargetCacheRoot: o["no-target-cache"] ? "" : o["win-target-cache"] || `C:/ks-release-target-cache/${config.app}`,
+      cargoHome: o["cargo-home"] || join(homedir(), "Library/Caches", `ks-release-cargo-home-${id}`),
+      winCargoHome: o["win-cargo-home"] || `C:/ks-release-cargo-home/${id}`,
+      gradleHome: useGradleHome ? (typeof o["gradle-home"] === "string" ? o["gradle-home"] : join(homedir(), "Library/Caches", `ks-release-gradle-home-${id}`)) : "",
+      winGradleHome: useGradleHome ? (typeof o["win-gradle-home"] === "string" ? o["win-gradle-home"] : `C:/ks-release-gradle-home/${id}`) : "",
+      winTargetCacheRoot: o["no-target-cache"] ? "" : o["win-target-cache"] || `C:/ks-release-target-cache/${id}`,
     });
   }
   console.log(`release-build ${cmd}: OK (commit ${pf.commit})`);

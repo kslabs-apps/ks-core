@@ -33,8 +33,9 @@ One file in the app's root. An unknown word in it stops the build. Every path in
 - `steps`: `prepare`, `compile`, `mac.bundle`, `mac.sign`, `mac.package`, `windows.package`. A step has `run` (a list of words, no shell), and may have `in` (a folder), `variant`, `platform`, `warm: false` (not when warming) and `rehearse: true` (a signing step that also works on a throw-away app).
 - `beside` (optional, a `compile` step): the names of programs that the step makes and the app does not need while it compiles, for example `["voice.exe"]`. The step then runs at the same time as the app's own, see [Speed](#speed). An app without such programs leaves it out.
 - Placeholders: `{version}`, `{variant}`, `{target}`, `{out}`, `{file}` (the package), `{bundle}` and, in `mac.sign` only, `{identity}` (the certificate's SHA-1; `-` for DEV).
+- **Multiple desktop apps from one tag (`apps`):** instead of top-level `files`, `mac`, `steps` and `renamedFrom`, provide `"apps": [ ... ]` with two or more entries (sharing repo-level `repo`, `cargo`, `gradle`, `submodules` and `target`; optional top-level `app` sets the cache/folder name). Each entry defines `app` (slug), `name` (production display name), optional `fileInfix` (empty for the un-infixed app), `bundleId` (required for macOS), optional `former`, `renamedFrom`, `ownFilesSince`, `files`, `mac` and `steps`. Every `app`, `name`, `fileInfix`, `bundleId`, `mac.installed`, `mac.bundle` and generated package filename must be unique. `build` produces all apps into one `dist-<commit>` and one `SHA256SUMS` / `files-sha256`; `upload-draft` creates a single draft with all assets; `release-build.mjs desktop-apps` emits the JSON passed to `release-verify.mjs --apps` by `own-release-publish.yml` and `verify-installer`.
 
-Two examples, one with plain Cargo and one with Tauri, are in `typescript/test/own-build/`; the tests build with them.
+Examples (plain Cargo, Tauri, Gradle, and two-app Gradle) are in `typescript/test/own-build/`; the tests build with them.
 
 ## What is checked
 - **Source:** always a clean export of the pushed commit, never the working folder.

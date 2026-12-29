@@ -4,6 +4,11 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-29
+
+- **Own-computer releases with two desktop apps (`release-build.mjs`, `own-release-publish.yml`, `specs/own-build.md`):** a `release-build.json` may list two or more `apps` (Griha Hub: Server and Client). One draft, one `SHA256SUMS`, one unlock of the signing key; each Windows package is installed and checked by itself, and the download count compares each app with its own earlier file. Plans with one app stay as they are.
+- **Lost pictures on the desktop player (`playback-engine`):** `VlcPlayerEngine.create(..., collectStats = true)` and `lostPictures()` give the number of lost pictures, or `null` when unknown. Off unless an app asks.
+
 ## [0.39.0] - 2026-12-28
 
 ### Added

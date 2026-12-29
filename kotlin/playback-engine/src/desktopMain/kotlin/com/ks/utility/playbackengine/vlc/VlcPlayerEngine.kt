@@ -110,6 +110,7 @@ class VlcPlayerEngine private constructor(
     @Volatile internal var onOpenTimeoutHook: (() -> Unit)? = null
 
     private val lib = vlc?.lib
+    private val statsEnabled: Boolean = STATS_ARG in extraArgs
     private var instance: Pointer? = null
     private var player: Pointer? = null
     private var wantedVolume = 100
@@ -813,6 +814,12 @@ class VlcPlayerEngine private constructor(
         }
     }
 
+    /**
+     * Number of video pictures libVLC has lost for the current media since it opened, or `null`
+     * when statistics collection is off (default `collectStats = false`) or no media stats exist.
+     */
+    suspend fun lostPictures(): Int? = if (!statsEnabled) null else stats()?.lostPictures
+
     /** libVLC's counters for the current media (only with statistics on), read on the libVLC thread. */
     internal suspend fun stats(): VlcStats? = kotlinx.coroutines.withContext(scope.coroutineContext) {
         val l = lib ?: return@withContext null
@@ -1054,11 +1061,13 @@ class VlcPlayerEngine private constructor(
             extraArgs: List<String> = emptyList(),
             hardwareOption: String? = null,
             videoOutput: NativeVideoOutput? = null,
+            collectStats: Boolean = false,
         ): VlcPlayerEngine {
             FrameStats.mark("engineCreate")
             val vlc = VlcLoader.load(locations)
             FrameStats.mark("libvlcLoaded")
-            return VlcPlayerEngine(vlc, extraArgs, hardwareOption, videoOutput)
+            val args = if (collectStats && STATS_ARG !in extraArgs) extraArgs + STATS_ARG else extraArgs
+            return VlcPlayerEngine(vlc, args, hardwareOption, videoOutput)
         }
 
         /** An engine over [vlc] as it is given (tests, with a stand-in for libVLC). */
@@ -1067,9 +1076,14 @@ class VlcPlayerEngine private constructor(
             openTimeoutMs: Long = STREAM_OPEN_TIMEOUT_MS,
             videoOutput: NativeVideoOutput? = null,
             colourBudgetMs: Long = StreamColour.BUDGET_MS,
+            collectStats: Boolean = false,
+            extraArgs: List<String> = emptyList(),
             onOpenTimeout: (() -> Unit)? = null,
-        ) = VlcPlayerEngine(vlc, emptyList(), null, videoOutput, openTimeoutMs, colourBudgetMs).also {
-            it.onOpenTimeoutHook = onOpenTimeout
+        ): VlcPlayerEngine {
+            val args = if (collectStats && STATS_ARG !in extraArgs) extraArgs + STATS_ARG else extraArgs
+            return VlcPlayerEngine(vlc, args, null, videoOutput, openTimeoutMs, colourBudgetMs).also {
+                it.onOpenTimeoutHook = onOpenTimeout
+            }
         }
 
         private val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "idx", "smi", "txt")

@@ -8,7 +8,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const KEYS = ["name", "file-infix", "mac-module", "windows-module", "bundle-id", "former", "renamed-from", "own-files-since", "self-test", "self-test-app", "self-test-required"];
+const KEYS = ["name", "file-infix", "mac-module", "windows-module", "mac", "windows", "bundle-id", "former", "renamed-from", "own-files-since", "self-test", "self-test-app", "self-test-required"];
 /** Words the file-name rules read as a platform, an architecture or a DEV build. */
 const TAKEN = new Set(["macos", "windows", "android", "google", "googletv", "tv", "x64", "x86", "amd64", "intel", "arm64", "aarch64", "apple", "universal", "dev", "setup", "install"]);
 const MODULE = /^(:[A-Za-z0-9_.-]+)+$/;
@@ -51,21 +51,24 @@ export function parseApps(text) {
     const app = { ...a, "file-infix": a?.["file-infix"] ?? "" };
     const who = typeof app.name === "string" && app.name ? app.name : `app ${i + 1}`;
     for (const k of Object.keys(app)) if (!KEYS.includes(k)) problems.push(`${who}: unknown field "${k}" (${KEYS.join(", ")})`);
-    for (const k of KEYS) if (k !== "former" && k !== "self-test" && app[k] !== undefined && (typeof app[k] !== "string" || /[|\r\n]/.test(app[k]))) problems.push(`${who}: "${k}" is text without | or line breaks`);
+    for (const k of KEYS) if (!["former", "self-test", "mac", "windows"].includes(k) && app[k] !== undefined && (typeof app[k] !== "string" || /[|\r\n]/.test(app[k]))) problems.push(`${who}: "${k}" is text without | or line breaks`);
+    for (const k of ["mac", "windows"]) if (app[k] !== undefined && typeof app[k] !== "boolean") problems.push(`${who}: "${k}" is true or false`);
     if (typeof app.name !== "string" || !app.name.trim()) problems.push(`${who}: no name`);
     else if (/\bDEV\b/i.test(app.name)) problems.push(`${who}: give the production name; a DEV build adds " DEV" itself`);
     else unique("name", app.name);
     const infix = String(app["file-infix"]);
     if (infix && (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(infix) || infix.split("-").some((w) => TAKEN.has(w)))) problems.push(`${who}: file-infix "${infix}" is lower-case words that name no platform, architecture or DEV build`);
     unique("file-infix", infix);
-    if (!app["mac-module"] && !app["windows-module"]) problems.push(`${who}: no mac-module and no windows-module`);
+    const hasMac = Boolean(app["mac-module"] || app.mac === true);
+    const hasWindows = Boolean(app["windows-module"] || app.windows === true);
+    if (!hasMac && !hasWindows) problems.push(`${who}: no mac-module and no windows-module`);
     for (const k of ["mac-module", "windows-module"]) {
       if (!app[k]) continue;
       if (!MODULE.test(app[k])) problems.push(`${who}: ${k} "${app[k]}" is not a Gradle module path like :desktop:mac`);
       unique(k, app[k]);
     }
     const id = app["bundle-id"];
-    if (app["mac-module"] && !id) problems.push(`${who}: a macOS app needs its bundle-id`);
+    if (hasMac && !id) problems.push(`${who}: a macOS app needs its bundle-id`);
     if (id) {
       if (!/^com\.ks\.[a-z0-9.-]+$/.test(id) || /\.(dev|debug)$/.test(id)) problems.push(`${who}: bundle-id "${id}" is the production ID, com.ks.…`);
       unique("bundle-id", id);

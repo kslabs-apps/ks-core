@@ -95,6 +95,62 @@ ${all.map((path, i) => `  *"octet-stream repos/o/sample-code/releases/assets/${1
   assert.equal(good.status, 0, good.out);
   assert.deepEqual(readdirSync(join(dir, "release", "files")).sort(), [...names].sort());
   assert.match(readFileSync(join(dir, "output"), "utf8"), /^windows=sample-code-v1\.3\.0-windows-x64\.msi$/m);
+  assert.match(readFileSync(join(dir, "output"), "utf8"), /^has-windows=true$/m);
+  assert.match(readFileSync(join(dir, "output"), "utf8"), /^windows-files=\["sample-code-v1\.3\.0-windows-x64\.msi"\]$/m);
+});
+
+test("multi-app own-release-publish verifies two Windows MSIs via matrix and forwards --apps to verify-installer", shell, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-own-multi-"));
+  const git = (...args: string[]) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t", ...args], { encoding: "utf8" }).stdout.trim();
+  const names = [
+    "sample-hub-v1.14.0-macos-arm64.dmg",
+    "sample-hub-v1.14.0-server-macos-arm64.dmg",
+    "sample-hub-v1.14.0-server-windows-x64.msi",
+    "sample-hub-v1.14.0-windows-x64.msi",
+  ];
+  writeFileSync(join(dir, "release-build.json"), readFileSync(new URL("own-build/multi-app.json", import.meta.url)));
+  git("init", "-q");
+  git("add", "release-build.json");
+  git("commit", "-qm", "one");
+  const sha = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}");
+  mkdirSync(join(dir, "draft"));
+  for (const n of names) writeFileSync(join(dir, "draft", n), n);
+  const { filesSha256 } = writeChecksums(join(dir, "draft"), join(dir, "draft"));
+  mkdirSync(join(dir, "release", "meta"), { recursive: true });
+  mkdirSync(join(dir, "release", "files"), { recursive: true });
+  mkdirSync(join(dir, "ks-core"));
+  spawnSync("ln", ["-s", fileURLToPath(new URL("..", import.meta.url)), join(dir, "ks-core", "typescript")]);
+
+  const appsRes = run("apps", dir, {});
+  assert.equal(appsRes.status, 0, appsRes.out);
+  const outApps = readFileSync(join(dir, "output"), "utf8");
+  const appsLine = /^apps=(.*)$/m.exec(outApps)![1];
+  assert.equal(JSON.parse(appsLine).length, 2);
+
+  writeFileSync(join(dir, "output"), "");
+  const filesRes = run("files", dir, { KS_TAG: "v1.14.0", KS_PLATFORM: "all", GITHUB_SHA: sha }, `echo '[{"context":"release-files","state":"success","description":"tree=${tree} files-sha256=${filesSha256}"}]'`);
+  assert.equal(filesRes.status, 0, filesRes.out);
+  const outFiles = readFileSync(join(dir, "output"), "utf8");
+  assert.match(outFiles, /^has-windows=true$/m);
+  assert.match(outFiles, /^windows=$/m);
+  const winList = JSON.parse(/^windows-files=(.*)$/m.exec(outFiles)![1]);
+  assert.deepEqual(winList, [
+    "sample-hub-v1.14.0-server-windows-x64.msi",
+    "sample-hub-v1.14.0-windows-x64.msi",
+  ]);
+
+  // Workflow wires matrix over windows-files and passes apps to verify-installer.
+  const winJob = jobs.get("verify-windows")!;
+  assert.match(winJob, /fromJson\(needs\.verify-draft\.outputs\.windows-files/);
+  assert.match(winJob, /file: files\/\$\{\{ matrix\.file \}\}/);
+  assert.match(winJob, /apps: \$\{\{ needs\.verify-draft\.outputs\.apps \}\}/);
+  const action = readFileSync(new URL("../../.github/actions/verify-installer/action.yml", import.meta.url), "utf8");
+  assert.match(action, /\n  apps:\n/);
+  assert.equal((action.match(/\$\{KS_APPS:\+--apps "\$KS_APPS"\}/g) ?? []).length, 2);
+  const publishJob = jobs.get("publish")!;
+  const baselineStep = publishJob.split("\n      - ").find((s) => s.startsWith("name: Record the download baseline"))!;
+  assert.match(baselineStep, /KS_APPS: \$\{\{ needs\.verify-draft\.outputs\.apps \}\}/);
+  assert.match(baselineStep, /release-verify\.mjs baseline [^\n]*\$\{KS_APPS:\+--apps "\$KS_APPS"\}/);
 });
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");

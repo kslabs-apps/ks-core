@@ -475,8 +475,8 @@ export function selfTestTargets(files, apps, o) {
   if (tested.length === 0) problems.push("no desktop file to self-test");
   if (apps) {
     const wantPlatform = (a) => {
-      const hasMac = Boolean(a["mac-module"]);
-      const hasWin = Boolean(a["windows-module"]);
+      const hasMac = Boolean(a["mac-module"] || a.mac === true);
+      const hasWin = Boolean(a["windows-module"] || a.windows === true);
       if (!o.only) return hasMac || hasWin;
       return ((o.only.includes("dmg") || o.only.includes("macos-arm64")) && hasMac)
         || ((o.only.includes("msi") || o.only.includes("exe") || o.only.includes("windows-x64")) && hasWin);
