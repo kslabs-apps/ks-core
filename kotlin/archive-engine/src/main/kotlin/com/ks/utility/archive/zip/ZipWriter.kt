@@ -322,7 +322,9 @@ internal object ZipWriter {
                                 future.get()
                             } catch (e: ExecutionException) {
                                 abortFlag.set(true)
-                                when (val cause = e.cause) {
+                                var cause: Throwable? = e.cause
+                                while (cause is ExecutionException && cause.cause != null) cause = cause.cause
+                                when (cause) {
                                     is CancelledSignalException -> return ArchiveError.Cancelled
                                     is IOException -> throw cause
                                     else -> throw (cause ?: e)
@@ -804,7 +806,9 @@ internal object ZipWriter {
                 fut.get()
             } catch (e: ExecutionException) {
                 abortFlag.set(true)
-                when (val cause = e.cause) {
+                var cause: Throwable? = e.cause
+                while (cause is ExecutionException && cause.cause != null) cause = cause.cause
+                when (cause) {
                     is CancelledSignalException -> return ArchiveError.Cancelled
                     is IOException -> throw cause
                     else -> throw (cause ?: e)
