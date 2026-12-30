@@ -53,6 +53,18 @@ object ArchiveEngine {
         source: ArchiveSource,
         password: CharArray? = null,
         cancellationToken: CancellationToken? = null,
+    ): ArchiveResult<ArchiveListing> = list(
+        source = source,
+        password = password,
+        cancellationToken = cancellationToken,
+        maxMemoryKb = null,
+    )
+
+    suspend fun list(
+        source: ArchiveSource,
+        password: CharArray? = null,
+        cancellationToken: CancellationToken? = null,
+        maxMemoryKb: Int?,
     ): ArchiveResult<ArchiveListing> = withContext(Dispatchers.IO) {
         if (cancellationToken?.isCancelled == true) return@withContext ArchiveResult.Failure(ArchiveError.Cancelled)
         validateSource(source)?.let { return@withContext ArchiveResult.Failure(it) }
@@ -61,14 +73,14 @@ object ArchiveEngine {
         val nameHint = nameHintFor(source)
         when (detection.format) {
             ArchiveFormat.ZIP -> ZipReader.list(source, cancellationToken)
-            ArchiveFormat.SEVEN_Z -> SevenZBackend.list(source, password, cancellationToken)
+            ArchiveFormat.SEVEN_Z -> SevenZBackend.list(source, password, cancellationToken, maxMemoryKb)
             ArchiveFormat.TAR,
             ArchiveFormat.TAR_GZ,
             ArchiveFormat.TAR_BZ2,
-            ArchiveFormat.TAR_XZ -> TarBackend.list(source, detection.format, cancellationToken)
+            ArchiveFormat.TAR_XZ -> TarBackend.list(source, detection.format, cancellationToken, maxMemoryKb)
             ArchiveFormat.GZIP,
             ArchiveFormat.BZIP2,
-            ArchiveFormat.XZ -> SingleFileBackend.list(source, detection.format, nameHint, cancellationToken)
+            ArchiveFormat.XZ -> SingleFileBackend.list(source, detection.format, nameHint, cancellationToken, maxMemoryKb)
             ArchiveFormat.RAR -> RarBackend.list(source, password, cancellationToken)
         }
     }

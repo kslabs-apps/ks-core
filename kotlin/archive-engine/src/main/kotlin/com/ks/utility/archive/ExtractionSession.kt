@@ -18,14 +18,45 @@ internal class ExtractionSession(
     private val totalEntriesHint: Int,
     private val totalExpectedBytesHint: Long,
     coroutineContext: CoroutineContext,
+    checkDiskSpace: Boolean = false,
 ) {
-    val quota = QuotaTracker(options.security, options.cancellationToken, coroutineContext)
+    val quota = QuotaTracker(
+        security = options.security,
+        cancellationToken = options.cancellationToken,
+        coroutineContext = coroutineContext,
+        diskSpaceTarget = if (checkDiskSpace) destinationReal else null,
+        expectedTotalBytes = totalExpectedBytesHint,
+    )
     val extractedFiles = mutableListOf<Path>()
     val createdDirectories = mutableListOf<Path>()
     val skippedConflicts = mutableListOf<String>()
     val skippedUnsafeEntries = mutableListOf<ArchiveWarning.SkippedUnsafeEntry>()
 
     private var entriesProcessed: Int = 0
+
+    /** Names promised to entries that a reader has prepared but not written yet ([SecurityGuards.sameFileKey]). */
+    private val promised = HashSet<String>()
+
+    fun promise(target: Path) {
+        promised += SecurityGuards.sameFileKey(target)
+    }
+
+    fun promisesKept() = promised.clear()
+
+    /** Whether [entry] would land on, or inside, a file that is promised but not on the disk yet. */
+    fun waitsForPromised(entry: ArchiveEntry): Boolean {
+        if (promised.isEmpty()) return false
+        val safe = SecurityGuards.resolveSafePath(destinationReal, entry.path, options.security) as? SecurityGuards.PathCheckResult.Safe
+        var path = safe?.targetPath
+        while (path != null && path != destinationReal) {
+            if (SecurityGuards.sameFileKey(path) in promised) return true
+            path = path.parent
+        }
+        return false
+    }
+
+    private fun freeNameBeside(target: Path): Path =
+        SecurityGuards.numberedAlternative(target, options.security.sanitizeForWindows) { SecurityGuards.sameFileKey(it) in promised }
 
     sealed interface PrepareOutcome {
         data object SkipEntry : PrepareOutcome
@@ -35,6 +66,7 @@ internal class ExtractionSession(
 
     suspend fun prepareEntry(entry: ArchiveEntry): PrepareOutcome {
         quota.checkNextEntry()?.let { return PrepareOutcome.Abort(it) }
+        quota.checkPreFlightDiskSpace()?.let { return PrepareOutcome.Abort(it) }
 
         if (entry.isSymlink || entry.isSpecialEntry) {
             val reason = if (entry.isSymlink) UnsafeEntryReason.SYMLINK else UnsafeEntryReason.SPECIAL_ENTRY
@@ -93,7 +125,7 @@ internal class ExtractionSession(
         if (Files.isDirectory(initialTarget, LinkOption.NOFOLLOW_LINKS)) {
             return when (options.conflictPolicy) {
                 ConflictPolicy.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                    SecurityGuards.numberedAlternative(initialTarget, options.security.sanitizeForWindows),
+                    freeNameBeside(initialTarget),
                 )
                 ConflictPolicy.SKIP -> {
                     skippedConflicts += entry.path
@@ -112,7 +144,7 @@ internal class ExtractionSession(
                 PrepareOutcome.SkipEntry
             }
             ConflictPolicy.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                SecurityGuards.numberedAlternative(initialTarget, options.security.sanitizeForWindows),
+                freeNameBeside(initialTarget),
             )
             ConflictPolicy.FAIL -> PrepareOutcome.Abort(ArchiveError.TargetExists(initialTarget))
             ConflictPolicy.PROMPT -> handlePromptConflict(entry, initialTarget)
@@ -135,7 +167,7 @@ internal class ExtractionSession(
                 PrepareOutcome.SkipEntry
             }
             ConflictDecision.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                SecurityGuards.numberedAlternative(existingTarget, options.security.sanitizeForWindows),
+                freeNameBeside(existingTarget),
             )
             ConflictDecision.CANCEL -> PrepareOutcome.Abort(ArchiveError.Cancelled)
         }

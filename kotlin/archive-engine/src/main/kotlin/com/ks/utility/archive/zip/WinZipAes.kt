@@ -80,6 +80,9 @@ internal object WinZipAes {
         }
     }
 
+    /** How much key stream is made at a time: one call of the cipher for 4,096 counters, not one for each 16 bytes. */
+    const val KEYSTREAM_BYTES = 64 * 1024
+
     fun readExact(input: InputStream, target: ByteArray, context: String) {
         var read = 0
         while (read < target.size) {
@@ -87,6 +90,56 @@ internal object WinZipAes {
             if (n < 0) throw EOFException("Truncated WinZip AES $context")
             read += n
         }
+    }
+}
+
+/**
+ * WinZip's AES key stream (counter mode with a little-endian counter that starts at 1, which the JDK's
+ * AES/CTR does not offer), XORed over data. The buffers are as large as the data needs, at most 64 KB, so
+ * an archive of many tiny files does not pay for them.
+ */
+internal class WinZipKeystream(aesKey: ByteArray) {
+    private val cipher: Cipher = Cipher.getInstance("AES/ECB/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES")) }
+    private val counter = ByteArray(16)
+    private var counters = ByteArray(0)
+    private var stream = ByteArray(0)
+    private var pos = 0
+    private var end = 0
+
+    /** [from] XOR the next [len] bytes of the key stream, into [to] (which may be [from] itself). */
+    fun apply(from: ByteArray, fromOff: Int, to: ByteArray, toOff: Int, len: Int) {
+        var done = 0
+        while (done < len) {
+            if (pos == end) fill(len - done)
+            val n = minOf(len - done, end - pos)
+            for (i in 0 until n) to[toOff + done + i] = (from[fromOff + done + i].toInt() xor stream[pos + i].toInt()).toByte()
+            pos += n
+            done += n
+        }
+    }
+
+    private fun fill(wanted: Int) {
+        val size = (minOf(wanted, WinZipAes.KEYSTREAM_BYTES) + 15) and 15.inv()
+        if (stream.size < size) {
+            wipe()
+            counters = ByteArray(size)
+            stream = ByteArray(size)
+        }
+        for (off in 0 until size step 16) {
+            WinZipAes.incrementLittleEndianCounter(counter)
+            System.arraycopy(counter, 0, counters, off, 16)
+        }
+        cipher.update(counters, 0, size, stream, 0)
+        pos = 0
+        end = size
+    }
+
+    /** Forgets the key stream made so far. */
+    fun wipe() {
+        counters.fill(0)
+        stream.fill(0)
+        pos = 0
+        end = 0
     }
 }
 
@@ -98,11 +151,8 @@ internal class WinZipAesInputStream(
 ) : InputStream() {
     private val ciphertextLength: Long
     private var remainingCiphertext: Long
-    private val ecbCipher: Cipher
+    private val keystream: WinZipKeystream
     private val hmac: Mac
-    private val counter = ByteArray(16)
-    private val keystream = ByteArray(16)
-    private var keystreamPos = 16
     private val single = ByteArray(1)
     private var authVerified = false
 
@@ -124,9 +174,7 @@ internal class WinZipAesInputStream(
             if (!MessageDigest.isEqual(keys.pwVerify, storedVerify)) {
                 throw ZipWrongPasswordException("WinZip AES password verifier mismatch")
             }
-            ecbCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
-                init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.aesKey, "AES"))
-            }
+            keystream = WinZipKeystream(keys.aesKey)
             hmac = Mac.getInstance("HmacSHA1").apply {
                 init(SecretKeySpec(keys.hmacKey, "HmacSHA1"))
             }
@@ -155,14 +203,7 @@ internal class WinZipAesInputStream(
         hmac.update(b, off, n)
         remainingCiphertext -= n
 
-        for (i in off until off + n) {
-            if (keystreamPos >= 16) {
-                WinZipAes.incrementLittleEndianCounter(counter)
-                ecbCipher.update(counter, 0, 16, keystream, 0)
-                keystreamPos = 0
-            }
-            b[i] = ((b[i].toInt() and 0xFF) xor (keystream[keystreamPos++].toInt() and 0xFF)).toByte()
-        }
+        keystream.apply(b, off, b, off, n)
         if (remainingCiphertext == 0L) {
             verifyAuthenticationIfNeeded()
         }
@@ -196,8 +237,7 @@ internal class WinZipAesInputStream(
     }
 
     override fun close() {
-        keystream.fill(0)
-        counter.fill(0)
+        keystream.wipe()
         upstream.close()
     }
 }
@@ -207,11 +247,8 @@ internal class WinZipAesOutputStream(
     password: CharArray,
     private val strength: WinZipAes.Strength = WinZipAes.Strength.AES_256,
 ) : FilterOutputStream(target) {
-    private val ecbCipher: Cipher
+    private val keystream: WinZipKeystream
     private val hmac: Mac
-    private val counter = ByteArray(16)
-    private val keystream = ByteArray(16)
-    private var keystreamPos = 16
     private val single = ByteArray(1)
     private var finished = false
     var ciphertextBytesWritten: Long = 0L
@@ -223,9 +260,7 @@ internal class WinZipAesOutputStream(
         val salt = WinZipAes.randomSalt(strength)
         val keys = WinZipAes.deriveKeys(password, salt, strength)
         try {
-            ecbCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
-                init(Cipher.ENCRYPT_MODE, SecretKeySpec(keys.aesKey, "AES"))
-            }
+            keystream = WinZipKeystream(keys.aesKey)
             hmac = Mac.getInstance("HmacSHA1").apply {
                 init(SecretKeySpec(keys.hmacKey, "HmacSHA1"))
             }
@@ -244,14 +279,7 @@ internal class WinZipAesOutputStream(
     override fun write(b: ByteArray, off: Int, len: Int) {
         if (len == 0) return
         val encrypted = ByteArray(len)
-        for (i in 0 until len) {
-            if (keystreamPos >= 16) {
-                WinZipAes.incrementLittleEndianCounter(counter)
-                ecbCipher.update(counter, 0, 16, keystream, 0)
-                keystreamPos = 0
-            }
-            encrypted[i] = ((b[off + i].toInt() and 0xFF) xor (keystream[keystreamPos++].toInt() and 0xFF)).toByte()
-        }
+        keystream.apply(b, off, encrypted, 0, len)
         hmac.update(encrypted, 0, len)
         out.write(encrypted, 0, len)
         ciphertextBytesWritten += len
@@ -266,8 +294,7 @@ internal class WinZipAesOutputStream(
 
     override fun close() {
         finishAuthentication()
-        keystream.fill(0)
-        counter.fill(0)
+        keystream.wipe()
         out.flush()
         // Intentionally do not close underlying archive channel stream here when wrapping a ZipWriter stream.
     }
