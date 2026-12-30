@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "ks-file-index"
 version = "0.0.0"
+dependencies = [
+ "ks-utility",
+]
+
+[[package]]
+name = "ks-utility"
+version = "0.0.0"

@@ -10,7 +10,7 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use crate::platform::VolumeInfo;
+use crate::platform::{VolumeInfo, WatchEvent};
 use crate::store::{Batch, CLOUD, DIR, HARD_LINK, HIDDEN, LINK, READ_ONLY};
 use crate::types::{DriveId, Medium};
 
@@ -389,6 +389,375 @@ mod mac {
         let v = volume_for(path).ok()?;
         Some((v.total_bytes, v.free_bytes))
     }
+
+    // ---- Real disk watching via macOS FSEvents (CoreServices + CoreFoundation) ----
+
+    use std::ffi::CStr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread::JoinHandle;
+
+    type CFAllocatorRef = *const c_void;
+    type CFArrayRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFRunLoopRef = *mut c_void;
+    type CFIndex = isize;
+    type CFTimeInterval = f64;
+    type CFStringEncoding = u32;
+    type Boolean = u8;
+    type FSEventStreamRef = *mut c_void;
+    type ConstFSEventStreamRef = *const c_void;
+    type FSEventStreamEventId = u64;
+    type FSEventStreamCreateFlags = u32;
+    type FSEventStreamEventFlags = u32;
+
+    const K_CF_STRING_ENCODING_UTF8: CFStringEncoding = 0x0800_0100;
+    const K_FS_EVENT_STREAM_EVENT_ID_SINCE_NOW: FSEventStreamEventId = 0xFFFF_FFFF_FFFF_FFFF;
+    const K_FS_EVENT_STREAM_CREATE_FLAG_NO_DEFER: FSEventStreamCreateFlags = 0x0000_0002;
+    const K_FS_EVENT_STREAM_CREATE_FLAG_FILE_EVENTS: FSEventStreamCreateFlags = 0x0000_0010;
+
+    const K_FS_EVENT_STREAM_EVENT_FLAG_MUST_SCAN_SUB_DIRS: FSEventStreamEventFlags = 0x0000_0001;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_USER_DROPPED: FSEventStreamEventFlags = 0x0000_0002;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_KERNEL_DROPPED: FSEventStreamEventFlags = 0x0000_0004;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_HISTORY_DONE: FSEventStreamEventFlags = 0x0000_0010;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ROOT_CHANGED: FSEventStreamEventFlags = 0x0000_0020;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_UNMOUNT: FSEventStreamEventFlags = 0x0000_0080;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_CREATED: FSEventStreamEventFlags = 0x0000_0100;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_REMOVED: FSEventStreamEventFlags = 0x0000_0200;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_INODE_META_MOD: FSEventStreamEventFlags = 0x0000_0400;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_RENAMED: FSEventStreamEventFlags = 0x0000_0800;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_MODIFIED: FSEventStreamEventFlags = 0x0000_1000;
+    const K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_IS_DIR: FSEventStreamEventFlags = 0x0002_0000;
+
+    const RESCAN_FLAGS: FSEventStreamEventFlags = K_FS_EVENT_STREAM_EVENT_FLAG_MUST_SCAN_SUB_DIRS
+        | K_FS_EVENT_STREAM_EVENT_FLAG_USER_DROPPED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_KERNEL_DROPPED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ROOT_CHANGED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_UNMOUNT;
+
+    const RELEVANT_ITEM_FLAGS: FSEventStreamEventFlags = K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_CREATED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_REMOVED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_INODE_META_MOD
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_RENAMED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_MODIFIED
+        | K_FS_EVENT_STREAM_EVENT_FLAG_ITEM_IS_DIR;
+
+    #[repr(C)]
+    struct CFArrayCallBacks {
+        version: CFIndex,
+        retain: *const c_void,
+        release: *const c_void,
+        copy_description: *const c_void,
+        equal: *const c_void,
+    }
+
+    #[repr(C)]
+    struct FSEventStreamContext {
+        version: CFIndex,
+        info: *mut c_void,
+        retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+        release: Option<unsafe extern "C" fn(*const c_void)>,
+        copy_description: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+    }
+
+    type FSEventStreamCallback = unsafe extern "C" fn(
+        stream_ref: ConstFSEventStreamRef,
+        client_callback_info: *mut c_void,
+        num_events: usize,
+        event_paths: *mut c_void,
+        event_flags: *const FSEventStreamEventFlags,
+        event_ids: *const FSEventStreamEventId,
+    );
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeArrayCallBacks: CFArrayCallBacks;
+        static kCFRunLoopDefaultMode: CFStringRef;
+        fn CFStringCreateWithBytes(
+            alloc: CFAllocatorRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: CFStringEncoding,
+            is_external_representation: Boolean,
+        ) -> CFStringRef;
+        fn CFArrayCreate(
+            allocator: CFAllocatorRef,
+            values: *const *const c_void,
+            num_values: CFIndex,
+            call_backs: *const CFArrayCallBacks,
+        ) -> CFArrayRef;
+        fn CFRelease(cf: *const c_void);
+        fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+        fn CFRunLoopRunInMode(
+            mode: CFStringRef,
+            seconds: CFTimeInterval,
+            return_after_source_handled: Boolean,
+        ) -> i32;
+        fn CFRunLoopStop(rl: CFRunLoopRef);
+        fn CFRunLoopWakeUp(rl: CFRunLoopRef);
+    }
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        fn FSEventStreamCreate(
+            allocator: CFAllocatorRef,
+            callback: FSEventStreamCallback,
+            context: *mut FSEventStreamContext,
+            paths_to_watch: CFArrayRef,
+            since_when: FSEventStreamEventId,
+            latency: CFTimeInterval,
+            flags: FSEventStreamCreateFlags,
+        ) -> FSEventStreamRef;
+        fn FSEventStreamScheduleWithRunLoop(
+            stream_ref: FSEventStreamRef,
+            run_loop: CFRunLoopRef,
+            run_loop_mode: CFStringRef,
+        );
+        fn FSEventStreamStart(stream_ref: FSEventStreamRef) -> Boolean;
+        fn FSEventStreamStop(stream_ref: FSEventStreamRef);
+        fn FSEventStreamInvalidate(stream_ref: FSEventStreamRef);
+        fn FSEventStreamRelease(stream_ref: FSEventStreamRef);
+    }
+
+    struct CallbackCtx {
+        on_event: Box<dyn Fn(WatchEvent) + Send + 'static>,
+    }
+
+    unsafe extern "C" fn fsevents_callback(
+        _stream_ref: ConstFSEventStreamRef,
+        client_callback_info: *mut c_void,
+        num_events: usize,
+        event_paths: *mut c_void,
+        event_flags: *const FSEventStreamEventFlags,
+        _event_ids: *const FSEventStreamEventId,
+    ) {
+        if client_callback_info.is_null() || event_paths.is_null() || event_flags.is_null() || num_events == 0 {
+            return;
+        }
+        // SAFETY: `client_callback_info` stays valid until after `FSEventStreamInvalidate` and
+        // `FSEventStreamRelease`. `event_paths` is `char**` (UseCFTypes not set) and `event_flags`
+        // has `num_events` elements for the duration of the callback.
+        let ctx = unsafe { &*(client_callback_info as *const CallbackCtx) };
+        let paths_ptr = event_paths as *const *const c_char;
+        let mut rescan = false;
+        let mut paths = Vec::new();
+        for i in 0..num_events {
+            let flags = unsafe { *event_flags.add(i) };
+            if flags & K_FS_EVENT_STREAM_EVENT_FLAG_HISTORY_DONE != 0 {
+                continue;
+            }
+            if flags & RESCAN_FLAGS != 0 {
+                rescan = true;
+                continue;
+            }
+            if flags & RELEVANT_ITEM_FLAGS == 0 && flags != 0 {
+                continue;
+            }
+            let cstr_ptr = unsafe { *paths_ptr.add(i) };
+            if cstr_ptr.is_null() {
+                continue;
+            }
+            let bytes = unsafe { CStr::from_ptr(cstr_ptr).to_bytes() };
+            if !bytes.is_empty() {
+                paths.push(PathBuf::from(OsStr::from_bytes(bytes)));
+            }
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if rescan {
+                (ctx.on_event)(WatchEvent::Rescan);
+            } else if !paths.is_empty() {
+                (ctx.on_event)(WatchEvent::Paths(paths));
+            }
+        }));
+    }
+
+    struct WatcherShared {
+        stopped: AtomicBool,
+        state: Mutex<(bool, Option<usize>)>, // (started, run_loop_ptr)
+        cv: Condvar,
+    }
+
+    /// Real macOS FSEvents watcher. Dropping stops the stream, wakes the run loop,
+    /// joins the watcher thread, and releases all CoreFoundation/FSEvents handles.
+    pub(crate) struct DriveWatcher {
+        shared: Arc<WatcherShared>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl DriveWatcher {
+        pub fn start(roots: &[PathBuf], on_event: impl Fn(WatchEvent) + Send + 'static) -> Option<Self> {
+            if roots.is_empty() {
+                return None;
+            }
+            let owned_roots: Vec<PathBuf> = roots.to_vec();
+            let shared = Arc::new(WatcherShared {
+                stopped: AtomicBool::new(false),
+                state: Mutex::new((false, None)),
+                cv: Condvar::new(),
+            });
+            let shared_bg = Arc::clone(&shared);
+            let cb_box: Box<dyn Fn(WatchEvent) + Send + 'static> = Box::new(on_event);
+
+            let thread = std::thread::Builder::new()
+                .name("ksfi-watch".into())
+                .spawn(move || {
+                    let mark_started = |rl: Option<usize>| {
+                        let mut g = shared_bg.state.lock().unwrap_or_else(|e| e.into_inner());
+                        *g = (true, rl);
+                        shared_bg.cv.notify_all();
+                    };
+
+                    let mut cf_strings: Vec<CFStringRef> = Vec::with_capacity(owned_roots.len());
+                    for root in &owned_roots {
+                        let bytes = root.as_os_str().as_bytes();
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        // SAFETY: bytes is a valid slice for the call.
+                        let s = unsafe {
+                            CFStringCreateWithBytes(
+                                std::ptr::null(),
+                                bytes.as_ptr(),
+                                bytes.len() as CFIndex,
+                                K_CF_STRING_ENCODING_UTF8,
+                                0,
+                            )
+                        };
+                        if !s.is_null() {
+                            cf_strings.push(s);
+                        }
+                    }
+                    if cf_strings.is_empty() {
+                        mark_started(None);
+                        return;
+                    }
+
+                    // SAFETY: cf_strings holds valid CFStringRef pointers; kCFTypeArrayCallBacks retains them.
+                    let cf_array = unsafe {
+                        CFArrayCreate(
+                            std::ptr::null(),
+                            cf_strings.as_ptr(),
+                            cf_strings.len() as CFIndex,
+                            std::ptr::addr_of!(kCFTypeArrayCallBacks),
+                        )
+                    };
+                    for s in cf_strings {
+                        // SAFETY: retained by cf_array (or unused if array creation failed).
+                        unsafe { CFRelease(s) };
+                    }
+                    if cf_array.is_null() {
+                        mark_started(None);
+                        return;
+                    }
+
+                    let ctx_ptr = Box::into_raw(Box::new(CallbackCtx { on_event: cb_box }));
+                    let mut stream_ctx = FSEventStreamContext {
+                        version: 0,
+                        info: ctx_ptr.cast::<c_void>(),
+                        retain: None,
+                        release: None,
+                        copy_description: None,
+                    };
+                    // SAFETY: stream_ctx and cf_array are valid; callback context outlives stream.
+                    let stream = unsafe {
+                        FSEventStreamCreate(
+                            std::ptr::null(),
+                            fsevents_callback,
+                            &mut stream_ctx,
+                            cf_array,
+                            K_FS_EVENT_STREAM_EVENT_ID_SINCE_NOW,
+                            0.05,
+                            K_FS_EVENT_STREAM_CREATE_FLAG_NO_DEFER | K_FS_EVENT_STREAM_CREATE_FLAG_FILE_EVENTS,
+                        )
+                    };
+                    // SAFETY: FSEventStreamCreate retains cf_array internally.
+                    unsafe { CFRelease(cf_array) };
+
+                    if stream.is_null() {
+                        // SAFETY: stream was not created, safe to reclaim ctx_ptr.
+                        drop(unsafe { Box::from_raw(ctx_ptr) });
+                        mark_started(None);
+                        return;
+                    }
+
+                    // SAFETY: current thread's run loop is valid while this thread runs.
+                    let run_loop = unsafe { CFRunLoopGetCurrent() };
+                    // SAFETY: stream and run_loop are valid on this thread.
+                    unsafe {
+                        FSEventStreamScheduleWithRunLoop(stream, run_loop, kCFRunLoopDefaultMode);
+                    }
+                    let ok = unsafe { FSEventStreamStart(stream) };
+                    if ok == 0 {
+                        unsafe {
+                            FSEventStreamInvalidate(stream);
+                            FSEventStreamRelease(stream);
+                            drop(Box::from_raw(ctx_ptr));
+                        }
+                        mark_started(None);
+                        return;
+                    }
+
+                    mark_started(Some(run_loop as usize));
+                    while !shared_bg.stopped.load(Ordering::Acquire) {
+                        // Short timeout eliminates any CFRunLoopStop-before-Run race while staying idle.
+                        unsafe {
+                            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, 0);
+                        }
+                    }
+
+                    // Clear run loop pointer before thread exits so Drop cannot touch a stale CFRunLoopRef.
+                    {
+                        let mut g = shared_bg.state.lock().unwrap_or_else(|e| e.into_inner());
+                        g.1 = None;
+                    }
+                    // SAFETY: stop, invalidate, and release stream strictly before freeing ctx_ptr.
+                    unsafe {
+                        FSEventStreamStop(stream);
+                        FSEventStreamInvalidate(stream);
+                        FSEventStreamRelease(stream);
+                        drop(Box::from_raw(ctx_ptr));
+                    }
+                })
+                .ok()?;
+
+            // Wait until the FSEvents stream has been started (or failed to start).
+            let mut g = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            while !g.0 {
+                g = shared.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+            let active = g.1.is_some();
+            drop(g);
+
+            if !active {
+                let _ = thread.join();
+                return None;
+            }
+            Some(Self { shared, thread: Some(thread) })
+        }
+    }
+
+    impl Drop for DriveWatcher {
+        fn drop(&mut self) {
+            self.shared.stopped.store(true, Ordering::Release);
+            let mut g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            while !g.0 {
+                g = self.shared.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+            if let Some(addr) = g.1 {
+                let rl_ptr = addr as CFRunLoopRef;
+                // SAFETY: The watcher thread clears `g.1` while holding `shared.state` before exiting,
+                // so `rl_ptr` is guaranteed live for the duration of these thread-safe calls.
+                unsafe {
+                    CFRunLoopStop(rl_ptr);
+                    CFRunLoopWakeUp(rl_ptr);
+                }
+            }
+            drop(g);
+            if let Some(th) = self.thread.take() {
+                let _ = th.join();
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -464,12 +833,20 @@ mod generic {
     pub fn disk_free(_path: &Path) -> Option<(u64, u64)> {
         None
     }
+
+    pub(crate) struct DriveWatcher;
+
+    impl DriveWatcher {
+        pub fn start(_roots: &[PathBuf], _on_event: impl Fn(WatchEvent) + Send + 'static) -> Option<Self> {
+            None
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{list_folder, list_volumes, volume_for};
+pub(crate) use mac::{DriveWatcher, list_folder, list_volumes, volume_for};
 #[cfg(not(target_os = "macos"))]
-pub(crate) use generic::{list_folder, list_volumes, volume_for};
+pub(crate) use generic::{DriveWatcher, list_folder, list_volumes, volume_for};
 
 /// Acquires an exclusive non-blocking advisory lock on `.lock` inside `data_dir`.
 pub(crate) fn lock_data_dir(data_dir: &Path) -> io::Result<File> {

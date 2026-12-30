@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::platform::{DriveWatcher, WatchEvent};
 use crate::types::{Changes, DriveId, FolderId};
 
 #[derive(Default)]
@@ -128,31 +129,76 @@ impl ChangeLog {
     }
 }
 
-/// Active watch registrations per drive. Dropping an entry releases all handles for that drive.
+struct WatchEntry {
+    roots: Vec<PathBuf>,
+    watcher: Option<DriveWatcher>,
+}
+
+/// Active real OS watch registrations per drive (`FSEvents` on macOS, `ReadDirectoryChangesW` on Windows).
+/// Dropping an entry stops its thread and releases all OS handles for that drive immediately,
+/// always outside the mutex so teardown can never deadlock.
 #[derive(Default)]
 pub(crate) struct WatchTable {
-    watched: Mutex<HashMap<DriveId, Vec<PathBuf>>>,
+    watched: Mutex<HashMap<DriveId, WatchEntry>>,
 }
 
 impl WatchTable {
-    pub fn watch(&self, drive: DriveId, roots: Vec<PathBuf>) {
-        let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-        g.insert(drive, roots);
+    /// Registers or updates watching for `drive`. Skips restarting if `roots` is unchanged and active.
+    pub fn watch_with(
+        &self,
+        drive: DriveId,
+        roots: Vec<PathBuf>,
+        on_event: impl Fn(WatchEvent) + Send + 'static,
+    ) {
+        if roots.is_empty() {
+            self.release(drive);
+            return;
+        }
+        let old = {
+            let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cur) = g.get(&drive)
+                && cur.roots == roots
+                && cur.watcher.is_some()
+            {
+                return;
+            }
+            g.remove(&drive)
+        };
+        // Join/stop the previous watcher outside the lock.
+        drop(old);
+        let watcher = DriveWatcher::start(&roots, on_event);
+        let replaced = {
+            let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+            g.insert(drive, WatchEntry { roots, watcher })
+        };
+        drop(replaced);
     }
 
     pub fn release(&self, drive: DriveId) {
-        let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-        g.remove(&drive);
+        let removed = {
+            let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+            g.remove(&drive)
+        };
+        drop(removed);
     }
 
     #[allow(dead_code)]
     pub fn is_watched(&self, drive: DriveId) -> bool {
         let g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-        g.contains_key(&drive)
+        g.get(&drive).is_some_and(|e| e.watcher.is_some())
     }
 
     pub fn clear(&self) {
-        let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-        g.clear();
+        let drained: Vec<_> = {
+            let mut g = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+            g.drain().collect()
+        };
+        drop(drained);
+    }
+}
+
+impl Drop for WatchTable {
+    fn drop(&mut self) {
+        self.clear();
     }
 }

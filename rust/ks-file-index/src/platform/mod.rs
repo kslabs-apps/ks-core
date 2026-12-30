@@ -23,15 +23,23 @@ pub(crate) struct VolumeInfo {
     pub locked: bool,
 }
 
+#[derive(Debug)]
+pub(crate) enum WatchEvent {
+    /// Specific file or folder paths reported as created, removed, renamed, or changed.
+    Paths(Vec<PathBuf>),
+    /// Coalesced, overflow, root-changed, or unmount event: compare/rescan the watched roots.
+    Rescan,
+}
+
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(unix)]
-pub(crate) use unix::{list_folder, list_volumes, lock_data_dir, volume_for};
+pub(crate) use unix::{DriveWatcher, list_folder, list_volumes, lock_data_dir, volume_for};
 #[cfg(windows)]
-pub(crate) use windows::{list_folder, list_volumes, lock_data_dir, volume_for};
+pub(crate) use windows::{DriveWatcher, list_folder, list_volumes, lock_data_dir, volume_for};
 
 /// Ensures a folder's path is valid on disk and returns whether it exists.
 #[allow(dead_code)]

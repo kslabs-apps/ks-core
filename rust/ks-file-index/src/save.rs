@@ -393,76 +393,11 @@ fn skip_span(block: &[u8], at: usize) -> Option<usize> {
     i.checked_add(len)
 }
 
-/// Self-contained FIPS 180-4 SHA-256 (zero external dependencies).
+/// SHA-256 via `ks-utility` (uses hardware acceleration once `feat/java25-checksum` merges).
 pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-
-    let process = |h: &mut [u32; 8], block: &[u8]| {
-        let mut w = [0u32; 64];
-        for (i, &chunk) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(chunk);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        for (dst, val) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *dst = dst.wrapping_add(val);
-        }
-    };
-
-    let (blocks, rem) = data.as_chunks::<64>();
-    for block in blocks {
-        process(&mut h, block);
-    }
-    let mut tail = [0u8; 128];
-    tail[..rem.len()].copy_from_slice(rem);
-    tail[rem.len()] = 0x80;
-    let total_bits = (data.len() as u64).wrapping_mul(8);
-    if rem.len() < 56 {
-        tail[56..64].copy_from_slice(&total_bits.to_be_bytes());
-        process(&mut h, &tail[..64]);
-    } else {
-        tail[120..128].copy_from_slice(&total_bits.to_be_bytes());
-        process(&mut h, &tail[..64]);
-        process(&mut h, &tail[64..128]);
-    }
-
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
+    let mut h = ks_utility::sha256::Sha256::new();
+    h.update(data);
+    h.finish()
 }
 
 #[cfg(test)]
@@ -537,5 +472,88 @@ mod tests {
         assert!(load_all(&dir).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "synthetic 65 MB index load benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_load_65mb_index() {
+        use std::time::Instant;
+
+        let mut store = Store::default();
+        let root = store.add_root(b"C:\\");
+        let top_dirs = 200u32;
+        let files_per_dir = 5_500u32; // 1,100,000 synthetic files (~65 MB encoded)
+        let mut b = Batch::default();
+        for d in 0..top_dirs {
+            let s = b.names.len();
+            b.names.extend_from_slice(format!("Project_{d:03}").as_bytes());
+            b.push(s, 0, 1_700_000_000, 1_700_000_000, DIR);
+        }
+        let mut subs = Vec::new();
+        store.apply(root, &b, 1, &mut subs);
+        let dir_slots: Vec<u32> = subs.iter().map(|s| s.slot).collect();
+        let exts = ["mp4", "jpg", "pdf", "apk", "zip", "rs", "txt", "mkv", "png", "docx"];
+        for (di, slot) in dir_slots.into_iter().enumerate() {
+            b.clear();
+            for fi in 0..files_per_dir {
+                let ext = exts[(di + fi as usize) % exts.len()];
+                let name = match fi % 1000 {
+                    0 => format!("wedding_2019_clip_{di}_{fi}.{ext}"),
+                    1 => format!("budget_report_2026_{di}_{fi}.{ext}"),
+                    2 => format!("karya_release_installer_{di}_{fi}.{ext}"),
+                    _ => format!("document_archive_item_{di:03}_{fi:05}.{ext}"),
+                };
+                let sz = if fi % 500 == 0 { 2_500_000_000 } else { u64::from((fi % 50_000) * 1024 + 512) };
+                let s = b.names.len();
+                b.names.extend_from_slice(name.as_bytes());
+                b.push(s, sz, 1_700_000_000 + fi, 1_700_000_000, 0);
+            }
+            subs.clear();
+            store.apply(slot, &b, 1, &mut subs);
+        }
+        store.shrink();
+
+        let snap = SavedDrive {
+            id: DriveId(99),
+            label: "Bench".into(),
+            last_mount: PathBuf::from("C:\\"),
+            file_system: "ntfs".into(),
+            total_bytes: 2_000_000_000_000,
+            medium: Medium::Ssd,
+            removable: false,
+            network: false,
+            scanned: 1_700_000_000,
+            roots: vec![PathBuf::from("C:\\")],
+            store,
+        };
+
+        let mut buf = Vec::new();
+        encode_drive(&mut buf, &snap);
+        let digest = sha256(&buf);
+        buf.extend_from_slice(&digest);
+        let size_mb = buf.len() as f64 / (1024.0 * 1024.0);
+
+        // Warmup
+        assert!(decode_drive(&buf).is_some());
+
+        let body = &buf[..buf.len() - 32];
+        let mut sha_ms = Vec::with_capacity(5);
+        let mut load_ms = Vec::with_capacity(5);
+        for _ in 0..5 {
+            let t0 = Instant::now();
+            assert_eq!(sha256(body), digest);
+            sha_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+            let t1 = Instant::now();
+            let loaded = decode_drive(&buf).expect("valid saved drive");
+            load_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(loaded.id, DriveId(99));
+        }
+        sha_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        load_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "BENCH 65MB ({size_mb:.2} MB, 1.1M entries): sha256={sha_ms:.2?} med={:.2} ms | decode_drive={load_ms:.2?} med={:.2} ms",
+            sha_ms[2], load_ms[2]
+        );
     }
 }

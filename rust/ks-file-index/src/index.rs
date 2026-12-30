@@ -1,6 +1,6 @@
 //! Full implementation of [`FileIndex`], [`Searcher`], and [`ScanHandle`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::name;
-use crate::platform::{self, VolumeInfo};
+use crate::platform::{self, VolumeInfo, WatchEvent};
 use crate::save::{self, SavedDrive};
 use crate::scan::{self, ScanState, WorkItem, WorkQueue};
 use crate::search::{self, SearchDrive};
@@ -111,6 +111,7 @@ struct State {
 
 struct Inner {
     data_dir: PathBuf,
+    canon_data_dir: PathBuf,
     _lock: Mutex<Option<File>>,
     state: RwLock<State>,
     changes: ChangeLog,
@@ -124,13 +125,163 @@ impl Inner {
         self.ticket_gen.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
     }
 
-    fn sync_volumes(&self) -> DriveEvents {
+    fn start_watch(self: &Arc<Self>, drive: DriveId, roots: Vec<PathBuf>) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        self.watches.watch_with(drive, roots, move |ev| {
+            if let Some(inner) = weak.upgrade() {
+                inner.handle_watch_event(drive, ev);
+            }
+        });
+    }
+
+    fn handle_watch_event(&self, drive: DriveId, ev: WatchEvent) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let paths = match ev {
+            WatchEvent::Rescan => {
+                let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
+                if let Some(rec) = g.drives.get_mut(&drive)
+                    && !rec.released
+                {
+                    rec.needs_compare = true;
+                    rec.dirty = true;
+                }
+                drop(g);
+                self.changes.mark_drive(drive);
+                return;
+            }
+            WatchEvent::Paths(p) => p,
+        };
+
+        // Ignore changes inside our own data folder to prevent self-feedback loops.
+        let filtered: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|p| !p.starts_with(&self.data_dir) && !p.starts_with(&self.canon_data_dir))
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+
+        // Resolve affected folder slots under a brief read lock, never doing disk I/O while locked.
+        let mut queue: VecDeque<(u32, u32, PathBuf)> = VecDeque::new();
+        let mut seen: HashSet<u32> = HashSet::new();
+        {
+            let g = self.state.read().unwrap_or_else(|e| e.into_inner());
+            let Some(rec) = g.drives.get(&drive) else { return };
+            if rec.released || rec.mount.is_none() {
+                return;
+            }
+            let loose = cfg!(windows);
+            for path in &filtered {
+                for candidate in [Some(path.as_path()), path.parent()].into_iter().flatten() {
+                    if let Some((slot, stamp, fpath)) = resolve_deepest_folder(&rec.store, candidate, loose)
+                        && seen.insert(slot)
+                    {
+                        queue.push_back((slot, stamp, fpath));
+                    }
+                }
+            }
+        }
+        if queue.is_empty() {
+            return;
+        }
+
+        const MAX_FOLDERS_PER_EVENT: usize = 256;
+        let mut processed = 0usize;
+        let mut batch = Batch::default();
+        let mut subs = Vec::new();
+        let mut changed_folders: Vec<FolderId> = Vec::new();
+        let mut overflow = false;
+
+        while let Some((slot, stamp, fpath)) = queue.pop_front() {
+            if self.closed.load(Ordering::Acquire) {
+                return;
+            }
+            if processed >= MAX_FOLDERS_PER_EVENT {
+                overflow = true;
+                break;
+            }
+            processed += 1;
+            match platform::list_folder(&fpath, &mut batch) {
+                Ok(()) => {
+                    let ticket = self.next_ticket();
+                    let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
+                    let Some(rec) = g.drives.get_mut(&drive) else { return };
+                    if rec.released || !rec.store.alive(slot, stamp) {
+                        continue;
+                    }
+                    subs.clear();
+                    if let Some(changed) = rec.store.apply(slot, &batch, ticket, &mut subs)
+                        && changed
+                    {
+                        rec.dir_area_dirty = true;
+                        rec.dirty = true;
+                        changed_folders.push(FolderId { drive, slot, stamp });
+                        for sub in &subs {
+                            let entry = rec.store.dirs[sub.slot as usize].entry;
+                            let unread = rec.store.flags[entry as usize] & READ == 0;
+                            if (sub.new || unread) && seen.insert(sub.slot) {
+                                let sub_name = name::from_bytes(batch.name(&batch.items[sub.item as usize]));
+                                queue.push_back((sub.slot, sub.stamp, fpath.join(sub_name)));
+                            }
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    // Folder vanished between event and read: ensure its parent is refreshed.
+                    let g = self.state.read().unwrap_or_else(|e| e.into_inner());
+                    let Some(rec) = g.drives.get(&drive) else { return };
+                    if rec.store.alive(slot, stamp) {
+                        let parent_slot = rec.store.parent_of(slot);
+                        if parent_slot != NONE && seen.insert(parent_slot) {
+                            let pstamp = rec.store.dirs[parent_slot as usize].stamp;
+                            let ppath = search::folder_path(&rec.store, parent_slot);
+                            queue.push_back((parent_slot, pstamp, ppath));
+                        }
+                    }
+                    drop(g);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
+                    if let Some(rec) = g.drives.get_mut(&drive)
+                        && rec.store.alive(slot, stamp)
+                        && rec.store.set_denied(slot)
+                    {
+                        rec.dirty = true;
+                        changed_folders.push(FolderId { drive, slot, stamp });
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+
+        if overflow {
+            let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(rec) = g.drives.get_mut(&drive) {
+                rec.needs_compare = true;
+                rec.dirty = true;
+            }
+            drop(g);
+            self.changes.mark_drive(drive);
+        }
+        for fid in changed_folders {
+            self.changes.mark_folder(fid);
+        }
+    }
+
+    fn sync_volumes(self: &Arc<Self>) -> DriveEvents {
         let vols = platform::list_volumes();
         let mut by_id: HashMap<DriveId, VolumeInfo> = HashMap::new();
         for v in vols {
             by_id.insert(v.id, v);
         }
         let mut events = DriveEvents::default();
+        let mut to_watch: Vec<(DriveId, Vec<PathBuf>)> = Vec::new();
+        let mut to_release: Vec<DriveId> = Vec::new();
         let mut g = self.state.write().unwrap_or_else(|e| e.into_inner());
         for (id, rec) in g.drives.iter_mut() {
             if let Some(v) = by_id.remove(id) {
@@ -148,7 +299,7 @@ impl Inner {
                     events.connected.push(*id);
                     if !rec.roots.is_empty() && !rec.released {
                         rec.needs_compare = true;
-                        self.watches.watch(*id, rec.roots.clone());
+                        to_watch.push((*id, rec.roots.clone()));
                     }
                     self.changes.mark_drive(*id);
                 }
@@ -159,7 +310,7 @@ impl Inner {
                     sc.cancel.store(true, Ordering::Release);
                     sc.finish(true);
                 }
-                self.watches.release(*id);
+                to_release.push(*id);
                 rec.dirty = true;
                 events.disconnected.push(*id);
                 self.changes.mark_drive(*id);
@@ -195,8 +346,44 @@ impl Inner {
             );
             self.changes.mark_drive(id);
         }
+        drop(g);
+        // Always start/stop watchers outside the state lock to prevent lock-order deadlocks.
+        for id in to_release {
+            self.watches.release(id);
+        }
+        for (id, roots) in to_watch {
+            self.start_watch(id, roots);
+        }
         events
     }
+}
+
+/// Resolves the deepest folder in `store` matching `path` (or an ancestor of `path`).
+fn resolve_deepest_folder(store: &Store, path: &Path, loose: bool) -> Option<(u32, u32, PathBuf)> {
+    for &root_slot in &store.roots {
+        let entry = store.dirs[root_slot as usize].entry;
+        let root_path = PathBuf::from(name::from_bytes(store.raw_name(entry)));
+        let Ok(rel) = path.strip_prefix(&root_path) else {
+            continue;
+        };
+        let mut cur = root_slot;
+        let mut cur_path = root_path;
+        for comp in rel.components() {
+            let bytes = name::to_bytes(comp.as_os_str());
+            match store.sub_folder(cur, &bytes, loose) {
+                Some(next) => {
+                    cur = next;
+                    cur_path.push(comp.as_os_str());
+                }
+                None => break,
+            }
+        }
+        let stamp = store.dirs[cur as usize].stamp;
+        if stamp != 0 {
+            return Some((cur, stamp, cur_path));
+        }
+    }
+    None
 }
 
 /// All lists of one app. Cloning gives a second handle to the same index.
@@ -244,8 +431,10 @@ impl FileIndex {
             drives.insert(rec.id, rec);
         }
 
+        let canon_data_dir = std::fs::canonicalize(data_folder).unwrap_or_else(|_| data_folder.to_path_buf());
         let inner = Arc::new(Inner {
             data_dir: data_folder.to_path_buf(),
+            canon_data_dir,
             _lock: Mutex::new(Some(lock)),
             state: RwLock::new(State { drives }),
             changes: ChangeLog::default(),
@@ -324,11 +513,14 @@ impl FileIndex {
         } else {
             rec.needs_compare = true;
         }
-        if !rec.released {
-            self.inner.watches.watch(vol.id, rec.roots.clone());
+        let watch_roots = (!rec.released).then(|| rec.roots.clone());
+        let id = vol.id;
+        drop(g);
+        if let Some(roots) = watch_roots {
+            self.inner.start_watch(id, roots);
         }
-        self.inner.changes.mark_drive(vol.id);
-        Ok(vol.id)
+        self.inner.changes.mark_drive(id);
+        Ok(id)
     }
 
     pub fn remove_root(&self, path: &Path) -> Result<()> {
@@ -337,6 +529,7 @@ impl FileIndex {
         }
         let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let mut g = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+        let mut removed_info = None;
         for rec in g.drives.values_mut() {
             if let Some(pos) = rec.roots.iter().position(|r| r == path || r == &canon) {
                 let removed = rec.roots.remove(pos);
@@ -345,10 +538,19 @@ impl FileIndex {
                 }
                 rec.dir_area_dirty = true;
                 rec.dirty = true;
-                self.inner.watches.watch(rec.id, rec.roots.clone());
-                self.inner.changes.mark_drive(rec.id);
-                return Ok(());
+                removed_info = Some((rec.id, rec.roots.clone(), rec.released));
+                break;
             }
+        }
+        drop(g);
+        if let Some((id, roots, released)) = removed_info {
+            if released || roots.is_empty() {
+                self.inner.watches.release(id);
+            } else {
+                self.inner.start_watch(id, roots);
+            }
+            self.inner.changes.mark_drive(id);
+            return Ok(());
         }
         Err(Error::NotFound)
     }
@@ -673,12 +875,19 @@ impl FileIndex {
     }
 
     pub fn resume_drive(&self, drive: DriveId) -> Result<()> {
-        let mut g = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
-        let rec = g.drives.get_mut(&drive).ok_or(Error::NotFound)?;
-        rec.released = false;
-        if rec.mount.is_some() && !rec.roots.is_empty() {
-            rec.needs_compare = true;
-            self.inner.watches.watch(drive, rec.roots.clone());
+        let watch_roots = {
+            let mut g = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
+            let rec = g.drives.get_mut(&drive).ok_or(Error::NotFound)?;
+            rec.released = false;
+            if rec.mount.is_some() && !rec.roots.is_empty() {
+                rec.needs_compare = true;
+                Some(rec.roots.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(roots) = watch_roots {
+            self.inner.start_watch(drive, roots);
         }
         self.inner.changes.mark_drive(drive);
         Ok(())

@@ -1,6 +1,6 @@
 //! `ks-file-index`: names, places, sizes and dates of all files of a drive, in memory, searched in milliseconds.
 //!
-//! No window, no network, no log of names, no dependency. It never opens a file, never writes on a drive it lists
+//! No window, no network, no log of names, no third-party dependency (reuses `ks-utility` for SHA-256). It never opens a file, never writes on a drive it lists
 //! (only into its own data folder), never follows a link and never makes a cloud service download anything.
 //!
 //! # In short

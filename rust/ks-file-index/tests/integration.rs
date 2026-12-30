@@ -91,3 +91,84 @@ fn end_to_end_scan_search_persist_and_release() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn real_disk_watch_notices_new_renamed_and_deleted_files() {
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let home = std::env::var("HOME").unwrap();
+    let base = PathBuf::from(home).join(format!("aiDevTest/ksfi-watch-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let _cleanup = Cleanup(base.clone());
+    let data = base.join("data");
+    let tree = base.join("tree");
+    fs::create_dir_all(tree.join("sub")).unwrap();
+    fs::write(tree.join("seed.txt"), b"seed").unwrap();
+
+    let idx = FileIndex::open(&data).unwrap();
+    let drive = idx.add_root(&tree).unwrap();
+    idx.scan(drive, Pace::Fast).unwrap().wait().unwrap();
+    let searcher = idx.searcher();
+
+    let wait_until = |pred: &dyn Fn() -> bool, what: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut rev = idx.changes(0).revision;
+        while std::time::Instant::now() < deadline {
+            if pred() {
+                return;
+            }
+            let ch = idx.wait_changes(rev, Duration::from_millis(200));
+            rev = ch.revision;
+        }
+        assert!(pred(), "timed out waiting for {what}");
+    };
+
+    // 1. New file created on real disk (inside a subdirectory)
+    let created = tree.join("sub/fresh_watch_item.txt");
+    fs::write(&created, b"hello watch").unwrap();
+    wait_until(
+        &|| searcher.search("fresh_watch_item", &Filter::default(), 10).unwrap().total == 1,
+        "new file",
+    );
+
+    // 2. Rename file on real disk (old name disappears, new name appears)
+    let renamed = tree.join("sub/renamed_watch_item.txt");
+    fs::rename(&created, &renamed).unwrap();
+    wait_until(
+        &|| {
+            searcher.search("fresh_watch_item", &Filter::default(), 10).unwrap().total == 0
+                && searcher.search("renamed_watch_item", &Filter::default(), 10).unwrap().total == 1
+        },
+        "renamed file",
+    );
+
+    // 3. Delete file on real disk
+    fs::remove_file(&renamed).unwrap();
+    wait_until(
+        &|| searcher.search("renamed_watch_item", &Filter::default(), 10).unwrap().total == 0,
+        "deleted file",
+    );
+
+    // 4. New nested folder + file inside it created together
+    fs::create_dir_all(tree.join("nested/deep")).unwrap();
+    fs::write(tree.join("nested/deep/buried_watch_file.md"), b"nested").unwrap();
+    wait_until(
+        &|| searcher.search("buried_watch_file", &Filter::default(), 10).unwrap().total == 1,
+        "new nested folder and file",
+    );
+
+    // 5. Release drive stops watching cleanly (new file is NOT picked up while released)
+    idx.release_drive(drive).unwrap();
+    let released_file = tree.join("while_released.txt");
+    fs::write(&released_file, b"ignored").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(searcher.search("while_released", &Filter::default(), 10).unwrap().total, 0);
+
+    idx.close().unwrap();
+}
