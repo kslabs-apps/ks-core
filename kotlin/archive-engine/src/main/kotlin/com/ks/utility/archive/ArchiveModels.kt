@@ -166,6 +166,23 @@ fun interface RatioWarningHandler {
     ): Boolean
 }
 
+/** Provides available free disk bytes at the extraction destination path. */
+fun interface FreeSpaceProvider {
+    fun availableBytes(destination: Path): Long
+}
+
+/**
+ * Callback invoked when an extraction requires more disk space than reported free.
+ * Return true to continue anyway, or false to abort with [ArchiveError.InsufficientDiskSpace].
+ */
+fun interface InsufficientSpaceHandler {
+    suspend fun shouldContinue(
+        requiredBytes: Long,
+        availableBytes: Long,
+        entryPath: String?,
+    ): Boolean
+}
+
 /** Cooperative cancellation token usable from both coroutine and non-coroutine callers. */
 class CancellationToken {
     private val cancelled = AtomicBoolean(false)
@@ -221,9 +238,12 @@ data class SecurityOptions(
     val symlinkPolicy: SymlinkPolicy = SymlinkPolicy.SKIP_AND_REPORT,
     val sanitizeForWindows: Boolean = SecurityGuards.isWindowsHost(),
     val ratioWarningHandler: RatioWarningHandler? = null,
+    val freeSpaceProvider: FreeSpaceProvider? = null,
+    val insufficientSpaceHandler: InsufficientSpaceHandler? = null,
 ) {
     companion object {
-        const val DEFAULT_MAX_TOTAL_BYTES: Long = 20L * 1024 * 1024 * 1024
+        /** No fixed total-byte wall by default; extraction checks free disk space instead. */
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = Long.MAX_VALUE
         const val DEFAULT_MAX_ENTRIES: Int = 1_000_000
         const val DEFAULT_MAX_COMPRESSION_RATIO: Double = 100.0
         const val DEFAULT_MIN_BYTES_FOR_RATIO_WARNING: Long = 10L * 1024 * 1024
@@ -415,6 +435,12 @@ sealed interface ArchiveError {
     data class QuotaExceeded(
         val bytesWritten: Long,
         val limitBytes: Long,
+        val entryPath: String? = null,
+    ) : ArchiveError
+
+    data class InsufficientDiskSpace(
+        val requiredBytes: Long,
+        val availableBytes: Long,
         val entryPath: String? = null,
     ) : ArchiveError
 

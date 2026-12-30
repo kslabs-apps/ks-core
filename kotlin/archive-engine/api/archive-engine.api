@@ -146,6 +146,22 @@ public final class com/ks/utility/archive/ArchiveError$EntryLimitExceeded : com/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/ks/utility/archive/ArchiveError$InsufficientDiskSpace : com/ks/utility/archive/ArchiveError {
+	public fun <init> (JJLjava/lang/String;)V
+	public synthetic fun <init> (JJLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (JJLjava/lang/String;)Lcom/ks/utility/archive/ArchiveError$InsufficientDiskSpace;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/ArchiveError$InsufficientDiskSpace;JJLjava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/archive/ArchiveError$InsufficientDiskSpace;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAvailableBytes ()J
+	public final fun getEntryPath ()Ljava/lang/String;
+	public final fun getRequiredBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/ks/utility/archive/ArchiveError$IoError : com/ks/utility/archive/ArchiveError {
 	public fun <init> (Ljava/lang/String;Ljava/nio/file/Path;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/nio/file/Path;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -692,6 +708,14 @@ public final class com/ks/utility/archive/FormatCapability {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class com/ks/utility/archive/FreeSpaceProvider {
+	public abstract fun availableBytes (Ljava/nio/file/Path;)J
+}
+
+public abstract interface class com/ks/utility/archive/InsufficientSpaceHandler {
+	public abstract fun shouldContinue (JJLjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class com/ks/utility/archive/ProgressListener {
 	public abstract fun onProgress (Lcom/ks/utility/archive/ExtractProgress;)V
 }
@@ -716,10 +740,12 @@ public final class com/ks/utility/archive/SecurityOptions {
 	public static final field DEFAULT_MAX_TOTAL_BYTES J
 	public static final field DEFAULT_MIN_BYTES_FOR_RATIO_WARNING J
 	public fun <init> ()V
-	public fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)V
-	public synthetic fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Lcom/ks/utility/archive/FreeSpaceProvider;Lcom/ks/utility/archive/InsufficientSpaceHandler;)V
+	public synthetic fun <init> (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Lcom/ks/utility/archive/FreeSpaceProvider;Lcom/ks/utility/archive/InsufficientSpaceHandler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()J
 	public final fun component10 ()Lcom/ks/utility/archive/RatioWarningHandler;
+	public final fun component11 ()Lcom/ks/utility/archive/FreeSpaceProvider;
+	public final fun component12 ()Lcom/ks/utility/archive/InsufficientSpaceHandler;
 	public final fun component2 ()J
 	public final fun component3 ()I
 	public final fun component4 ()D
@@ -728,10 +754,12 @@ public final class com/ks/utility/archive/SecurityOptions {
 	public final fun component7 ()Lcom/ks/utility/archive/UnsafePathPolicy;
 	public final fun component8 ()Lcom/ks/utility/archive/SymlinkPolicy;
 	public final fun component9 ()Z
-	public final fun copy (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;)Lcom/ks/utility/archive/SecurityOptions;
-	public static synthetic fun copy$default (Lcom/ks/utility/archive/SecurityOptions;JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;ILjava/lang/Object;)Lcom/ks/utility/archive/SecurityOptions;
+	public final fun copy (JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Lcom/ks/utility/archive/FreeSpaceProvider;Lcom/ks/utility/archive/InsufficientSpaceHandler;)Lcom/ks/utility/archive/SecurityOptions;
+	public static synthetic fun copy$default (Lcom/ks/utility/archive/SecurityOptions;JJIDJLcom/ks/utility/archive/AbsolutePathPolicy;Lcom/ks/utility/archive/UnsafePathPolicy;Lcom/ks/utility/archive/SymlinkPolicy;ZLcom/ks/utility/archive/RatioWarningHandler;Lcom/ks/utility/archive/FreeSpaceProvider;Lcom/ks/utility/archive/InsufficientSpaceHandler;ILjava/lang/Object;)Lcom/ks/utility/archive/SecurityOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAbsolutePathPolicy ()Lcom/ks/utility/archive/AbsolutePathPolicy;
+	public final fun getFreeSpaceProvider ()Lcom/ks/utility/archive/FreeSpaceProvider;
+	public final fun getInsufficientSpaceHandler ()Lcom/ks/utility/archive/InsufficientSpaceHandler;
 	public final fun getMaxCompressionRatio ()D
 	public final fun getMaxEntries ()I
 	public final fun getMaxEntryBytes ()J

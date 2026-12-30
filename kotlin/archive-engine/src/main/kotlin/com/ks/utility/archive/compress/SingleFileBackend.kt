@@ -98,6 +98,7 @@ internal object SingleFileBackend {
                     totalEntriesHint = 1,
                     totalExpectedBytesHint = -1L,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
                 when (val outcome = session.prepareEntry(entry)) {
                     is ExtractionSession.PrepareOutcome.Abort -> ArchiveResult.Failure(outcome.error)

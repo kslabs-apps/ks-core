@@ -103,6 +103,7 @@ internal object ZipReader {
                     totalEntriesHint = selected.size,
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
 
                 val tasks = ArrayList<PreparedFileTask>(selected.size)
