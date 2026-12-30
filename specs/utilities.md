@@ -54,6 +54,7 @@ Plain Kotlin/JVM, no Android SDK.
 | `selftest.SelfTestResult`, `SelfTestSandbox`, `LayoutAudit`, `SelfTestEnvironment` | The built-in self-test: the one-line result and its writer, a symlink-safe temporary sandbox, layout and English-in-Hindi checks, the `KS_SELFTEST*` settings. Dev-only, in its own module `com.ks:utility-selftest`, never in `com.ks:utility` ([spec](self-test-kotlin.md)). |
 | `theme.ThemeMode` (`SYSTEM`, `LIGHT`, `DARK`) | `parse(stored)`, `storedValue`, `isDark(systemIsDark)`, and `ThemePreference(load, save)` (`mode`, `set`, `addListener`); no interface ([theme](plan-theme.md)). In its own module, `com.ks:utility-theme`. |
 | `lang.Translator`, `lang.Catalog`, `lang.Entry` | Look-up in the suite's language files for code without Android or Compose resources: layers, English fallback, `{name}` placeholders, CLDR plurals and number formats of 28 languages (`LanguageRules`), Latin digits with Indian grouping for Hindi ([format](translation-format.md#look-up-kotlin)). |
+| `pictures.PictureReader` | Shared reduced JPEG reader for desktop/server (`com.ks:utility-pictures`, uses `java.desktop`/`ImageIO`, excluded from `com.ks:utility`): `read`, `scaled`, `orientation`, `upright`. Reads JPEGs with `setSourceSubsampling` (at least 2× target pixels) and applies EXIF orientation (1–8) after shrinking; PNG/GIF/BMP read whole, HEIC/WebP return `null`. |
 
 ## Language data (`lang/`)
 
