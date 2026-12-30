@@ -8,7 +8,7 @@ tags: [reference, rust, typescript, kotlin]
 # Utilities
 
 ## Rust (`rust/`, crate `ks-utility`)
-Standard library only, `#![forbid(unsafe_code)]`.
+Standard library only, `#![deny(unsafe_code)]`: the one exception is `sha256/chip.rs`, the chip's SHA-256 commands through `std::arch`.
 
 | Module | What it does |
 |---|---|
