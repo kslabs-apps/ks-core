@@ -407,7 +407,10 @@ internal object ZipWriter {
                             val (_, fut) = pending.removeFirst()
                             if (fut != null) {
                                 fut.cancel(false)
-                                runCatching { fut.get().close() }
+                                try {
+                                    fut.get().close()
+                                } catch (_: Throwable) {
+                                }
                             }
                         }
                     }
@@ -858,7 +861,10 @@ internal object ZipWriter {
             while (pending.isNotEmpty()) {
                 val fut = pending.removeFirst()
                 fut.cancel(false)
-                runCatching { fut.get() }
+                try {
+                    fut.get()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
