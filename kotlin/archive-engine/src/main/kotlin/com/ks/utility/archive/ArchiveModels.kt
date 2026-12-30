@@ -240,6 +240,7 @@ data class SecurityOptions(
     val ratioWarningHandler: RatioWarningHandler? = null,
     val freeSpaceProvider: FreeSpaceProvider? = null,
     val insufficientSpaceHandler: InsufficientSpaceHandler? = null,
+    val maxMemoryKb: Int? = null,
 ) {
     companion object {
         /** No fixed total-byte wall by default; extraction checks free disk space instead. */
@@ -452,6 +453,12 @@ sealed interface ArchiveError {
     data class EntryLimitExceeded(
         val entryCount: Int,
         val limit: Int,
+    ) : ArchiveError
+
+    data class MemoryLimitExceeded(
+        val requiredKb: Int? = null,
+        val limitKb: Int? = null,
+        val entryPath: String? = null,
     ) : ArchiveError
 
     data class TargetExists(val targetPath: Path) : ArchiveError
