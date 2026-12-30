@@ -34,12 +34,12 @@ unsafe fn arm(state: &mut [u32; 8], blocks: &[u8]) {
     use super::K;
     use std::arch::aarch64::*;
     // SAFETY (every load and store below): each pointer comes from a reference to at least 16 readable
-    // (for the stores, writable) bytes: `state` is 32 bytes, `K` is 256, and `chunks_exact` gives 64.
+    // (for the stores, writable) bytes: `state` is 32 bytes, `K` is 256, and `as_chunks::<64>` gives 64.
     // These commands need no alignment beyond the element's own.
     unsafe {
         let mut abcd = vld1q_u32(state.as_ptr());
         let mut efgh = vld1q_u32(state.as_ptr().add(4));
-        for block in blocks.chunks_exact(64) {
+        for block in blocks.as_chunks::<64>().0 {
             let (abcd_before, efgh_before) = (abcd, efgh);
             let word = |i: usize| vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block.as_ptr().add(16 * i))));
             let mut w = [word(0), word(1), word(2), word(3)];
@@ -68,7 +68,7 @@ unsafe fn x86(state: &mut [u32; 8], blocks: &[u8]) {
     use super::K;
     use std::arch::x86_64::*;
     // SAFETY (every load and store below): each pointer comes from a reference to at least 16 readable
-    // (for the stores, writable) bytes: `state` is 32 bytes, `K` is 256, and `chunks_exact` gives 64.
+    // (for the stores, writable) bytes: `state` is 32 bytes, `K` is 256, and `as_chunks::<64>` gives 64.
     // `loadu` and `storeu` need no alignment.
     unsafe {
         let big_endian = _mm_set_epi64x(0x0c0d_0e0f_0809_0a0b, 0x0405_0607_0001_0203);
@@ -77,7 +77,7 @@ unsafe fn x86(state: &mut [u32; 8], blocks: &[u8]) {
         let efgh = _mm_shuffle_epi32(_mm_loadu_si128(state.as_ptr().add(4).cast()), 0x1B);
         let mut abef = _mm_alignr_epi8(cdab, efgh, 8);
         let mut cdgh = _mm_blend_epi16(efgh, cdab, 0xF0);
-        for block in blocks.chunks_exact(64) {
+        for block in blocks.as_chunks::<64>().0 {
             let (abef_before, cdgh_before) = (abef, cdgh);
             let word = |i: usize| _mm_shuffle_epi8(_mm_loadu_si128(block.as_ptr().add(16 * i).cast()), big_endian);
             let mut w = [word(0), word(1), word(2), word(3)];

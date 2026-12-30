@@ -91,7 +91,7 @@ fn compress(state: &mut [u32; 8], blocks: &[u8]) {
 
 /// The plain way, for a chip without the commands; the tests hold the chip's result against it.
 fn plain(state: &mut [u32; 8], blocks: &[u8]) {
-    for block in blocks.chunks_exact(64) {
+    for block in blocks.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
