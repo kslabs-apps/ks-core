@@ -1,0 +1,19 @@
+[package]
+name = "ks-file-index"
+version = "0.0.0"
+edition = "2024"
+authors = ["Kumar Sumit"]
+license = "MIT"
+description = "KS-Suite: names, places, sizes and dates of all files of a drive, searched in milliseconds (no window, no network, no log)"
+publish = false
+
+[lib]
+name = "ks_file_index"
+crate-type = ["rlib"]
+
+# No dependency at all, on purpose (tests/dependencies.rs): the system calls are declared by hand in
+# src/platform, the only module with `unsafe`.
+[dependencies]
+
+[profile.release]
+opt-level = 3
