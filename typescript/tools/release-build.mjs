@@ -35,6 +35,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
+import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
@@ -621,7 +622,7 @@ export function targetCacheName(config, src, platform, variant, rustcVersion) {
 export async function buildHere(root, job, { run = runStep, start = startStep, exec = execFileSync, sign = withSigningKeychain } = {}) {
   const { config, platform, variant, version, warm = false } = job;
   const src = join(root, "src"), out = join(root, "out");
-  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
+  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, ffmpegCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
   const since = (from) => Math.round((Date.now() - from) / 100) / 10;
   const began = Date.now();
   const begin = (name) => {
@@ -665,7 +666,14 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     mkdirSync(target, { recursive: true });
     const gradleEnv = job.gradleHome ? { GRADLE_USER_HOME: slashes(assertDedicatedReleaseGradleHome(job.gradleHome)) } : {};
     if (job.gradleHome) mkdirSync(job.gradleHome, { recursive: true });
-    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv };
+    let ffmpegEntry = null;
+    if (platform === "windows" && variant === "prod" && job.ffmpegCacheRoot && job.ffmpegInputs) {
+      ffmpegEntry = prepareReleaseFfmpegCache({ cacheRoot: job.ffmpegCacheRoot, inputs: job.ffmpegInputs, env: process.env });
+      result.ffmpegCache = { enabled: true, hit: ffmpegEntry.hit, key: ffmpegEntry.key, ...(ffmpegEntry.reason ? { reason: ffmpegEntry.reason } : {}) };
+      console.log(`[${platform}] release FFmpeg cache: ${ffmpegEntry.hit ? "verified hit" : `miss (${ffmpegEntry.reason})`} (${ffmpegEntry.key})`);
+    }
+    const ffmpegEnv = ffmpegEntry?.hit ? { KS_RELEASE_FFMPEG_CACHE_DIR: slashes(ffmpegEntry.dir) } : {};
+    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv, ...ffmpegEnv };
     const targets = appsOnPlatform(config, platform);
     const verifyApps = desktopAppsForVerify(config);
     const verifyAppsArgs = verifyApps ? ["--apps", JSON.stringify(verifyApps)] : [];
@@ -729,6 +737,12 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
       built.push({ app, prefix, file, vals });
     }
     if (result.targetCache.enabled) step("prune-kept-code", () => pruneTargetCacheDirs(job.targetCacheRoot, variant, { keep: TARGET_CACHE_KEEP, activeName: result.targetCache.key }));
+    if (ffmpegEntry && !ffmpegEntry.hit && job.ffmpegOutputDir && existsSync(job.ffmpegOutputDir)) {
+      step("save-release-ffmpeg-cache", () => {
+        populateFfmpegCacheDir(job.ffmpegOutputDir, ffmpegEntry.dir);
+        pruneFfmpegCacheDirs(job.ffmpegCacheRoot, { keep: FFMPEG_CACHE_KEEP, activeName: ffmpegEntry.key });
+      });
+    }
     for (const f of existsSync(join(target, "release")) ? readdirSync(join(target, "release"), { withFileTypes: true }) : []) {
       const entryFile = join(target, "release", f.name);
       if (f.isFile() && (platform === "windows" ? /\.exe$/i.test(f.name) : !f.name.includes(".") && statSync(entryFile).mode & 0o111)) result.programs[f.name] = statSync(entryFile).size;
