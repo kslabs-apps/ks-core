@@ -1,0 +1,15 @@
+public final class com/ks/utility/pictures/PictureReader {
+	public static final field INSTANCE Lcom/ks/utility/pictures/PictureReader;
+	public final fun orientation (Ljava/nio/file/Path;)I
+	public final fun orientation ([B)I
+	public final fun read (Ljava/nio/file/Path;III)Ljava/awt/image/BufferedImage;
+	public final fun read ([BIII)Ljava/awt/image/BufferedImage;
+	public static synthetic fun read$default (Lcom/ks/utility/pictures/PictureReader;Ljava/nio/file/Path;IIIILjava/lang/Object;)Ljava/awt/image/BufferedImage;
+	public static synthetic fun read$default (Lcom/ks/utility/pictures/PictureReader;[BIIIILjava/lang/Object;)Ljava/awt/image/BufferedImage;
+	public final fun scaled (Ljava/nio/file/Path;IIIZ)Ljava/awt/image/BufferedImage;
+	public final fun scaled ([BIIIZ)Ljava/awt/image/BufferedImage;
+	public static synthetic fun scaled$default (Lcom/ks/utility/pictures/PictureReader;Ljava/nio/file/Path;IIIZILjava/lang/Object;)Ljava/awt/image/BufferedImage;
+	public static synthetic fun scaled$default (Lcom/ks/utility/pictures/PictureReader;[BIIIZILjava/lang/Object;)Ljava/awt/image/BufferedImage;
+	public final fun upright (Ljava/awt/image/BufferedImage;I)Ljava/awt/image/BufferedImage;
+}
+

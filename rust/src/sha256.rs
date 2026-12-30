@@ -1,8 +1,12 @@
 //! SHA-256 (FIPS 180-4), standard library only: to check a downloaded file against the
-//! checksum its publisher lists (for example GitHub's `sha256:` asset digest).
+//! checksum its publisher lists (for example GitHub's `sha256:` asset digest). Where the chip has
+//! commands for it (Apple's chips, ARMv8, Intel and AMD with SHA-NI) they do the work, about ten times
+//! faster; every other chip gets the plain way, with the same result.
 
 use std::io::{self, Read};
 use std::path::Path;
+
+mod chip;
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
@@ -38,17 +42,23 @@ impl Sha256 {
 
     pub fn update(&mut self, mut data: &[u8]) {
         self.length = self.length.wrapping_add(data.len() as u64);
-        while !data.is_empty() {
+        if self.filled > 0 {
             let n = (64 - self.filled).min(data.len());
             self.block[self.filled..self.filled + n].copy_from_slice(&data[..n]);
             self.filled += n;
             data = &data[n..];
-            if self.filled == 64 {
-                let block = self.block;
-                self.compress(&block);
-                self.filled = 0;
+            if self.filled < 64 {
+                return;
             }
+            compress(&mut self.state, &self.block);
+            self.filled = 0;
         }
+        let (whole, rest) = data.split_at(data.len() - data.len() % 64);
+        if !whole.is_empty() {
+            compress(&mut self.state, whole);
+        }
+        self.block[..rest.len()].copy_from_slice(rest);
+        self.filled = rest.len();
     }
 
     /// The 32-byte digest.
@@ -70,8 +80,18 @@ impl Sha256 {
     pub fn finish_hex(self) -> String {
         self.finish().iter().map(|b| format!("{b:02x}")).collect()
     }
+}
 
-    fn compress(&mut self, block: &[u8; 64]) {
+/// Adds whole 64-byte blocks to `state`: with the chip's own commands, or the plain way.
+fn compress(state: &mut [u32; 8], blocks: &[u8]) {
+    if !chip::compress(state, blocks) {
+        plain(state, blocks);
+    }
+}
+
+/// The plain way, for a chip without the commands; the tests hold the chip's result against it.
+fn plain(state: &mut [u32; 8], blocks: &[u8]) {
+    for block in blocks.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
@@ -81,7 +101,7 @@ impl Sha256 {
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ (!e & g);
@@ -98,7 +118,7 @@ impl Sha256 {
             b = a;
             a = t1.wrapping_add(t2);
         }
-        for (s, v) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        for (s, v) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
             *s = s.wrapping_add(v);
         }
     }
@@ -169,5 +189,89 @@ mod tests {
         assert!(!sha256_matches(&abc, ""));
         assert!(!sha256_matches("", ""));
         assert!(!sha256_matches(&abc, &sha256_hex(b"abd")));
+    }
+
+    /// The digest by the plain way alone, whatever chip runs the test.
+    fn plain_hex(data: &[u8]) -> String {
+        let mut padded = data.to_vec();
+        padded.push(0x80);
+        while padded.len() % 64 != 56 {
+            padded.push(0);
+        }
+        padded.extend((data.len() as u64 * 8).to_be_bytes());
+        let mut state = H0;
+        plain(&mut state, &padded);
+        state.iter().map(|w| format!("{w:08x}")).collect()
+    }
+
+    /// FIPS 180-4 / NIST CAVP example messages, on both ways.
+    #[test]
+    fn fips_vectors_by_both_ways() {
+        let million = vec![b'a'; 1_000_000];
+        let vectors: [(&[u8], &str); 6] = [
+            (b"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            (b"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            (
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+                "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+            ),
+            (&[0xbd], "68325720aabd7c82f30f554b313d0570c95accbb7dc4b5aae11204c08ffe732b"),
+            (&million, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"),
+        ];
+        for (message, digest) in vectors {
+            assert_eq!(sha256_hex(message), digest);
+            assert_eq!(plain_hex(message), digest);
+        }
+    }
+
+    /// Bit for bit: pseudo-random messages of every length around the block edges, whole and in pieces.
+    #[test]
+    fn the_chip_and_the_plain_way_agree() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let data: Vec<u8> = std::iter::repeat_with(|| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        })
+        .take(70_000)
+        .collect();
+        for n in (0..=600).chain([4095, 4096, 4097, 65_535, 65_536, 69_999]) {
+            let want = plain_hex(&data[..n]);
+            assert_eq!(sha256_hex(&data[..n]), want, "{n} bytes");
+            // Not aligned, and cut at places that are no block edges.
+            for piece in [1, 63, 64, 65, 200] {
+                let mut h = Sha256::new();
+                data[..n].chunks(piece).for_each(|p| h.update(p));
+                assert_eq!(h.finish_hex(), want, "{n} bytes in pieces of {piece}");
+            }
+        }
+    }
+
+    /// Every Apple chip has the commands; a silent fall back to the plain way would cost the speed.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn apple_chips_use_their_own_commands() {
+        assert!(chip::compress(&mut H0.clone(), &[0; 64]));
+    }
+
+    /// `cargo test --release sha256_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn sha256_speed() {
+        let data = vec![0x5au8; 140 << 20];
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let chip = sha256_hex(&data);
+            let chip_ms = t.elapsed().as_secs_f64() * 1e3;
+            let t = std::time::Instant::now();
+            let plain = plain_hex(&data);
+            println!("140 MiB: chip {chip_ms:.0} ms, plain {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            assert_eq!(chip, plain);
+        }
     }
 }

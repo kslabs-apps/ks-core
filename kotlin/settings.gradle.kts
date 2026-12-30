@@ -28,6 +28,7 @@ dependencyResolutionManagement {
 // "com.ks:utility-lang", "com.ks:utility-theme"). One module per helper (specs/plan-modules.md). The root name differs
 // from the :utility module's, whose coordinates apps use. "com.ks:utility-selftest" is not in that
 // wrapper: only a dev or androidTest configuration takes it (specs/self-test-kotlin.md).
+// "com.ks:utility-pictures" is not in it either: it needs ImageIO, which Android does not have.
 rootProject.name = "ks-utility-kotlin"
 
-include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-selftest", ":utility-sync", ":utility")
+include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-pictures", ":utility-selftest", ":utility-sync", ":utility")
