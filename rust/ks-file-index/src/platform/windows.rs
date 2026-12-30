@@ -539,7 +539,8 @@ impl DriveWatcher {
                 && wide_root[wide_root.len() - 2] == b'*' as u16
             {
                 let new_len = wide_root.len() - 3;
-                wide_root.truncate(new_len);
+                let keep_slash = new_len > 0 && wide_root[new_len - 1] == b':' as u16;
+                wide_root.truncate(if keep_slash { new_len + 1 } else { new_len });
                 wide_root.push(0);
             }
             // SAFETY: wide_root is NUL-terminated UTF-16. Share flags allow concurrent renames/deletes.
