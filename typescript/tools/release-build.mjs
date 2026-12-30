@@ -29,7 +29,7 @@
 //
 // (`worker` and `windows` are the two halves `build` starts itself.) Never prints a key or a password.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -359,13 +359,86 @@ export function defaultFreeDiskBytes(targetPath = process.cwd()) {
   return Number(s.bavail) * Number(s.bsize);
 }
 
+/** True when the app config builds with Gradle (explicit `gradle` block or a gradlew compile step). */
+export function isGradleApp(config) {
+  if (!config || typeof config !== "object") return false;
+  if (config.gradle !== undefined) return true;
+  return appsOf(config).some((app) =>
+    (app?.steps?.compile ?? []).some((s) => Array.isArray(s?.run) && /(?:^|[/\\])gradlew(?:\.bat)?$/i.test(s.run[0] ?? "")),
+  );
+}
+
 /**
- * Refuses dirty tree, unpushed commit, battery below 50%
- * (or unreadable battery percentage), or < 20 GB free.
+ * Checks Mac Gradle build prerequisites before compiling: working ANDROID_HOME and a non-Homebrew
+ * Java 17 JAVA_HOME. Returns one-line errors naming the expected path; never guesses silently.
+ */
+export function checkMacGradleToolchain({
+  env = process.env,
+  isMac = process.platform === "darwin",
+  home = homedir(),
+  exists = existsSync,
+  exec = null,
+} = {}) {
+  if (!isMac) return [];
+  const problems = [];
+  const expectedAndroid = join(home, "Library", "Android", "sdk");
+  const expectedJava = join(home, "ks-build-tools", "temurin-17.jdk", "Contents", "Home");
+
+  const androidHome = String(env.ANDROID_HOME ?? "").trim();
+  if (!androidHome) {
+    problems.push(`ANDROID_HOME is not set; expected a working Android SDK at ${expectedAndroid}`);
+  } else if (!exists(androidHome) || (!exists(join(androidHome, "platforms")) && !exists(join(androidHome, "platform-tools")))) {
+    problems.push(`ANDROID_HOME (${androidHome}) is not a valid Android SDK; expected ${expectedAndroid}`);
+  }
+
+  const javaHome = String(env.JAVA_HOME ?? "").trim();
+  if (!javaHome) {
+    problems.push(`JAVA_HOME is not set; expected Java 17 (not Homebrew) at ${expectedJava}`);
+  } else if (/\/(?:opt\/homebrew|usr\/local\/(?:opt|Cellar))(?:\/|$)|homebrew/i.test(javaHome)) {
+    problems.push(`JAVA_HOME (${javaHome}) points to Homebrew Java; expected Java 17 at ${expectedJava}`);
+  } else {
+    const javaBin = join(javaHome, "bin", "java");
+    if (!exists(javaBin)) {
+      problems.push(`JAVA_HOME (${javaHome}) has no bin/java; expected Java 17 at ${expectedJava}`);
+    } else {
+      try {
+        let out = "";
+        if (exec) {
+          out = String(exec(javaBin, ["-version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) ?? "");
+        } else {
+          const r = spawnSync(javaBin, ["-version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+          if (r.error) throw r.error;
+          if (r.status !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.status}`).trim());
+          out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+        }
+        const m = /\bversion\s+"(\d+)(?:\.\d+)*/i.exec(out);
+        const major = m ? Number(m[1]) : NaN;
+        if (major !== 17) {
+          const label = Number.isFinite(major) ? `Java ${major}` : "an unrecognized Java version";
+          problems.push(`JAVA_HOME (${javaHome}) is ${label}, not Java 17; expected ${expectedJava}`);
+        }
+      } catch (e) {
+        const msg = String(e?.message || e).split("\n")[0];
+        problems.push(`JAVA_HOME (${javaHome}) failed to run bin/java -version (${msg}); expected Java 17 at ${expectedJava}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Refuses dirty tree, unpushed commit, missing Mac Gradle toolchain (for Gradle apps on Mac),
+ * battery below 50% (or unreadable battery percentage), or < 20 GB free.
  */
 export function runPreflight({
   repoDir = process.cwd(),
   commit = "HEAD",
+  config = null,
+  platforms = null,
+  env = process.env,
+  isMac = process.platform === "darwin",
+  home = homedir(),
+  exists = existsSync,
   minFreeBytes = MIN_FREE_DISK_BYTES,
   isDirty = null,
   isPushed = null,
@@ -398,6 +471,11 @@ export function runPreflight({
     if (!remotes && !tags) {
       problems.push(`commit ${resolvedCommit} is not pushed to any remote branch`);
     }
+  }
+
+  if (config && isGradleApp(config) && (!platforms || platforms.includes("mac"))) {
+    const javaExec = exec === execFileSync ? null : exec;
+    problems.push(...checkMacGradleToolchain({ env, isMac, home, exists, exec: javaExec }));
   }
 
   const power = powerStatus !== null
@@ -1146,7 +1224,7 @@ async function main(argv) {
   if (cmd === "rehearse" && o["at-github"]) return rehearsed(rehearse({ config, repoDir, version, platforms, repo, signing: false }));
 
   // preflight, build, warm-cache, rehearse: on this Mac, and the PC.
-  const pf = runPreflight({ repoDir, commit: o.commit || "HEAD" });
+  const pf = runPreflight({ repoDir, commit: o.commit || "HEAD", config, platforms });
   for (const p of pf.problems) console.error(`ERROR: ${p}`);
   if (!pf.ok) return 1;
   const winHost = o["win-host"] || DEFAULT_WIN_HOST;

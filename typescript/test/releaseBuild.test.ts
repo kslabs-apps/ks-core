@@ -14,7 +14,7 @@ import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHo
 // @ts-ignore: a plain JavaScript module
 import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
-import { MIN_FREE_DISK_BYTES, appsOf, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkPowerStatus, configProblems, desktopAppsForVerify, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isMultiApp, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
+import { MIN_FREE_DISK_BYTES, appsOf, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkMacGradleToolchain, checkPowerStatus, configProblems, desktopAppsForVerify, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isGradleApp, isMultiApp, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
 // @ts-ignore: a plain JavaScript module
 import { uploadDraftRelease, writeChecksums } from "../tools/release-files.mjs";
 // @ts-ignore: a plain JavaScript module
@@ -901,4 +901,54 @@ esac
   );
   assert.deepEqual(problems, []);
   for (const step of ["previous", "updater", "published", "baseline"]) assert.ok(verifyAppsCalls.includes(step), `missing --apps on ${step}`);
+});
+
+test("R2: Gradle app on Mac fails preflight with one-line error for missing/bad ANDROID_HOME or JAVA_HOME", () => {
+  assert.equal(isGradleApp(gradleApp), true);
+  assert.equal(isGradleApp(multiApp), true);
+  assert.equal(isGradleApp(cargoApp), false);
+
+  const home = "/Users/tester";
+  const goodAndroid = `${home}/Library/Android/sdk`;
+  const goodJava = `${home}/ks-build-tools/temurin-17.jdk/Contents/Home`;
+  const validPaths = new Set([goodAndroid, `${goodAndroid}/platforms`, `${goodAndroid}/platform-tools`, `${goodJava}/bin/java`, "/opt/homebrew/opt/openjdk@17/bin/java", "/Users/tester/ks-build-tools/temurin-25.jdk/Contents/Home/bin/java"]);
+  const exists = (p: string) => validPaths.has(p);
+  const javaVer = (bin: string) => (bin.includes("temurin-25") ? 'openjdk version "25.0.1" 2026-10-20\n' : 'openjdk version "17.0.13" 2026-10-15\n');
+
+  // Good environment passes cleanly.
+  assert.deepEqual(
+    checkMacGradleToolchain({ env: { ANDROID_HOME: goodAndroid, JAVA_HOME: goodJava }, isMac: true, home, exists, exec: javaVer }),
+    [],
+  );
+  // Non-Mac skips Mac Gradle toolchain check.
+  assert.deepEqual(
+    checkMacGradleToolchain({ env: {}, isMac: false, home, exists, exec: javaVer }),
+    [],
+  );
+  // Missing ANDROID_HOME.
+  const noAndroid = checkMacGradleToolchain({ env: { JAVA_HOME: goodJava }, isMac: true, home, exists, exec: javaVer });
+  assert.equal(noAndroid.length, 1);
+  assert.match(noAndroid[0], /ANDROID_HOME.*Library\/Android\/sdk/);
+  // Invalid ANDROID_HOME directory.
+  const badAndroid = checkMacGradleToolchain({ env: { ANDROID_HOME: "/missing/sdk", JAVA_HOME: goodJava }, isMac: true, home, exists, exec: javaVer });
+  assert.equal(badAndroid.length, 1);
+  assert.match(badAndroid[0], /ANDROID_HOME.*\/missing\/sdk.*Library\/Android\/sdk/);
+  // Missing JAVA_HOME.
+  const noJava = checkMacGradleToolchain({ env: { ANDROID_HOME: goodAndroid }, isMac: true, home, exists, exec: javaVer });
+  assert.equal(noJava.length, 1);
+  assert.match(noJava[0], /JAVA_HOME.*temurin-17\.jdk\/Contents\/Home/);
+  // Homebrew Java rejected even if Java 17.
+  const brewJava = checkMacGradleToolchain({ env: { ANDROID_HOME: goodAndroid, JAVA_HOME: "/opt/homebrew/opt/openjdk@17" }, isMac: true, home, exists, exec: javaVer });
+  assert.equal(brewJava.length, 1);
+  assert.match(brewJava[0], /Homebrew.*temurin-17\.jdk\/Contents\/Home/);
+  // Wrong Java major version (25 instead of 17).
+  const java25 = checkMacGradleToolchain({ env: { ANDROID_HOME: goodAndroid, JAVA_HOME: `${home}/ks-build-tools/temurin-25.jdk/Contents/Home` }, isMac: true, home, exists, exec: javaVer });
+  assert.equal(java25.length, 1);
+  assert.match(java25[0], /Java 25.*Java 17.*temurin-17\.jdk\/Contents\/Home/);
+  // Wired into runPreflight only for Gradle apps targeting mac.
+  const base = { repoDir: ".", commit: "a".repeat(40), isDirty: false, isPushed: true, powerStatus: { onAc: true, batteryPercent: 100 }, freeDiskBytes: MIN_FREE_DISK_BYTES, isMac: true, home, exists, exec: javaVer };
+  assert.equal(runPreflight({ ...base, config: gradleApp, platforms: ["mac"], env: {} }).problems.length, 2);
+  assert.equal(runPreflight({ ...base, config: gradleApp, platforms: ["windows"], env: {} }).ok, true);
+  assert.equal(runPreflight({ ...base, config: cargoApp, platforms: ["mac"], env: {} }).ok, true);
+  assert.equal(runPreflight({ ...base, config: gradleApp, platforms: ["mac"], env: { ANDROID_HOME: goodAndroid, JAVA_HOME: goodJava } }).ok, true);
 });
