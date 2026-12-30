@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,7 @@ import * as updater from "../src/appUpdate.ts";
 // @ts-ignore: a plain JavaScript module
 import { open, seal } from "../tools/release-seal.mjs";
 // @ts-ignore: a plain JavaScript module
-import { assetProblems, assertNoMacConflicts, assertNoWindowsConflicts, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, findMacConflicts, findWindowsConflicts, formatMsiLog, importable, identityProblems, isTrayApp, parseSums, parseTaskkillPids, pretendRelease, previousRelease, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
+import { assetProblems, assertNoMacConflicts, assertNoWindowsConflicts, builtVersionProblems, classify, command, downloadBaseline, evidenceTable, findMacConflicts, findWindowsConflicts, formatMsiLog, importable, identityProblems, isTrayApp, macProgramProblems, parseSums, parseTaskkillPids, pretendRelease, previousRelease, programProblems, publishedProblems, quitProblems, readMsiLogTail, selfTestProblems, selfTestTargets, stopProcessTree, sumProblems, uninstallWindows, updaterProblems } from "../tools/release-verify.mjs";
 
 const repo = { owner: "kumasumit", name: "ks-app" };
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -754,4 +754,44 @@ test("a draft from our own computers may hold the digest of its sums, and only t
   const draft = (digest: string) => { const r = release("v1.2.0", ["ks-app-v1.2.0.apk"]); r.assets.push({ name: "SHA256SUMS", digest: `sha256:${hex(sums)}` } as any, { name: "files-sha256", digest: `sha256:${digest}` } as any); return r; };
   assert.deepEqual(assetProblems(draft(hex(`${hex(sums)}\n`)), sums), []);
   assert.match(assetProblems(draft(hex("other")), sums).join(), /files-sha256 in the release is not the verified file/);
+});
+
+// issue: KU-087
+test("a Mac program that cannot load the app's own libraries is refused (Griha Hub 1.14.1)", () => {
+  const signature = (flags: string, team: string) => `Identifier=ffprobe\nCodeDirectory v=20500 size=776 flags=${flags} hashes=14+7 location=embedded\nTeamIdentifier=${team}\n`;
+  const allowed = '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>';
+  const helper = { name: "ffprobe", links: ["@rpath/libavutil.61.dylib", "/usr/lib/libSystem.B.dylib"], signature: signature("0x10000(runtime)", "not set"), entitlements: "", executable: true };
+  assert.match(programProblems(helper).join(), /ffprobe loads the app's own @rpath\/libavutil.*does not start/);
+  for (const own of ["@loader_path/../lib/a.dylib", "@executable_path/a.dylib"]) assert.equal(programProblems({ ...helper, links: [own] }).length, 1, own);
+  assert.equal(programProblems({ ...helper, signature: signature("0x10002(adhoc,runtime)", "not set") }).length, 1);
+  // Each of these starts: the entitlement, a Team ID, no hardened runtime, only the system's libraries.
+  assert.deepEqual(programProblems({ ...helper, entitlements: allowed }), []);
+  assert.equal(programProblems({ ...helper, entitlements: allowed.replace("<true/>", "<false/>") }).length, 1);
+  assert.deepEqual(programProblems({ ...helper, signature: signature("0x10000(runtime)", "JCDTMS22B4") }), []);
+  assert.deepEqual(programProblems({ ...helper, signature: signature("0x20002(adhoc,linker-signed)", "not set") }), []);
+  assert.deepEqual(programProblems({ ...helper, links: ["/usr/lib/libSystem.B.dylib"] }), []);
+  assert.match(programProblems({ ...helper, entitlements: allowed, executable: false }).join(), /without the execute bit/);
+});
+
+test("a real Mac app with the fault of 1.14.1 is refused, and passes once signed right", { skip: process.platform !== "darwin" }, () => {
+  const app = join(mkdtempSync(join(tmpdir(), "ks-app-")), "KS Test.app");
+  const dir = join(app, "Contents", "app");
+  mkdirSync(dir, { recursive: true });
+  const sh = (command: string, ...args: string[]) => { const r = spawnSync(command, args, { cwd: dir, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  writeFileSync(join(dir, "own.c"), "int own(void) { return 0; }\n");
+  writeFileSync(join(dir, "helper.c"), "int own(void);\nint main(void) { return own(); }\n");
+  writeFileSync(join(dir, "allowed.plist"), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>');
+  sh("clang", "-arch", "arm64", "-dynamiclib", "-install_name", "@rpath/libown.dylib", "-o", "libown.dylib", "own.c");
+  sh("clang", "-arch", "arm64", "-Wl,-rpath,@executable_path", "-o", "helper", "helper.c", "libown.dylib");
+  const sign = (file: string, ...more: string[]) => sh("codesign", "--force", "--options", "runtime", "--timestamp=none", "--sign", "-", ...more, file);
+  const starts = () => spawnSync(join(dir, "helper"), { encoding: "utf8" }).status === 0;
+  sign("libown.dylib");
+  sign("helper");
+  assert.equal(starts(), false, "macOS itself refuses it");
+  assert.match(macProgramProblems(app).join(), /^Contents\/app\/helper loads the app's own @rpath\/libown\.dylib/);
+  sign("helper", "--entitlements", "allowed.plist");
+  assert.equal(starts(), true);
+  assert.deepEqual(macProgramProblems(app), []);
+  chmodSync(join(dir, "helper"), 0o644);
+  assert.match(macProgramProblems(app).join(), /without the execute bit/);
 });

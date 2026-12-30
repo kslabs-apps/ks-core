@@ -4,6 +4,8 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+- **A Mac program that cannot start stops the release** (`KU-087`, `release-verify.mjs identity`): every program inside a Mac app that loads the app's own libraries (`@rpath`, `@loader_path`, `@executable_path`) must be signed so that macOS allows it, must have the execute bit, and may not look for a library of the computer that built it. Griha Hub 1.14.1 had this fault.
+
 ## [0.40.0] - 2026-12-29
 
 - **Own-computer releases with two desktop apps (`release-build.mjs`, `own-release-publish.yml`, `specs/own-build.md`):** a `release-build.json` may list two or more `apps` (Griha Hub: Server and Client). One draft, one `SHA256SUMS`, one unlock of the signing key; each Windows package is installed and checked by itself, and the download count compares each app with its own earlier file. Plans with one app stay as they are.
