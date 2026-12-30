@@ -29,12 +29,13 @@
 //
 // (`worker` and `windows` are the two halves `build` starts itself.) Never prints a key or a password.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
+import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
@@ -359,13 +360,86 @@ export function defaultFreeDiskBytes(targetPath = process.cwd()) {
   return Number(s.bavail) * Number(s.bsize);
 }
 
+/** True when the app config builds with Gradle (explicit `gradle` block or a gradlew compile step). */
+export function isGradleApp(config) {
+  if (!config || typeof config !== "object") return false;
+  if (config.gradle !== undefined) return true;
+  return appsOf(config).some((app) =>
+    (app?.steps?.compile ?? []).some((s) => Array.isArray(s?.run) && /(?:^|[/\\])gradlew(?:\.bat)?$/i.test(s.run[0] ?? "")),
+  );
+}
+
 /**
- * Refuses dirty tree, unpushed commit, battery below 50%
- * (or unreadable battery percentage), or < 20 GB free.
+ * Checks Mac Gradle build prerequisites before compiling: working ANDROID_HOME and a non-Homebrew
+ * Java 17 JAVA_HOME. Returns one-line errors naming the expected path; never guesses silently.
+ */
+export function checkMacGradleToolchain({
+  env = process.env,
+  isMac = process.platform === "darwin",
+  home = homedir(),
+  exists = existsSync,
+  exec = null,
+} = {}) {
+  if (!isMac) return [];
+  const problems = [];
+  const expectedAndroid = posix.join(home, "Library", "Android", "sdk");
+  const expectedJava = posix.join(home, "ks-build-tools", "temurin-17.jdk", "Contents", "Home");
+
+  const androidHome = String(env.ANDROID_HOME ?? "").trim();
+  if (!androidHome) {
+    problems.push(`ANDROID_HOME is not set; expected a working Android SDK at ${expectedAndroid}`);
+  } else if (!exists(androidHome) || (!exists(posix.join(androidHome, "platforms")) && !exists(posix.join(androidHome, "platform-tools")))) {
+    problems.push(`ANDROID_HOME (${androidHome}) is not a valid Android SDK; expected ${expectedAndroid}`);
+  }
+
+  const javaHome = String(env.JAVA_HOME ?? "").trim();
+  if (!javaHome) {
+    problems.push(`JAVA_HOME is not set; expected Java 17 (not Homebrew) at ${expectedJava}`);
+  } else if (/\/(?:opt\/homebrew|usr\/local\/(?:opt|Cellar))(?:\/|$)|homebrew/i.test(javaHome)) {
+    problems.push(`JAVA_HOME (${javaHome}) points to Homebrew Java; expected Java 17 at ${expectedJava}`);
+  } else {
+    const javaBin = posix.join(javaHome, "bin", "java");
+    if (!exists(javaBin)) {
+      problems.push(`JAVA_HOME (${javaHome}) has no bin/java; expected Java 17 at ${expectedJava}`);
+    } else {
+      try {
+        let out = "";
+        if (exec) {
+          out = String(exec(javaBin, ["-version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) ?? "");
+        } else {
+          const r = spawnSync(javaBin, ["-version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+          if (r.error) throw r.error;
+          if (r.status !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.status}`).trim());
+          out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+        }
+        const m = /\bversion\s+"(\d+)(?:\.\d+)*/i.exec(out);
+        const major = m ? Number(m[1]) : NaN;
+        if (major !== 17) {
+          const label = Number.isFinite(major) ? `Java ${major}` : "an unrecognized Java version";
+          problems.push(`JAVA_HOME (${javaHome}) is ${label}, not Java 17; expected ${expectedJava}`);
+        }
+      } catch (e) {
+        const msg = String(e?.message || e).split("\n")[0];
+        problems.push(`JAVA_HOME (${javaHome}) failed to run bin/java -version (${msg}); expected Java 17 at ${expectedJava}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Refuses dirty tree, unpushed commit, missing Mac Gradle toolchain (for Gradle apps on Mac),
+ * battery below 50% (or unreadable battery percentage), or < 20 GB free.
  */
 export function runPreflight({
   repoDir = process.cwd(),
   commit = "HEAD",
+  config = null,
+  platforms = null,
+  env = process.env,
+  isMac = process.platform === "darwin",
+  home = homedir(),
+  exists = existsSync,
   minFreeBytes = MIN_FREE_DISK_BYTES,
   isDirty = null,
   isPushed = null,
@@ -398,6 +472,11 @@ export function runPreflight({
     if (!remotes && !tags) {
       problems.push(`commit ${resolvedCommit} is not pushed to any remote branch`);
     }
+  }
+
+  if (config && isGradleApp(config) && (!platforms || platforms.includes("mac"))) {
+    const javaExec = exec === execFileSync ? null : exec;
+    problems.push(...checkMacGradleToolchain({ env, isMac, home, exists, exec: javaExec }));
   }
 
   const power = powerStatus !== null
@@ -543,7 +622,7 @@ export function targetCacheName(config, src, platform, variant, rustcVersion) {
 export async function buildHere(root, job, { run = runStep, start = startStep, exec = execFileSync, sign = withSigningKeychain } = {}) {
   const { config, platform, variant, version, warm = false } = job;
   const src = join(root, "src"), out = join(root, "out");
-  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
+  const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, ffmpegCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
   const since = (from) => Math.round((Date.now() - from) / 100) / 10;
   const began = Date.now();
   const begin = (name) => {
@@ -587,7 +666,14 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     mkdirSync(target, { recursive: true });
     const gradleEnv = job.gradleHome ? { GRADLE_USER_HOME: slashes(assertDedicatedReleaseGradleHome(job.gradleHome)) } : {};
     if (job.gradleHome) mkdirSync(job.gradleHome, { recursive: true });
-    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv };
+    let ffmpegEntry = null;
+    if (platform === "windows" && variant === "prod" && job.ffmpegCacheRoot && job.ffmpegInputs) {
+      ffmpegEntry = prepareReleaseFfmpegCache({ cacheRoot: job.ffmpegCacheRoot, inputs: job.ffmpegInputs, env: process.env });
+      result.ffmpegCache = { enabled: true, hit: ffmpegEntry.hit, key: ffmpegEntry.key, ...(ffmpegEntry.reason ? { reason: ffmpegEntry.reason } : {}) };
+      console.log(`[${platform}] release FFmpeg cache: ${ffmpegEntry.hit ? "verified hit" : `miss (${ffmpegEntry.reason})`} (${ffmpegEntry.key})`);
+    }
+    const ffmpegEnv = ffmpegEntry?.hit ? { KS_RELEASE_FFMPEG_CACHE_DIR: slashes(ffmpegEntry.dir) } : {};
+    const env = { ...process.env, ...buildEnv(slashes(target), slashes(job.cargoHome)), ...gradleEnv, ...ffmpegEnv };
     const targets = appsOnPlatform(config, platform);
     const verifyApps = desktopAppsForVerify(config);
     const verifyAppsArgs = verifyApps ? ["--apps", JSON.stringify(verifyApps)] : [];
@@ -651,6 +737,12 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
       built.push({ app, prefix, file, vals });
     }
     if (result.targetCache.enabled) step("prune-kept-code", () => pruneTargetCacheDirs(job.targetCacheRoot, variant, { keep: TARGET_CACHE_KEEP, activeName: result.targetCache.key }));
+    if (ffmpegEntry && !ffmpegEntry.hit && job.ffmpegOutputDir && existsSync(job.ffmpegOutputDir)) {
+      step("save-release-ffmpeg-cache", () => {
+        populateFfmpegCacheDir(job.ffmpegOutputDir, ffmpegEntry.dir);
+        pruneFfmpegCacheDirs(job.ffmpegCacheRoot, { keep: FFMPEG_CACHE_KEEP, activeName: ffmpegEntry.key });
+      });
+    }
     for (const f of existsSync(join(target, "release")) ? readdirSync(join(target, "release"), { withFileTypes: true }) : []) {
       const entryFile = join(target, "release", f.name);
       if (f.isFile() && (platform === "windows" ? /\.exe$/i.test(f.name) : !f.name.includes(".") && statSync(entryFile).mode & 0o111)) result.programs[f.name] = statSync(entryFile).size;
@@ -1146,7 +1238,7 @@ async function main(argv) {
   if (cmd === "rehearse" && o["at-github"]) return rehearsed(rehearse({ config, repoDir, version, platforms, repo, signing: false }));
 
   // preflight, build, warm-cache, rehearse: on this Mac, and the PC.
-  const pf = runPreflight({ repoDir, commit: o.commit || "HEAD" });
+  const pf = runPreflight({ repoDir, commit: o.commit || "HEAD", config, platforms });
   for (const p of pf.problems) console.error(`ERROR: ${p}`);
   if (!pf.ok) return 1;
   const winHost = o["win-host"] || DEFAULT_WIN_HOST;

@@ -1,6 +1,6 @@
 //! KS Utility (Rust): generic utilities only. Nothing here may know about any one app.
 //!
-//! Standard library only, no `unsafe`. Each module is self-contained:
+//! Standard library only; no `unsafe` but in `sha256/chip.rs` (the chip's SHA-256 commands). Each module is self-contained:
 //! - [`http_date`]: HTTP-date and `Retry-After` parsing (RFC 9110).
 //! - [`backoff`]: exponential backoff with full jitter, and its jitter-only random source.
 //! - [`content_range`]: `Content-Range` parsing (RFC 9110).
@@ -19,7 +19,7 @@
 //! - `selftest` (feature `ks-selftest`, DEV builds only): the suite's self-test helpers (sandbox folder, result line).
 //! - `media` (feature `media`): probe a media file, merge video and audio, TS to MP4 (clean room).
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod app_update;
 pub mod atomic;

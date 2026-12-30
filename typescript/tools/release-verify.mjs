@@ -16,7 +16,8 @@
 //   previous   Downloads the previous release's files of the same kinds into --previous.
 //   baseline   After publishing: attaches download-baseline.json (the release's download counts
 //              then, and the earlier releases' files this run's `previous` downloaded).
-//   identity   Version, name, application or bundle ID and signing inside each file.
+//   identity   Version, name, application or bundle ID and signing inside each file; and that every
+//              program inside a Mac app can load the app's own libraries once signed.
 //   start      Installs and starts each file this runner can run (Android: a booted emulator), and
 //              uninstalls it. --clean-exit: a desktop app must also end by itself when asked to.
 //   selftest   Installs each DEV desktop file, runs the installed app's built-in self-test
@@ -32,7 +33,7 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -246,6 +247,53 @@ function withDmg(file, use) {
 
 const plist = (app, key) => run("plutil", ["-extract", key, "raw", join(app, "Contents", "Info.plist")]);
 
+/** A library path that starts at the program or its bundle: the app's own library, not the system's. */
+const OWN_LIBRARY = /^@(rpath|loader_path|executable_path)\//;
+
+/**
+ * Why macOS would not start one program inside an app, or not outside our own computers. `links`: the
+ * libraries it names (otool -L); `signature`: codesign's description; `entitlements`: its XML.
+ * With the hardened runtime macOS loads only libraries of the same Team ID. Our own certificate has
+ * none, so a program with its own libraries needs the entitlement, or it ends at once: Griha Hub
+ * 1.14.1 was public with an ffmpeg and ffprobe that never started.
+ */
+export function programProblems({ name, links, signature, entitlements, executable }) {
+  const problems = [];
+  if (!executable) problems.push(`${name} is a program without the execute bit`);
+  const own = links.filter((l) => OWN_LIBRARY.test(l));
+  const hardened = /^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*\bruntime\b/m.test(signature);
+  const team = /^TeamIdentifier=(?!not set)\S/m.test(signature);
+  const allowed = /<key>com\.apple\.security\.cs\.disable-library-validation<\/key>\s*<true\s*\/>/.test(entitlements);
+  if (own.length > 0 && hardened && !team && !allowed) problems.push(`${name} loads the app's own ${own[0]}, but is signed without a Team ID and without com.apple.security.cs.disable-library-validation: macOS refuses the library and the program does not start`);
+  return problems;
+}
+
+/** Whether a file is a Mach-O program or library of one chip (Apple silicon only, so never a universal one). */
+function machO(file) {
+  const head = Buffer.alloc(16);
+  const fd = openSync(file, "r");
+  try { if (readSync(fd, head, 0, 16, 0) < 16 || head.readUInt32LE(0) !== 0xfeedfacf) return null; } finally { closeSync(fd); }
+  return head.readUInt32LE(12) === 2 ? "program" : "library";
+}
+
+/** programProblems for every program inside a .app, and any library of the building computer the app would look for. */
+export function macProgramProblems(app) {
+  const problems = [];
+  for (const entry of readdirSync(join(app, "Contents"), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = join(entry.parentPath, entry.name);
+    const what = machO(file);
+    if (!what) continue;
+    const name = file.slice(app.length + 1);
+    const links = run("otool", ["-L", file]).split("\n").slice(1).map((l) => l.trim().replace(/ \(.*$/, ""));
+    for (const l of links) if (/^(\/opt\/homebrew|\/usr\/local|\/Users)\//.test(l)) problems.push(`${name} looks for ${l}, a library of the computer that built it`);
+    if (what !== "program") continue;
+    const signed = spawnSync("codesign", ["-dv", "--entitlements", "-", "--xml", file], { encoding: "utf8" });
+    problems.push(...programProblems({ name, links, signature: signed.stderr ?? "", entitlements: signed.stdout ?? "", executable: (statSync(file).mode & 0o100) !== 0 }));
+  }
+  return problems;
+}
+
 /** What a file says it is: id, name, cert, code, upgradeCode, version (those its kind has). */
 export function readIdentity(file, kind) {
   if (kind === "apk") {
@@ -304,6 +352,7 @@ function fileProblems(file, kind, version, previousFile, cert, app = null, dev =
   if (kind === "apk" || kind === "aab" || kind === "dmg") {
     problems.push(...checkFile(file, version).problems);
   }
+  if (kind === "dmg") problems.push(...withDmg(file, (app) => macProgramProblems(app)).map((p) => `${name}: ${p}`));
   const now = readIdentity(file, kind);
   const before = previousFile ? readIdentity(previousFile, kind) : null;
   console.log(`${name}: ${JSON.stringify(now)}`);

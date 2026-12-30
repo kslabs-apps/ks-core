@@ -1,3 +1,6 @@
+# 2026-12-30
+* **Fix**: [Issues](issues.md) (untagged): `KU-087`, the release check proves that the programs inside a Mac app can load their libraries.
+
 # 2026-12-27
 * **Fix**: [App updates](app-update.md) (untagged): an update downloads when one address of the server is silent (`KU-086`, `openUpdateConnection`).
 * **Update**: [ks-suite-check](suite-check.md) (untagged): a Mac app's update installs itself; an app's updater opens no connection of its own.
