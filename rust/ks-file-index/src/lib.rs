@@ -29,8 +29,16 @@
 #![deny(unsafe_code)]
 
 mod index;
+mod name;
+mod platform;
+mod query;
+mod save;
+mod scan;
+mod search;
 mod store;
+mod tables;
 mod types;
+mod watch;
 
 pub use index::{FileIndex, ScanHandle, Searcher, display_name, kind_of};
 pub use types::*;

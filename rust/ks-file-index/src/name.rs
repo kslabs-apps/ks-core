@@ -93,7 +93,7 @@ fn decompose(c: char, out: &mut Vec<char>) {
     if (0xAC00..0xD7A4).contains(&cp) {
         let s = cp - 0xAC00;
         out.extend([0x1100 + s / 588, 0x1161 + s % 588 / 28].into_iter().filter_map(char::from_u32));
-        if s % 28 != 0 {
+        if !s.is_multiple_of(28) {
             out.extend(char::from_u32(0x11A7 + s % 28));
         }
         return;

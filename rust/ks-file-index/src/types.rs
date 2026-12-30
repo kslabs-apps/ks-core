@@ -276,6 +276,8 @@ pub struct DriveInfo {
     pub medium: Medium,
     /// Can be unplugged.
     pub removable: bool,
+    /// Network share (SMB, NFS, WebDAV). Added only by hand, never automatically scanned.
+    pub network: bool,
     /// Letter given, but the drive cannot be read (BitLocker not opened, no card in the reader).
     pub locked: bool,
     pub list: ListState,
