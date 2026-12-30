@@ -339,6 +339,28 @@ pub(crate) fn decode_drive(raw: &[u8]) -> Option<SavedDrive> {
         if d.stamp != 0 && d.entry as usize >= n {
             return None;
         }
+        if d.first != NONE && d.first as usize >= n {
+            return None;
+        }
+    }
+    for i in 0..n {
+        if next[i] != NONE && next[i] as usize >= n {
+            return None;
+        }
+        if flags[i] & crate::store::DIR != 0 && size[i] as usize >= dirs.len() {
+            return None;
+        }
+    }
+    for d in &dirs {
+        let mut cur = d.first;
+        let mut steps = 0usize;
+        while cur != NONE {
+            steps += 1;
+            if steps > n {
+                return None;
+            }
+            cur = next[cur as usize];
+        }
     }
 
     let store = Store {

@@ -32,8 +32,10 @@ const FILE_ATTRIBUTE_OFFLINE: Dword = 0x0000_1000;
 const FILE_ATTRIBUTE_RECALL_ON_OPEN: Dword = 0x0004_0000;
 const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: Dword = 0x0040_0000;
 
-const IO_REPARSE_TAG_CLOUD_MASK: Dword = 0xFFFF_F000;
-const IO_REPARSE_TAG_CLOUD_BASE: Dword = 0x9000_0000;
+const IO_REPARSE_TAG_CLOUD_MASK: Dword = 0xFFFF_0FFF;
+const IO_REPARSE_TAG_CLOUD_BASE: Dword = 0x9000_001A;
+const IO_REPARSE_TAG_SYMLINK: Dword = 0xA000_000C;
+const IO_REPARSE_TAG_MOUNT_POINT: Dword = 0xA000_0003;
 
 const FIND_EX_INFO_BASIC: i32 = 1;
 const FIND_EX_SEARCH_NAME_MATCH: i32 = 0;
@@ -87,6 +89,11 @@ unsafe extern "system" {
         file_system_flags: *mut Dword,
         file_system_name_buf: *mut u16,
         file_system_name_size: Dword,
+    ) -> Bool;
+    fn GetVolumePathNameW(
+        file_name: *const u16,
+        volume_path_name: *mut u16,
+        buffer_length: Dword,
     ) -> Bool;
     fn GetDiskFreeSpaceExW(
         directory_name: *const u16,
@@ -188,15 +195,19 @@ pub(crate) fn list_folder(path: &Path, batch: &mut Batch) -> io::Result<()> {
             if a & FILE_ATTRIBUTE_READONLY != 0 {
                 flags |= READ_ONLY;
             }
+            let offline_recall = a & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0;
+            let is_dir = flags & DIR != 0;
             if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 let tag = data.reserved0;
                 if (tag & IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD_BASE {
-                    flags |= CLOUD;
-                } else {
+                    if !is_dir || offline_recall {
+                        flags |= CLOUD;
+                    }
+                } else if tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT || is_dir {
                     flags |= LINK;
                 }
             }
-            if a & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0 {
+            if offline_recall && (!is_dir || (flags & CLOUD == 0)) {
                 flags |= CLOUD;
             }
             let size = if flags & (DIR | LINK) != 0 {
@@ -283,13 +294,35 @@ fn volume_from_root(root: &Path) -> io::Result<VolumeInfo> {
     })
 }
 
-pub(crate) fn volume_for(path: &Path) -> io::Result<VolumeInfo> {
+pub(crate) fn strip_extended_prefix(path: &Path) -> PathBuf {
     let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+pub(crate) fn volume_for(path: &Path) -> io::Result<VolumeInfo> {
+    let clean = strip_extended_prefix(path);
+    let w = wide_null(clean.as_os_str());
+    let mut buf = vec![0u16; clean.as_os_str().encode_wide().count() + 16];
+    let ok = unsafe { GetVolumePathNameW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as Dword) };
+    if ok != 0 {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        if n > 0 {
+            let root = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+            return volume_from_root(&root);
+        }
+    }
+    let s = clean.to_string_lossy();
     if s.len() >= 2 && s.as_bytes()[1] == b':' {
         let root = PathBuf::from(format!("{}:\\", s.as_bytes()[0] as char));
         return volume_from_root(&root);
     }
-    volume_from_root(path)
+    volume_from_root(&clean)
 }
 
 pub(crate) fn list_volumes() -> Vec<VolumeInfo> {
@@ -446,7 +479,7 @@ fn parse_notify_buffer(root: &Path, buf: &[u8], bytes_returned: usize) -> Option
         let name_bytes = u32::from_le_bytes(slice[off + 8..off + 12].try_into().ok()?) as usize;
         let name_start = off + 12;
         let name_end = name_start.checked_add(name_bytes)?;
-        if name_end > slice.len() || name_bytes % 2 != 0 {
+        if name_end > slice.len() || !name_bytes.is_multiple_of(2) {
             break;
         }
         let units: Vec<u16> = slice[name_start..name_end]
@@ -499,7 +532,16 @@ impl DriveWatcher {
         let mut watchers = Vec::with_capacity(roots.len());
         for root in roots {
             let root_owned = root.clone();
-            let wide_root = wide_null(root.as_os_str());
+            let mut wide_root = extended_pattern(root);
+            // extended_pattern appends "\*\0"; drop the trailing "\*" so we open the directory itself.
+            if wide_root.len() >= 3
+                && wide_root[wide_root.len() - 3] == b'\\' as u16
+                && wide_root[wide_root.len() - 2] == b'*' as u16
+            {
+                let new_len = wide_root.len() - 3;
+                wide_root.truncate(new_len);
+                wide_root.push(0);
+            }
             // SAFETY: wide_root is NUL-terminated UTF-16. Share flags allow concurrent renames/deletes.
             let dir_h = unsafe {
                 CreateFileW(

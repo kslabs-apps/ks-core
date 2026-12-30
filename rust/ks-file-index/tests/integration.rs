@@ -92,7 +92,7 @@ fn end_to_end_scan_search_persist_and_release() {
     let _ = fs::remove_dir_all(&base);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn real_disk_watch_notices_new_renamed_and_deleted_files() {
     struct Cleanup(PathBuf);
@@ -102,7 +102,9 @@ fn real_disk_watch_notices_new_renamed_and_deleted_files() {
         }
     }
 
-    let home = std::env::var("HOME").unwrap();
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap();
     let base = PathBuf::from(home).join(format!("aiDevTest/ksfi-watch-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let _cleanup = Cleanup(base.clone());

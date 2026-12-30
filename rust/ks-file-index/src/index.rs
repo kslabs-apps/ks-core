@@ -460,7 +460,7 @@ impl FileIndex {
         if !meta.is_dir() {
             return Err(Error::NotFound);
         }
-        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canon = strip_win_prefix(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
         let vol = platform::volume_for(&canon)?;
         let mut g = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         let rec = g.drives.entry(vol.id).or_insert_with(|| DriveRecord {
@@ -527,7 +527,7 @@ impl FileIndex {
         if self.inner.closed.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canon = strip_win_prefix(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
         let mut g = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         let mut removed_info = None;
         for rec in g.drives.values_mut() {
@@ -705,6 +705,8 @@ impl FileIndex {
     }
 
     pub fn folder(&self, path: &Path) -> Result<FolderId> {
+        let path = strip_win_prefix(path);
+        let path = path.as_path();
         let g = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
         let loose = cfg!(windows);
         for rec in g.drives.values() {
@@ -963,6 +965,17 @@ impl FileIndex {
             lk.take();
         }
         res
+    }
+}
+
+fn strip_win_prefix(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
     }
 }
 
