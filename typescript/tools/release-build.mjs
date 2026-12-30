@@ -32,7 +32,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
@@ -382,13 +382,13 @@ export function checkMacGradleToolchain({
 } = {}) {
   if (!isMac) return [];
   const problems = [];
-  const expectedAndroid = join(home, "Library", "Android", "sdk");
-  const expectedJava = join(home, "ks-build-tools", "temurin-17.jdk", "Contents", "Home");
+  const expectedAndroid = posix.join(home, "Library", "Android", "sdk");
+  const expectedJava = posix.join(home, "ks-build-tools", "temurin-17.jdk", "Contents", "Home");
 
   const androidHome = String(env.ANDROID_HOME ?? "").trim();
   if (!androidHome) {
     problems.push(`ANDROID_HOME is not set; expected a working Android SDK at ${expectedAndroid}`);
-  } else if (!exists(androidHome) || (!exists(join(androidHome, "platforms")) && !exists(join(androidHome, "platform-tools")))) {
+  } else if (!exists(androidHome) || (!exists(posix.join(androidHome, "platforms")) && !exists(posix.join(androidHome, "platform-tools")))) {
     problems.push(`ANDROID_HOME (${androidHome}) is not a valid Android SDK; expected ${expectedAndroid}`);
   }
 
@@ -398,7 +398,7 @@ export function checkMacGradleToolchain({
   } else if (/\/(?:opt\/homebrew|usr\/local\/(?:opt|Cellar))(?:\/|$)|homebrew/i.test(javaHome)) {
     problems.push(`JAVA_HOME (${javaHome}) points to Homebrew Java; expected Java 17 at ${expectedJava}`);
   } else {
-    const javaBin = join(javaHome, "bin", "java");
+    const javaBin = posix.join(javaHome, "bin", "java");
     if (!exists(javaBin)) {
       problems.push(`JAVA_HOME (${javaHome}) has no bin/java; expected Java 17 at ${expectedJava}`);
     } else {
