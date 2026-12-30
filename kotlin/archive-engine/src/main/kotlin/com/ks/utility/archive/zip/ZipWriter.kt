@@ -22,10 +22,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
@@ -70,6 +72,7 @@ internal object ZipWriter {
     /** Holds a compressed entry payload in memory up to [IN_MEMORY_ENTRY_CAP_BYTES], then spills to a temp file. */
     private class SpillableCompressedPayload(
         private val tempParentDir: Path,
+        private val spillFiles: MutableSet<Path>? = null,
         private val memCapBytes: Int = IN_MEMORY_ENTRY_CAP_BYTES,
     ) : AutoCloseable {
         private var mem: ByteArrayOutputStream? = ByteArrayOutputStream()
@@ -97,6 +100,7 @@ internal object ZipWriter {
                 val currentMem = mem!!
                 if (currentMem.size().toLong() + len > memCapBytes) {
                     val tmp = Files.createTempFile(tempParentDir, ".ks-zip-part-", ".tmp")
+                    spillFiles?.add(tmp)
                     spillPath = tmp
                     val fileOut = Files.newOutputStream(tmp)
                     spillOut = fileOut
@@ -139,7 +143,10 @@ internal object ZipWriter {
             runCatching { spillOut?.close() }
             spillOut = null
             mem = null
-            spillPath?.let { runCatching { Files.deleteIfExists(it) } }
+            spillPath?.let {
+                runCatching { Files.deleteIfExists(it) }
+                spillFiles?.remove(it)
+            }
             spillPath = null
         }
     }
@@ -241,6 +248,7 @@ internal object ZipWriter {
             prepared.any { !it.item.isDirectory && it.actualMethod == ZipSpec.METHOD_DEFLATE && it.item.sizeBytes >= SINGLE_FILE_PARALLEL_MIN_BYTES }
 
         val abortFlag = AtomicBoolean(false)
+        val spillFiles: MutableSet<Path> = ConcurrentHashMap.newKeySet()
         var executor: ExecutorService? = null
 
         try {
@@ -269,6 +277,7 @@ internal object ZipWriter {
                                     deflaterLevel = deflaterLevel,
                                     encryptionPassword = encryptionPassword,
                                     tempParentDir = parentDir,
+                                    spillFiles = spillFiles,
                                     abortFlag = abortFlag,
                                     cancellationToken = options.cancellationToken,
                                 )
@@ -277,11 +286,11 @@ internal object ZipWriter {
                     }
 
                     suspend fun drainOne(): ArchiveError? {
-                        val (meta, future) = pending.removeFirst()
                         CreateInputHelper.checkCancelled(options)?.let {
                             abortFlag.set(true)
                             return it
                         }
+                        val (meta, future) = pending.removeFirst()
                         val localOffset = channel.position()
                         var crcValue = 0L
                         var uncompressedSize = 0L
@@ -677,7 +686,14 @@ internal object ZipWriter {
             return ArchiveResult.Failure(ArchiveError.IoError(e.message ?: "Failed writing ZIP archive", absOut))
         } finally {
             abortFlag.set(true)
-            executor?.shutdownNow()
+            executor?.let { exec ->
+                exec.shutdownNow()
+                runCatching { exec.awaitTermination(30, TimeUnit.SECONDS) }
+            }
+            for (tmp in spillFiles) {
+                runCatching { Files.deleteIfExists(tmp) }
+            }
+            spillFiles.clear()
             if (!promoted) {
                 runCatching { Files.deleteIfExists(tempFile) }
             }
@@ -689,10 +705,11 @@ internal object ZipWriter {
         deflaterLevel: Int,
         encryptionPassword: CharArray?,
         tempParentDir: Path,
+        spillFiles: MutableSet<Path>,
         abortFlag: AtomicBoolean,
         cancellationToken: com.ks.utility.archive.CancellationToken?,
     ): CompressedEntryResult {
-        val payload = SpillableCompressedPayload(tempParentDir)
+        val payload = SpillableCompressedPayload(tempParentDir, spillFiles)
         var succeeded = false
         try {
             var aesOut: WinZipAesOutputStream? = null
@@ -833,8 +850,11 @@ internal object ZipWriter {
             }
             return Triple(combinedCrc, totalRead, null)
         } finally {
+            abortFlag.set(true)
             while (pending.isNotEmpty()) {
-                pending.removeFirst().cancel(false)
+                val fut = pending.removeFirst()
+                fut.cancel(false)
+                runCatching { fut.get() }
             }
         }
     }
