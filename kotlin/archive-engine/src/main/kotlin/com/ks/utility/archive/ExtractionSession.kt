@@ -34,6 +34,30 @@ internal class ExtractionSession(
 
     private var entriesProcessed: Int = 0
 
+    /** Names promised to entries that a reader has prepared but not written yet ([SecurityGuards.sameFileKey]). */
+    private val promised = HashSet<String>()
+
+    fun promise(target: Path) {
+        promised += SecurityGuards.sameFileKey(target)
+    }
+
+    fun promisesKept() = promised.clear()
+
+    /** Whether [entry] would land on, or inside, a file that is promised but not on the disk yet. */
+    fun waitsForPromised(entry: ArchiveEntry): Boolean {
+        if (promised.isEmpty()) return false
+        val safe = SecurityGuards.resolveSafePath(destinationReal, entry.path, options.security) as? SecurityGuards.PathCheckResult.Safe
+        var path = safe?.targetPath
+        while (path != null && path != destinationReal) {
+            if (SecurityGuards.sameFileKey(path) in promised) return true
+            path = path.parent
+        }
+        return false
+    }
+
+    private fun freeNameBeside(target: Path): Path =
+        SecurityGuards.numberedAlternative(target, options.security.sanitizeForWindows) { SecurityGuards.sameFileKey(it) in promised }
+
     sealed interface PrepareOutcome {
         data object SkipEntry : PrepareOutcome
         data class ExtractToFile(val targetPath: Path) : PrepareOutcome
@@ -101,7 +125,7 @@ internal class ExtractionSession(
         if (Files.isDirectory(initialTarget, LinkOption.NOFOLLOW_LINKS)) {
             return when (options.conflictPolicy) {
                 ConflictPolicy.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                    SecurityGuards.numberedAlternative(initialTarget, options.security.sanitizeForWindows),
+                    freeNameBeside(initialTarget),
                 )
                 ConflictPolicy.SKIP -> {
                     skippedConflicts += entry.path
@@ -120,7 +144,7 @@ internal class ExtractionSession(
                 PrepareOutcome.SkipEntry
             }
             ConflictPolicy.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                SecurityGuards.numberedAlternative(initialTarget, options.security.sanitizeForWindows),
+                freeNameBeside(initialTarget),
             )
             ConflictPolicy.FAIL -> PrepareOutcome.Abort(ArchiveError.TargetExists(initialTarget))
             ConflictPolicy.PROMPT -> handlePromptConflict(entry, initialTarget)
@@ -143,7 +167,7 @@ internal class ExtractionSession(
                 PrepareOutcome.SkipEntry
             }
             ConflictDecision.AUTO_RENAME -> PrepareOutcome.ExtractToFile(
-                SecurityGuards.numberedAlternative(existingTarget, options.security.sanitizeForWindows),
+                freeNameBeside(existingTarget),
             )
             ConflictDecision.CANCEL -> PrepareOutcome.Abort(ArchiveError.Cancelled)
         }

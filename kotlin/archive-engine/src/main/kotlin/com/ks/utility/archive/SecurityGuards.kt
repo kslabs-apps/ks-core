@@ -1,13 +1,15 @@
 package com.ks.utility.archive
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 
 /** Path canonicalization, Windows filename sanitization, symlink escape guard, and bomb quotas. */
 object SecurityGuards {
@@ -225,7 +227,8 @@ object SecurityGuards {
         return null
     }
 
-    internal fun numberedAlternative(target: Path, sanitizeForWindows: Boolean): Path {
+    /** The first free "name (n).ext"; [isTaken] knows names that are given away but not written yet. */
+    internal fun numberedAlternative(target: Path, sanitizeForWindows: Boolean, isTaken: (Path) -> Boolean = { false }): Path {
         val parent = target.parent ?: Path.of(".")
         val fileName = target.fileName.toString()
         val (stem, ext) = splitExtension(fileName)
@@ -238,12 +241,19 @@ object SecurityGuards {
                 "$stem$suffix$ext"
             }
             val candidate = parent.resolve(candidateName)
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && !isTaken(candidate)) {
                 return candidate
             }
         }
         throw IOException("No free filename left for $fileName")
     }
+
+    /**
+     * The path as a disk that ignores case and Unicode form would compare it (the Mac's and Windows' own).
+     * Two paths with different keys are different files everywhere.
+     */
+    internal fun sameFileKey(path: Path): String =
+        Normalizer.normalize(path.toString(), Normalizer.Form.NFC).uppercase(Locale.ROOT).lowercase(Locale.ROOT)
 
     internal fun usableDiskBytes(destination: Path): Long = try {
         Files.getFileStore(destination).usableSpace

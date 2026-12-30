@@ -106,49 +106,53 @@ internal object ZipReader {
                     checkDiskSpace = true,
                 )
 
+                val workers = minOf(Runtime.getRuntime().availableProcessors().coerceAtLeast(1), maxWorkers.coerceAtLeast(1))
                 val tasks = ArrayList<PreparedFileTask>(selected.size)
-                val seenTargets = HashSet<Path>(selected.size)
-                var hasDuplicateTarget = false
+
+                // Entries are prepared ahead and written together. One that meets a file which is still to be
+                // written waits until it is on the disk: only then does the conflict policy see it.
+                suspend fun writePrepared(): ArchiveError? {
+                    val useParallel = workers > 1 &&
+                        channel is FileChannel &&
+                        tasks.size >= 2 &&
+                        tasks.sumOf { it.item.entry.uncompressedSize.coerceAtLeast(0L) } >= PARALLEL_MIN_TOTAL_BYTES
+                    if (useParallel && channel is FileChannel) {
+                        extractParallel(
+                            channel = channel,
+                            baseOffset = parsed.baseOffset,
+                            tasks = tasks,
+                            session = session,
+                            options = options,
+                            totalEntries = selected.size,
+                            totalExpected = totalExpected,
+                            workers = workers,
+                        )?.let { return it }
+                    } else {
+                        for (task in tasks) {
+                            extractSingleEntry(channel, parsed.baseOffset, task.item, options.password) { stream, expectedCrc ->
+                                session.writeStreamToTarget(task.item.entry, task.targetPath, stream, expectedCrc)
+                            }?.let { return it }
+                        }
+                    }
+                    tasks.clear()
+                    session.promisesKept()
+                    return null
+                }
 
                 for (item in selected) {
+                    if (session.waitsForPromised(item.entry)) {
+                        writePrepared()?.let { return ArchiveResult.Failure(it) }
+                    }
                     when (val outcome = session.prepareEntry(item.entry)) {
-                        is ExtractionSession.PrepareOutcome.Abort -> {
-                            return ArchiveResult.Failure(outcome.error)
-                        }
+                        is ExtractionSession.PrepareOutcome.Abort -> return ArchiveResult.Failure(outcome.error)
                         ExtractionSession.PrepareOutcome.SkipEntry -> continue
                         is ExtractionSession.PrepareOutcome.ExtractToFile -> {
-                            if (!seenTargets.add(outcome.targetPath)) hasDuplicateTarget = true
+                            session.promise(outcome.targetPath)
                             tasks += PreparedFileTask(item, outcome.targetPath)
                         }
                     }
                 }
-
-                val workers = minOf(Runtime.getRuntime().availableProcessors().coerceAtLeast(1), maxWorkers.coerceAtLeast(1))
-                val useParallel = workers > 1 &&
-                    !hasDuplicateTarget &&
-                    channel is FileChannel &&
-                    tasks.size >= 2 &&
-                    totalExpected >= PARALLEL_MIN_TOTAL_BYTES
-
-                if (useParallel && channel is FileChannel) {
-                    extractParallel(
-                        channel = channel,
-                        baseOffset = parsed.baseOffset,
-                        tasks = tasks,
-                        session = session,
-                        options = options,
-                        totalEntries = selected.size,
-                        totalExpected = totalExpected,
-                        workers = workers,
-                    )?.let { return ArchiveResult.Failure(it) }
-                } else {
-                    for (task in tasks) {
-                        val err = extractSingleEntry(channel, parsed.baseOffset, task.item, options.password) { stream, expectedCrc ->
-                            session.writeStreamToTarget(task.item.entry, task.targetPath, stream, expectedCrc)
-                        }
-                        if (err != null) return ArchiveResult.Failure(err)
-                    }
-                }
+                writePrepared()?.let { return ArchiveResult.Failure(it) }
                 ArchiveResult.Success(session.buildReport())
             }
         } catch (_: ZipEntries.CancelledException) {
