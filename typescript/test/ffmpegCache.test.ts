@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -202,4 +202,60 @@ test("R3: buildHere uses isolated cache only for Windows prod and DEV never touc
   const hit = await runBuild("prod", true);
   assert.deepEqual([hit.res.ffmpegCache.enabled, hit.res.ffmpegCache.hit], [true, true]);
   assert.ok(hit.seenEnv.every((e) => e.STREAMFLIX_FFMPEG_CACHE === "" && e.KS_RELEASE_FFMPEG_CACHE_DIR === entry));
+});
+
+test("R3: refuses symlinks inside cache directory (files, directories, and manifest)", () => {
+  const src = temp();
+  const root = temp();
+  const outside = temp();
+  write(join(src, "ffmpeg.exe"), "bin-ffmpeg");
+  write(join(outside, "evil.dll"), "evil");
+
+  // Symlink in source dir -> writeFfmpegCacheManifest throws
+  const srcWithLink = temp();
+  write(join(srcWithLink, "ffmpeg.exe"), "bin-ffmpeg");
+  symlinkSync(join(outside, "evil.dll"), join(srcWithLink, "link.dll"));
+  assert.throws(() => writeFfmpegCacheManifest(srcWithLink), /not a plain file/);
+
+  // File symlink inside valid cache dir -> verify fails and prepare deletes it
+  const key = computeFfmpegCacheKey(BASE_INPUTS);
+  const fileLinkDir = join(root, key);
+  populateFfmpegCacheDir(src, fileLinkDir);
+  symlinkSync(join(outside, "evil.dll"), join(fileLinkDir, "link.dll"));
+  const fileCheck = verifyFfmpegCacheDir(fileLinkDir);
+  assert.equal(fileCheck.ok, false);
+  assert.match(fileCheck.reason, /not a plain file/);
+  const miss = prepareReleaseFfmpegCache({ cacheRoot: root, inputs: BASE_INPUTS });
+  assert.equal(miss.hit, false);
+  assert.match(miss.reason, /not a plain file/);
+  assert.ok(!existsSync(fileLinkDir), "symlink-poisoned cache dir removed");
+
+  // Directory symlink inside valid cache dir -> verify fails
+  const dirLinkDir = join(root, "dir-link");
+  populateFfmpegCacheDir(src, dirLinkDir);
+  symlinkSync(outside, join(dirLinkDir, "sub"));
+  const dirCheck = verifyFfmpegCacheDir(dirLinkDir);
+  assert.equal(dirCheck.ok, false);
+  assert.match(dirCheck.reason, /not a plain file/);
+
+  // Symlinked manifest -> verify fails
+  const manifestLinkDir = join(root, "manifest-link");
+  populateFfmpegCacheDir(src, manifestLinkDir);
+  const savedManifest = readFileSync(join(manifestLinkDir, FFMPEG_CACHE_MANIFEST), "utf8");
+  const outsideManifest = join(outside, FFMPEG_CACHE_MANIFEST);
+  writeFileSync(outsideManifest, savedManifest);
+  rmSync(join(manifestLinkDir, FFMPEG_CACHE_MANIFEST));
+  symlinkSync(outsideManifest, join(manifestLinkDir, FFMPEG_CACHE_MANIFEST));
+  const manifestCheck = verifyFfmpegCacheDir(manifestLinkDir);
+  assert.equal(manifestCheck.ok, false);
+  assert.match(manifestCheck.reason, /symlink/);
+
+  // Symlinked cache root entry directory -> verify fails
+  const rootLink = join(root, "entry-link");
+  const realDir = join(root, "real-dir");
+  populateFfmpegCacheDir(src, realDir);
+  symlinkSync(realDir, rootLink);
+  const rootCheck = verifyFfmpegCacheDir(rootLink);
+  assert.equal(rootCheck.ok, false);
+  assert.match(rootCheck.reason, /symlink/);
 });

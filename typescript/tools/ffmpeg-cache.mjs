@@ -3,7 +3,7 @@
 // never touch this folder. Every entry is keyed by version, source SHA-256, configure flags, and
 // compiler version; a SHA-256 manifest is written last and verified before use.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import { sha256Bytes, sha256File } from "./release-files.mjs";
@@ -79,6 +79,8 @@ function listFilesRecursive(root, rel = "") {
       out.push(...listFilesRecursive(root, childRel));
     } else if (entry.isFile()) {
       out.push(childRel);
+    } else {
+      throw new Error(`not a plain file: ${childRel}`);
     }
   }
   return out.sort();
@@ -99,8 +101,18 @@ export function writeFfmpegCacheManifest(cacheDir) {
 /** Verifies every file listed in the manifest matches its SHA-256 and no extra files exist. */
 export function verifyFfmpegCacheDir(cacheDir) {
   if (!existsSync(cacheDir)) return { ok: false, reason: "cache directory missing" };
+  try {
+    if (lstatSync(cacheDir).isSymbolicLink()) return { ok: false, reason: "cache directory is a symlink" };
+  } catch (e) {
+    return { ok: false, reason: `cannot inspect cache directory: ${e.message}` };
+  }
   const manifestPath = join(cacheDir, FFMPEG_CACHE_MANIFEST);
   if (!existsSync(manifestPath)) return { ok: false, reason: "manifest missing" };
+  try {
+    if (lstatSync(manifestPath).isSymbolicLink()) return { ok: false, reason: "manifest is a symlink" };
+  } catch (e) {
+    return { ok: false, reason: `cannot inspect manifest: ${e.message}` };
+  }
   let text = "";
   try { text = readFileSync(manifestPath, "utf8"); } catch (e) { return { ok: false, reason: `cannot read manifest: ${e.message}` }; }
   const rows = text.split(/\r?\n/).filter(Boolean);
@@ -116,7 +128,12 @@ export function verifyFfmpegCacheDir(cacheDir) {
     if (expected.has(rel)) return { ok: false, reason: `duplicate entry in manifest: ${rel}` };
     expected.set(rel, digest);
   }
-  const actualFiles = listFilesRecursive(cacheDir);
+  let actualFiles;
+  try {
+    actualFiles = listFilesRecursive(cacheDir);
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
   if (actualFiles.length !== expected.size) {
     return { ok: false, reason: `file count mismatch (expected ${expected.size}, found ${actualFiles.length})` };
   }
