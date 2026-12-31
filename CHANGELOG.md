@@ -4,6 +4,21 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-31
+
+### Added
+- **Shared file index (`rust/ks-file-index`, #64):** cross-platform fast file index with real disk watching, Unicode name folding, and reuse of hardware-accelerated `ks_utility::sha256`.
+- **Hardware-accelerated SHA-256, `utility-pictures`, and Temurin 25 Mac runtime (#62):** chip SHA-256 commands (`sha256/chip.rs`), shared scaled picture reader (`utility-pictures`), and `kotlin/desktop/mac-runtime.gradle.kts`.
+- **Multicore ZIP & large archives (#63):** parallel ZIP compression/decompression, free-disk-space check replacing the 20 GiB unpack wall, 80 MiB XZ peek limit, and cancel-safe spill cleanup (`KU-088`).
+- **Release preflight & isolated FFmpeg cache (#61):** Mac `ANDROID_HOME` / non-Homebrew Java 17 check and prod-only SHA-verified FFmpeg release cache (`ffmpeg-cache.mjs`).
+- **`release-build.mjs verify-dist` & `suite-bump.mjs`:** exact 40-char git tree verification for local `dist-<sha>` folders (`verifyDistForTree`, accepts same-tree PR merges), registry-driven `suite-bump.mjs`, and `ks-(?:core|utility)` support in `ks-utility-bump.yml`.
+- **Companion installer helper (`rust/src/app_update/install.rs`):** `open_companion_installer` opens companion app installers without quitting/relaunching the host app and resolves `%SystemRoot%\System32\msiexec.exe` directly.
+- **Rust Cargo feature gating:** added `app-update` and `http` features (`default = ["app-update", "http"]`); `ks-file-index` uses `default-features = false`.
+
+### Fixed
+- **False positives removed in `suite-check.mjs`:** `splitOpenConnectionWarnings` no longer flags non-updater media streaming files named `*download*`, and `customInstallerWarnings` requires a process-spawn token alongside `msiexec`.
+- **`suite-check.mjs` now validates `test-suite/`:** enforces schema, script existence, and D80 core budgets automatically whenever `test-suite/` is present.
+- **Gradle caching & configuration cache:** `@CacheableTask` on `CompilePdfHelperTask`, `org.gradle.configuration-cache=true` in `file-engine-android`, and lazy `providers.provider` JDK 25 lookup in `mac-runtime.gradle.kts`.
 - **A Mac program that cannot start stops the release** (`KU-087`, `release-verify.mjs identity`): every program inside a Mac app that loads the app's own libraries (`@rpath`, `@loader_path`, `@executable_path`) must be signed so that macOS allows it, must have the execute bit, and may not look for a library of the computer that built it. Griha Hub 1.14.1 had this fault.
 
 ## [0.40.0] - 2026-12-29

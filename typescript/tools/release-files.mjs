@@ -4,8 +4,8 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { extractTreeSha, hasExactPlatformPass } from "./check-release-proofs.mjs";
 import { assetProblems, parseSums } from "./release-verify.mjs";
 
@@ -492,6 +492,73 @@ export function checkReferencedWorkflows(runData, expectedSha = null) {
     ok: problems.length === 0,
     sha: shas.length === 1 ? shas[0] : null,
     count: refs.length,
+    problems,
+  };
+}
+
+/**
+ * Verifies a local `dist-<sha>` folder against its sibling `meta-<sha>/build-meta.json` and
+ * `SHA256SUMS` using the exact 40-char git tree identity of `<commit>` (accepting same-tree
+ * PR merge commits and rejecting any 1-byte source/submodule/asset change). Refuses symlinks.
+ */
+export function verifyDistForTree({
+  distDir,
+  metaDir = "",
+  repoDir = process.cwd(),
+  commit = "HEAD",
+  variant = "",
+  exec = execFileSync,
+} = {}) {
+  const problems = [];
+  if (!distDir || !String(distDir).trim()) return { ok: false, problems: ["distDir is required"] };
+  const resolvedDist = resolve(distDir);
+  if (!existsSync(resolvedDist)) return { ok: false, problems: [`dist folder not found: ${resolvedDist}`] };
+  if (lstatSync(resolvedDist).isSymbolicLink()) return { ok: false, problems: [`dist folder must not be a symlink: ${resolvedDist}`] };
+
+  let resolvedMeta = metaDir ? resolve(metaDir) : "";
+  if (!resolvedMeta) {
+    const base = basename(resolvedDist);
+    if (!base.startsWith("dist-")) return { ok: false, problems: [`cannot infer meta folder from "${base}"; pass --meta`] };
+    resolvedMeta = join(dirname(resolvedDist), `meta-${base.slice("dist-".length)}`);
+  }
+  if (!existsSync(resolvedMeta)) return { ok: false, problems: [`meta folder not found: ${resolvedMeta}`] };
+  if (lstatSync(resolvedMeta).isSymbolicLink()) return { ok: false, problems: [`meta folder must not be a symlink: ${resolvedMeta}`] };
+
+  const metaPath = join(resolvedMeta, "build-meta.json");
+  const sumsPath = join(resolvedMeta, "SHA256SUMS");
+  if (!existsSync(metaPath)) return { ok: false, problems: [`missing build-meta.json in ${resolvedMeta}`] };
+  if (!existsSync(sumsPath)) return { ok: false, problems: [`missing SHA256SUMS in ${resolvedMeta}`] };
+
+  let meta;
+  try {
+    meta = JSON.parse(readFileSync(metaPath, "utf8"));
+  } catch (e) {
+    return { ok: false, problems: [`invalid build-meta.json: ${e.message}`] };
+  }
+  if (!HEX_40.test(meta?.tree ?? "")) {
+    problems.push(`build-meta.json has missing or invalid tree SHA (${meta?.tree ?? "none"})`);
+  } else {
+    let headTree = "";
+    try {
+      headTree = String(exec("git", ["-C", repoDir, "rev-parse", `${commit}^{tree}`], { encoding: "utf8" })).trim().toLowerCase();
+    } catch (e) {
+      problems.push(`could not resolve tree SHA for ${commit}: ${e.message}`);
+    }
+    if (headTree && meta.tree.toLowerCase() !== headTree) {
+      problems.push(`dist tree mismatch: build-meta tree=${meta.tree.toLowerCase()} != ${commit} tree=${headTree}`);
+    }
+  }
+  if (variant && meta?.variant !== variant) {
+    problems.push(`dist variant mismatch: expected ${variant}, got ${meta?.variant ?? "none"}`);
+  }
+  const sumsText = readFileSync(sumsPath, "utf8");
+  const fileProblems = verifyOwnBuildFiles(resolvedDist, sumsText, meta?.filesSha256 || "");
+  problems.push(...fileProblems);
+  return {
+    ok: problems.length === 0,
+    tree: meta?.tree?.toLowerCase() ?? null,
+    variant: meta?.variant ?? null,
+    filesSha256: normalizeHex(meta?.filesSha256 ?? ""),
     problems,
   };
 }

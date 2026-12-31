@@ -16,13 +16,16 @@ import java.util.Properties
 val macJava = "25"
 
 if (System.getProperty("os.name").startsWith("Mac")) {
-    val named = providers.environmentVariable("KS_TEMURIN_25_HOME").orNull?.takeIf { it.isNotBlank() }
-    val userHome = System.getProperty("user.home")
-    val candidates = if (named != null) listOf(named) else listOf(
-        "$userHome/ks-build-tools/temurin-25.jdk/Contents/Home",
-        "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home",
-        "$userHome/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home",
-    )
+    val homeProvider = providers.provider {
+        val named = providers.environmentVariable("KS_TEMURIN_25_HOME").orNull?.takeIf { it.isNotBlank() }
+        val userHome = System.getProperty("user.home")
+        val candidates = if (named != null) listOf(named) else listOf(
+            "$userHome/ks-build-tools/temurin-25.jdk/Contents/Home",
+            "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home",
+            "$userHome/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home",
+        )
+        candidates.firstOrNull { File(it, "release").isFile } ?: candidates.first()
+    }
 
     /** Why the Java in this folder (a JDK or a runtime image) is not the one for our Mac apps; null when it is. */
     fun wrong(home: File): String? {
@@ -36,13 +39,13 @@ if (System.getProperty("os.name").startsWith("Mac")) {
             else -> null
         }
     }
-    val home = candidates.firstOrNull { File(it, "release").isFile } ?: candidates.first()
 
     tasks.matching { it.name == "createRuntimeImage" }.configureEach {
         @Suppress("UNCHECKED_CAST")
-        (property("javaHome") as Property<String>).set(home)
+        (property("javaHome") as Property<String>).set(homeProvider)
         val task = this
         doFirst {
+            val home = homeProvider.get()
             wrong(File(home))?.let { throw GradleException("The Mac app needs Temurin $macJava for its Java, but at $home: $it. Install it as ks-utility's specs/own-build.md says, or set KS_TEMURIN_25_HOME.") }
         }
         doLast {

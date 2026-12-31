@@ -62,8 +62,8 @@ fn the_signed_update_build_has_only_the_recorded_crates() {
 fn the_dependency_is_exact_has_no_features_and_is_optional() {
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
     assert!(manifest.contains(r#"ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true }"#));
-    assert!(manifest.contains(r#"signed-update = ["dep:ed25519-dalek"]"#));
-    assert!(manifest.contains("default = []"));
+    assert!(manifest.contains(r#"signed-update = ["app-update", "dep:ed25519-dalek"]"#));
+    assert!(manifest.contains(r#"default = ["app-update", "http"]"#));
     // Known RustSec advisories: ed25519-dalek 2.0 or later, curve25519-dalek 4.1.3 or later.
     assert!(SIGNED_UPDATE_TREE.contains(&"curve25519-dalek v4.1.3"));
 }
@@ -107,7 +107,7 @@ fn the_self_test_feature_is_off_by_default_and_adds_no_crate() {
     assert_eq!(tree(&["--features", "ks-selftest"]), BTreeSet::new());
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
     assert!(manifest.contains("ks-selftest = []"));
-    assert!(manifest.contains("default = []"));
+    assert!(manifest.contains(r#"default = ["app-update", "http"]"#));
 }
 
 // The curl-based update transport uses the system curl binary: off by default, and adds no crate.
@@ -117,6 +117,6 @@ fn the_curl_transport_feature_is_off_by_default_and_adds_no_crate() {
     assert!(enabled_features(&["--features", "curl-transport"]).iter().any(|f| f == "curl-transport"), "the check can see the feature when it is on");
     assert_eq!(tree(&["--features", "curl-transport"]), BTreeSet::new());
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
-    assert!(manifest.contains("curl-transport = []"));
-    assert!(manifest.contains("default = []"));
+    assert!(manifest.contains(r#"curl-transport = ["app-update"]"#));
+    assert!(manifest.contains(r#"default = ["app-update", "http"]"#));
 }

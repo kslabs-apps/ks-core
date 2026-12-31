@@ -21,21 +21,29 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(feature = "app-update")]
 pub mod app_update;
 pub mod atomic;
+#[cfg(feature = "http")]
 pub mod backoff;
+#[cfg(feature = "http")]
 pub mod content_disposition;
+#[cfg(feature = "http")]
 pub mod content_range;
 pub mod file_name;
+#[cfg(feature = "http")]
 pub mod http_date;
 pub mod lang;
 #[cfg(feature = "media")]
 pub mod media;
+#[cfg(feature = "http")]
 pub mod media_type;
 pub mod message;
+#[cfg(feature = "http")]
 pub mod ranges;
 #[cfg(feature = "ks-selftest")]
 pub mod selftest;
 pub mod sha256;
 pub mod theme;
+#[cfg(feature = "http")]
 pub mod token_bucket;
