@@ -47,11 +47,8 @@ export function parseArgs(argv) {
 export function rewriteManifestPin(text, fileName, tag) {
   if (fileName.endsWith("package.json")) {
     return text.replace(
-      /("ks-(?:core|utility)"\s*:\s*"git\+https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?#)(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/g,
-      (_m, _pre, end) => `"ks-utility": "git+${CANONICAL_GIT_URL}#${tag}${end}`,
-    ).replace(
-      /("ks-core"\s*:\s*"git\+https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?#)(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/g,
-      (_m, _pre, end) => `"ks-core": "git+${CANONICAL_GIT_URL}#${tag}${end}`,
+      /("(ks-(?:core|utility))"\s*:\s*"git\+https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?#)(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/g,
+      (_m, _pre, depKey, end) => `"${depKey}": "git+${CANONICAL_GIT_URL}#${tag}${end}`,
     );
   }
   if (fileName.endsWith("Cargo.toml")) {
@@ -104,6 +101,18 @@ export function bumpApp({
   }
   const changed = [];
   if (existsSync(join(appDir, "ks-utility"))) {
+    const gmPath = join(appDir, ".gitmodules");
+    if (existsSync(gmPath)) {
+      const gmBefore = readFileSync(gmPath, "utf8");
+      const gmAfter = gmBefore.replace(
+        /(url\s*=\s*)https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?\/?/g,
+        `$1${CANONICAL_GIT_URL}`,
+      );
+      if (gmAfter !== gmBefore) {
+        changed.push(".gitmodules");
+        if (!dryRun) writeFileSync(gmPath, gmAfter, "utf8");
+      }
+    }
     const cur = git(appDir, ["ls-tree", "HEAD", "ks-utility"], exec).split(/\s+/)[2] || "";
     if (cur !== tagSha) {
       changed.push(`submodule ks-utility ${cur.slice(0, 10)} -> ${tagSha.slice(0, 10)}`);
@@ -117,28 +126,52 @@ export function bumpApp({
   const tracked = git(appDir, ["ls-files", "*package.json", "*Cargo.toml"], exec)
     .split(/\r?\n/)
     .filter(Boolean);
+  const pkgDirs = new Set();
+  const cargoDirs = new Set();
   for (const rel of tracked) {
     const fp = join(appDir, rel);
     const before = readFileSync(fp, "utf8");
     const after = rewriteManifestPin(before, rel, tag);
     if (after !== before) {
       changed.push(rel);
-      if (!dryRun) writeFileSync(fp, after, "utf8");
+      if (!dryRun) {
+        writeFileSync(fp, after, "utf8");
+        if (rel.endsWith("package.json")) pkgDirs.add(dirname(fp));
+        if (rel.endsWith("Cargo.toml")) cargoDirs.add(dirname(fp));
+      }
     }
   }
   if (changed.length === 0) return { id: app.id, status: "up-to-date", changed };
   if (dryRun) return { id: app.id, status: "would-bump", changed };
 
-  try {
-    exec(process.execPath, [SUITE_CHECK, appDir, "--newest", tag, "--newest-commit", tagSha, "--require-submodule"], {
-      stdio: "pipe",
-      encoding: "utf8",
-    });
-  } catch (e) {
-    return { id: app.id, status: "check-failed", changed, reason: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
+  for (const dir of pkgDirs) {
+    if (existsSync(join(dir, "package-lock.json"))) {
+      exec("npm", ["install", "--package-lock-only", "--ignore-scripts"], { cwd: dir, stdio: "inherit" });
+      changed.push("package-lock.json");
+    }
   }
-  if (!pushPrs) return { id: app.id, status: "bumped-local", changed };
+  const cargoLockDirs = new Set();
+  for (const dir of cargoDirs) {
+    let cur = dir;
+    while (true) {
+      if (existsSync(join(cur, "Cargo.lock"))) {
+        cargoLockDirs.add(cur);
+        break;
+      }
+      if (cur === appDir) break;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  for (const dir of cargoLockDirs) {
+    exec("cargo", ["update", "-p", "ks-utility"], { cwd: dir, stdio: "inherit" });
+    changed.push("Cargo.lock");
+  }
 
+  // Commit onto `feat/ks-utility` before running `suite-check.mjs` so `pin-check.mjs` reads the
+  // bumped `HEAD` gitlink (not the pre-bump `main` `HEAD`). Revert back to `main` if check fails.
+  const prevBranch = branch;
   exec("git", ["-C", appDir, "checkout", "-B", "feat/ks-utility"], { stdio: "inherit" });
   exec("git", ["-C", appDir, "add", "-A"], { stdio: "inherit" });
   exec("git", [
@@ -147,7 +180,28 @@ export function bumpApp({
     "-c", "user.email=coding.kumarsumit@gmail.com",
     "commit", "-m", `chore: move ks-core to ${tag}`,
   ], { stdio: "inherit" });
+
+  try {
+    exec(process.execPath, [SUITE_CHECK, appDir, "--newest", tag, "--newest-commit", tagSha, "--require-submodule"], {
+      stdio: "pipe",
+      encoding: "utf8",
+    });
+  } catch (e) {
+    exec("git", ["-C", appDir, "checkout", prevBranch], { stdio: "inherit" });
+    if (existsSync(join(appDir, "ks-utility"))) {
+      exec("git", ["-C", appDir, "submodule", "update", "--", "ks-utility"], { stdio: "inherit" });
+    }
+    return { id: app.id, status: "check-failed", changed, reason: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
+  }
+  if (!pushPrs) return { id: app.id, status: "bumped-local", changed };
+
   exec("git", ["-C", appDir, "push", "-u", "origin", "feat/ks-utility", "--force-with-lease"], { stdio: "inherit" });
+  const existing = String(exec("gh", [
+    "pr", "list", "--repo", app.repo, "--head", "feat/ks-utility", "--state", "open", "--json", "number", "--jq", ".[0].number // empty",
+  ], { encoding: "utf8" })).trim();
+  if (existing) {
+    return { id: app.id, status: "pr-updated", changed, pr: Number(existing) };
+  }
   exec("gh", [
     "pr", "create",
     "--repo", app.repo,

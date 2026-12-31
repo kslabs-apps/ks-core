@@ -1,11 +1,13 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { customInstallerWarnings, splitOpenConnectionWarnings, suiteCheck } from "./suite-check.mjs";
-import { verifyDistForTree, writeChecksums } from "./release-files.mjs";
+// @ts-ignore: a plain JavaScript module
+import { customInstallerWarnings, splitOpenConnectionWarnings, suiteCheck } from "../tools/suite-check.mjs";
+// @ts-ignore: a plain JavaScript module
+import { verifyDistForTree, writeChecksums } from "../tools/release-files.mjs";
 
 test("splitOpenConnectionWarnings ignores media download files without updater hints", () => {
   const media = [{
@@ -64,7 +66,56 @@ test("suiteCheck catches test-suite device mismatch and D80 budget overflow", ()
       from: "test",
     }));
     const problems = suiteCheck(dir);
-    assert.ok(problems.some((p) => p.includes("test-suite:") && p.includes("not declared in suite.json")), problems.join("\n"));
+    assert.ok(problems.some((p: string) => p.includes("test-suite:") && p.includes("not declared in suite.json")), problems.join("\n"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("suiteCheck maps test-suite device mac to ks-suite.json platform macos", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-sc-mac-"));
+  try {
+    mkdirSync(join(dir, "test-suite", "cases"), { recursive: true });
+    writeFileSync(join(dir, "ks-suite.json"), JSON.stringify({
+      platforms: ["macos", "windows"],
+    }));
+    writeFileSync(join(dir, "test-suite", "suite.json"), JSON.stringify({
+      app: "demo",
+      devices: ["mac", "windows"],
+      maxDeviceSeconds: 1200,
+      maxTotalSeconds: 1800,
+    }));
+    writeFileSync(join(dir, "test-suite", "run.sh"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(dir, "test-suite", "run.sh"), 0o755);
+    writeFileSync(join(dir, "test-suite", "cases", "01.json"), JSON.stringify({
+      id: "01",
+      title: "Mac check",
+      devices: ["mac"],
+      run: "test-suite/run.sh",
+      expect: ["ok"],
+      seconds: 60,
+      level: "core",
+      paths: [],
+      from: "test",
+    }));
+    const okProblems = suiteCheck(dir);
+    assert.ok(
+      !okProblems.some((p: string) => p.includes("not in ks-suite.json platforms")),
+      okProblems.join("\n"),
+    );
+
+    // An undeclared device must still be rejected.
+    writeFileSync(join(dir, "test-suite", "suite.json"), JSON.stringify({
+      app: "demo",
+      devices: ["mac", "windows", "android"],
+      maxDeviceSeconds: 1200,
+      maxTotalSeconds: 1800,
+    }));
+    const badProblems = suiteCheck(dir);
+    assert.ok(
+      badProblems.some((p: string) => p.includes('device "android" is not in ks-suite.json platforms')),
+      badProblems.join("\n"),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -107,7 +158,7 @@ test("verifyDistForTree accepts same-tree commit, rejects changed tree and symli
     // Variant mismatch fails
     const badVar = verifyDistForTree({ distDir: dist, repoDir: repo, variant: "prod" });
     assert.equal(badVar.ok, false);
-    assert.ok(badVar.problems.some((p) => p.includes("variant mismatch")));
+    assert.ok(badVar.problems.some((p: string) => p.includes("variant mismatch")));
 
     // Changed tree fails
     writeFileSync(join(repo, "a.txt"), "changed\n");
@@ -115,14 +166,14 @@ test("verifyDistForTree accepts same-tree commit, rejects changed tree and symli
     execFileSync("git", ["-C", repo, "commit", "-q", "-m", "c2"]);
     const badTree = verifyDistForTree({ distDir: dist, repoDir: repo, variant: "dev" });
     assert.equal(badTree.ok, false);
-    assert.ok(badTree.problems.some((p) => p.includes("tree mismatch")));
+    assert.ok(badTree.problems.some((p: string) => p.includes("tree mismatch")));
 
     // Symlink dist refused
     const symDist = join(root, "dist-symlink");
     symlinkSync(dist, symDist);
     const badSym = verifyDistForTree({ distDir: symDist, metaDir: meta, repoDir: repo });
     assert.equal(badSym.ok, false);
-    assert.ok(badSym.problems.some((p) => p.includes("symlink")));
+    assert.ok(badSym.problems.some((p: string) => p.includes("symlink")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

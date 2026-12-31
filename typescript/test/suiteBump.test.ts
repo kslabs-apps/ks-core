@@ -1,6 +1,7 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseArgs, rewriteManifestPin, selectApps } from "./suite-bump.mjs";
+// @ts-ignore: a plain JavaScript module
+import { parseArgs, rewriteManifestPin, selectApps } from "../tools/suite-bump.mjs";
 
 test("parseArgs validates tag and state", () => {
   assert.deepEqual(parseArgs(["--tag", "v0.41.0", "--dry-run"]), {
@@ -28,6 +29,13 @@ test("rewriteManifestPin canonicalizes Cargo.toml and package.json URLs and tags
     pkgOut,
     '{\n  "dependencies": {\n    "ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#v0.41.0"\n  }\n}\n',
   );
+
+  const pkgCore = '{\n  "dependencies": {\n    "ks-core": "git+https://github.com/kslabs-apps/ks-utility.git#v0.40.0"\n  }\n}\n';
+  const pkgCoreOut = rewriteManifestPin(pkgCore, "package.json", "v0.41.0");
+  assert.equal(
+    pkgCoreOut,
+    '{\n  "dependencies": {\n    "ks-core": "git+https://github.com/kslabs-apps/ks-core.git#v0.41.0"\n  }\n}\n',
+  );
 });
 
 test("selectApps filters active by default and includes all on --state all", () => {
@@ -38,6 +46,6 @@ test("selectApps filters active by default and includes all on --state all", () 
       { id: "c", state: "planned" },
     ],
   };
-  assert.deepEqual(selectApps(reg, "active").map((a) => a.id), ["a"]);
-  assert.deepEqual(selectApps(reg, "all").map((a) => a.id), ["a", "b", "c"]);
+  assert.deepEqual(selectApps(reg, "active").map((a: { id: string }) => a.id), ["a"]);
+  assert.deepEqual(selectApps(reg, "all").map((a: { id: string }) => a.id), ["a", "b", "c"]);
 });
