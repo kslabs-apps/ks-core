@@ -20,7 +20,7 @@ http = []
 signed-update = ["app-update", "dep:ed25519-dalek"]
 # Optional curl-based HTTP transport for app_update::engine: invokes the system /usr/bin/curl
 # (macOS/Unix) or System32\curl.exe (Windows). Standard library only: adds no dependency.
-curl-transport = ["app-update"]
+curl-transport = ["app-update", "http"]
 # The clean-room media module (specs/plan-media-engine.md, phase 1): probe, merge, TS to MP4.
 # Standard library only: the feature adds no dependency.
 media = []

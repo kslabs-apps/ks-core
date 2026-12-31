@@ -117,6 +117,6 @@ fn the_curl_transport_feature_is_off_by_default_and_adds_no_crate() {
     assert!(enabled_features(&["--features", "curl-transport"]).iter().any(|f| f == "curl-transport"), "the check can see the feature when it is on");
     assert_eq!(tree(&["--features", "curl-transport"]), BTreeSet::new());
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
-    assert!(manifest.contains(r#"curl-transport = ["app-update"]"#));
+    assert!(manifest.contains(r#"curl-transport = ["app-update", "http"]"#));
     assert!(manifest.contains(r#"default = ["app-update", "http"]"#));
 }

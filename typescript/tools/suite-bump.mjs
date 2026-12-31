@@ -43,6 +43,10 @@ export function parseArgs(argv) {
   return opts;
 }
 
+const KS_CRATE_RE = /\b(?:ks-(?:core|utility|file-index))\b/;
+const KS_URL_LINE_RE = /https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?(?=")/;
+const CARGO_DEP_SUBTABLE_RE = /^\s*\[\s*(?:workspace\.)?(?:target\.[^[\]]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\.(?:"([^"]+)"|'([^']+)'|([\w-]+))\s*\]\s*(?:#.*)?$/;
+
 /** Updates a `package.json` or `Cargo.toml` text to canonical `ks-core` URL and `tag`. */
 export function rewriteManifestPin(text, fileName, tag) {
   if (fileName.endsWith("package.json")) {
@@ -52,17 +56,104 @@ export function rewriteManifestPin(text, fileName, tag) {
     );
   }
   if (fileName.endsWith("Cargo.toml")) {
-    return text
-      .replace(
-        /(https:\/\/github\.com\/)(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?(?=")/g,
-        CANONICAL_URL,
-      )
-      .replace(
-        /^([^\n]*ks-(?:core|utility)[^\n]*\b(?:tag|rev)\s*=\s*")(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/gm,
-        (_m, pre, end) => `${pre.replace(/\brev(\s*=\s*")$/, "tag$1")}${tag}${end}`,
-      );
+    const canonicalized = text.replace(
+      /(https:\/\/github\.com\/)(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?(?=")/g,
+      CANONICAL_URL,
+    );
+    const lines = canonicalized.split(/\r?\n/);
+    const eol = canonicalized.includes("\r\n") ? "\r\n" : "\n";
+    let inKsSubtable = false;
+    // Pre-scan subtable bodies so `tag`/`rev` before `git = ".../ks-core"` is also rewritten.
+    const tableIsKs = new Map();
+    let curHeader = -1;
+    let curKey = "";
+    let curBody = "";
+    const finishTable = () => {
+      if (curHeader >= 0) {
+        tableIsKs.set(
+          curHeader,
+          curKey === "ks-utility" || curKey === "ks-file-index" || curKey === "ks-core" || KS_URL_LINE_RE.test(curBody),
+        );
+      }
+      curHeader = -1;
+      curKey = "";
+      curBody = "";
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*\[/.test(line)) {
+        finishTable();
+        const m = CARGO_DEP_SUBTABLE_RE.exec(line);
+        if (m) {
+          curHeader = i;
+          curKey = m[1] ?? m[2] ?? m[3];
+        }
+      } else if (curHeader >= 0) {
+        curBody += `${line}\n`;
+      }
+    }
+    finishTable();
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*\[/.test(line)) {
+        inKsSubtable = Boolean(tableIsKs.get(i));
+        continue;
+      }
+      if (inKsSubtable) {
+        lines[i] = line.replace(
+          /^(\s*)(?:tag|rev)(\s*=\s*")(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/,
+          `$1tag$2${tag}$3`,
+        );
+      } else if (KS_CRATE_RE.test(line) || KS_URL_LINE_RE.test(line)) {
+        lines[i] = line.replace(
+          /^([^\n]*\b(?:tag|rev)\s*=\s*")(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/,
+          (_m, pre, end) => `${pre.replace(/\brev(\s*=\s*")$/, "tag$1")}${tag}${end}`,
+        );
+      }
+    }
+    return lines.join(eol);
   }
   return text;
+}
+
+/** Collects Cargo package names pinned to `ks-core` / `ks-utility` in a `Cargo.toml` text. */
+export function cargoKsPackages(text) {
+  const pkgs = new Set();
+  const field = (body, k) => new RegExp(`\\b${k}\\s*=\\s*"([^"]+)"`).exec(body)?.[1];
+  const lines = text.split(/\r?\n/);
+  let subKey = null;
+  let subBody = "";
+  const flush = () => {
+    if (subKey !== null) {
+      const pkg = field(subBody, "package");
+      if (subKey === "ks-utility" || subKey === "ks-file-index" || pkg === "ks-utility" || pkg === "ks-file-index" || KS_URL_LINE_RE.test(subBody)) {
+        pkgs.add(pkg ?? subKey);
+      }
+      subKey = null;
+      subBody = "";
+    }
+  };
+  for (const line of lines) {
+    if (/^\s*\[/.test(line)) {
+      flush();
+      const m = CARGO_DEP_SUBTABLE_RE.exec(line);
+      if (m) subKey = m[1] ?? m[2] ?? m[3];
+      continue;
+    }
+    if (subKey !== null) { subBody += `${line}\n`; continue; }
+    const m = /^\s*("?[\w-]+"?|'[\w-]+')\s*=\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const key = m[1].replace(/^["']|["']$/g, "");
+    const rhs = m[2];
+    const pkg = field(rhs, "package");
+    if (/\bworkspace\s*=\s*true\b/.test(rhs)) continue;
+    if (key === "ks-utility" || key === "ks-file-index" || pkg === "ks-utility" || pkg === "ks-file-index" || KS_URL_LINE_RE.test(rhs)) {
+      pkgs.add(pkg ?? key);
+    }
+  }
+  flush();
+  return [...pkgs];
 }
 
 /** Filters `suite-registry.json` apps according to `--state`. */
@@ -150,12 +241,12 @@ export function bumpApp({
       changed.push("package-lock.json");
     }
   }
-  const cargoLockDirs = new Set();
+  const cargoLockPkgs = new Map();
   for (const dir of cargoDirs) {
     let cur = dir;
     while (true) {
       if (existsSync(join(cur, "Cargo.lock"))) {
-        cargoLockDirs.add(cur);
+        if (!cargoLockPkgs.has(cur)) cargoLockPkgs.set(cur, new Set());
         break;
       }
       if (cur === appDir) break;
@@ -164,8 +255,26 @@ export function bumpApp({
       cur = parent;
     }
   }
-  for (const dir of cargoLockDirs) {
-    exec("cargo", ["update", "-p", "ks-utility"], { cwd: dir, stdio: "inherit" });
+  for (const rel of tracked) {
+    if (!rel.endsWith("Cargo.toml")) continue;
+    const fp = join(appDir, rel);
+    const pkgs = cargoKsPackages(readFileSync(fp, "utf8"));
+    let cur = dirname(fp);
+    while (true) {
+      if (cargoLockPkgs.has(cur)) {
+        for (const p of pkgs) cargoLockPkgs.get(cur).add(p);
+        break;
+      }
+      if (cur === appDir) break;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  for (const [dir, pkgs] of cargoLockPkgs) {
+    const targets = pkgs.size > 0 ? [...pkgs].sort() : ["ks-utility"];
+    const args = ["update", ...targets.flatMap((p) => ["-p", p])];
+    exec("cargo", args, { cwd: dir, stdio: "inherit" });
     changed.push("Cargo.lock");
   }
 

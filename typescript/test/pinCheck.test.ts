@@ -227,3 +227,53 @@ test("the readers: declarations and lock resolutions", () => {
   assert.deepEqual(cargoLockResolutions(`source = "git+https://github.com/kslabs-apps/ks-core?tag=v0.34.1#${NEW.commit}"`), [{ ref: "v0.34.1", sha: NEW.commit }]);
   assert.deepEqual(npmLockResolutions(`"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"`).shas, [NEW.commit]);
 });
+
+// issue: KU-050
+test("Cargo: workspace = true / .workspace = true resolves against nearest ancestor [workspace.dependencies] and ks-file-index is checked", () => {
+  const root = base();
+  write(root, "package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}`);
+  write(root, "package-lock.json", `{"packages": {"": {"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}, "node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"}}}`);
+  write(root, "Cargo.toml", `[workspace]\nmembers = [".", "crates/a", "crates/b"]\n[workspace.dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-core", tag = "${NEW.tag}", default-features = false }\nks-file-index = { git = "https://github.com/kslabs-apps/ks-core", tag = "${NEW.tag}" }\n[dependencies]\nks-utility = { workspace = true, features = ["app-update"] }\n`);
+  write(root, "crates/a/Cargo.toml", `[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility.workspace = true\n`);
+  write(root, "crates/b/Cargo.toml", `[package]\nname = "b"\nversion = "0.0.0"\n[dependencies]\nks-file-index.workspace = true\n`);
+  write(root, "Cargo.lock", `[[package]]\nname = "ks-utility"\nversion = "0.0.0"\nsource = "git+https://github.com/kslabs-apps/ks-core?tag=${NEW.tag}#${NEW.commit}"\n\n[[package]]\nname = "ks-file-index"\nversion = "0.0.0"\nsource = "git+https://github.com/kslabs-apps/ks-core?tag=${NEW.tag}#${NEW.commit}"\n`);
+  write(root, "src/main.rs", "use ks_utility::app_update;\nfn main() {}\n");
+  assert.deepEqual(run(root), []);
+
+  // Missing ancestor [workspace.dependencies] entry must fail clearly.
+  const orphan = base();
+  write(orphan, "package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}`);
+  write(orphan, "package-lock.json", `{"packages": {"": {"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}, "node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"}}}`);
+  write(orphan, "Cargo.toml", `[workspace]\nmembers = ["crates/a"]\n`);
+  write(orphan, "crates/a/Cargo.toml", `[package]\nname = "a"\nversion = "0.0.0"\n[dependencies]\nks-utility.workspace = true\n`);
+  assert.match(pins(run(orphan)), /crates\/a\/Cargo\.toml declares ks-utility with workspace = true, but no ancestor \[workspace\.dependencies\] pins it/);
+
+  // Stale ks-file-index tag in [workspace.dependencies] must be flagged alongside CONFLICT.
+  const staleIdx = base();
+  write(staleIdx, "package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}`);
+  write(staleIdx, "package-lock.json", `{"packages": {"": {"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}, "node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"}}}`);
+  write(staleIdx, "Cargo.toml", `[workspace]\nmembers = ["crates/b"]\n[workspace.dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-core", tag = "${NEW.tag}" }\nks-file-index = { git = "https://github.com/kslabs-apps/ks-core", tag = "${OLD.tag}" }\n`);
+  write(staleIdx, "crates/b/Cargo.toml", `[package]\nname = "b"\nversion = "0.0.0"\n[dependencies]\nks-file-index.workspace = true\n`);
+  write(staleIdx, "Cargo.lock", `[[package]]\nname = "ks-utility"\nsource = "git+https://github.com/kslabs-apps/ks-core?tag=${NEW.tag}#${NEW.commit}"\n\n[[package]]\nname = "ks-file-index"\nsource = "git+https://github.com/kslabs-apps/ks-core?tag=${OLD.tag}#${OLD.commit}"\n`);
+  const staleOut = pins(run(staleIdx));
+  assert.match(staleOut, /pins ks-file-index v0\.29\.0, not the newest tag v0\.30\.0/);
+  assert.match(staleOut, /CONFLICT/);
+
+  // Missing ks-file-index resolution in Cargo.lock must be flagged.
+  const missingLock = base();
+  write(missingLock, "package.json", `{"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}`);
+  write(missingLock, "package-lock.json", `{"packages": {"": {"dependencies": {"ks-utility": "git+https://github.com/kslabs-apps/ks-core.git#${NEW.tag}"}}, "node_modules/ks-utility": {"resolved": "git+ssh://git@github.com/kslabs-apps/ks-core.git#${NEW.commit}"}}}`);
+  write(missingLock, "Cargo.toml", `[workspace.dependencies]\nks-utility = { git = "https://github.com/kslabs-apps/ks-core", tag = "${NEW.tag}" }\nks-file-index = { git = "https://github.com/kslabs-apps/ks-core", tag = "${NEW.tag}" }\n`);
+  write(missingLock, "Cargo.lock", `[[package]]\nname = "ks-utility"\nsource = "git+https://github.com/kslabs-apps/ks-core?tag=${NEW.tag}#${NEW.commit}"\n`);
+  assert.match(pins(run(missingLock)), /Cargo\.lock does not resolve ks-file-index \(MISSING\)/);
+
+  // Arbitrary crate pointing at ks-core git URL is recognized too.
+  assert.deepEqual(
+    cargoDeclarations('[workspace.dependencies]\nks-other = { git = "https://github.com/kslabs-apps/ks-core", tag = "v0.30.0" }\n'),
+    [{ ref: "v0.30.0", kind: "tag" }],
+  );
+  assert.deepEqual(
+    cargoDeclarations('[dependencies]\nks-utility = { workspace = true, features = ["app-update"] }\nks-file-index.workspace = true\n'),
+    [{ ref: "workspace = true", kind: "workspace" }, { ref: "workspace = true", kind: "workspace" }],
+  );
+});

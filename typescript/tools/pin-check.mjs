@@ -45,31 +45,101 @@ export function npmDeclarations(text) {
   return out;
 }
 
-/** ks-utility declarations in a Cargo.toml text: [{ ref, kind }]. */
-export function cargoDeclarations(text) {
+const KS_GIT_URL_RE = /\bgit\s*=\s*"[^"]*\/ks-(?:core|utility)(?:\.git)?(?:[/?#][^"]*)?"/;
+const KS_CRATES = new Set(["ks-utility", "ks-file-index"]);
+const DEP_SECTION_RE = /^\s*\[\s*(?:(workspace)\.)?(?:target\.[^[\]]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\s*\]\s*$/;
+const DEP_SUBTABLE_RE = /^\s*\[\s*(?:(workspace)\.)?(?:target\.[^[\]]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\.(?:"([^"]+)"|'([^']+)'|([\w-]+))\s*\]\s*$/;
+
+function stripTomlComment(line) {
+  let quote = null;
+  let esc = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (esc) { esc = false; continue; }
+    if (quote === '"') {
+      if (ch === "\\") esc = true;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else {
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "#") return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function unquoteKey(raw) {
+  return raw.replace(/^["']|["']$/g, "");
+}
+
+function parseCargoDeclarations(text) {
   const out = [];
-  const entry = (body) => {
-    const field = (k) => new RegExp(`\\b${k}\\s*=\\s*"([^"]+)"`).exec(body)?.[1];
-    const tag = field("tag"), rev = field("rev"), branch = field("branch");
-    if (!/\bgit\s*=/.test(body)) out.push({ ref: field("path") ?? field("version") ?? "no git source", kind: "other" });
-    else if (tag) out.push({ ref: tag, kind: TAG.test(tag) ? "tag" : "other" });
-    else if (rev) out.push({ ref: rev, kind: "rev" });
-    else out.push({ ref: branch ?? "the default branch", kind: "branch" });
+  const field = (body, k) => new RegExp(`\\b${k}\\s*=\\s*"([^"]+)"`).exec(body)?.[1];
+  const entry = (dep, body, inWorkspace) => {
+    const tag = field(body, "tag"), rev = field(body, "rev"), branch = field(body, "branch");
+    if (!inWorkspace && /\bworkspace\s*=\s*true\b/.test(body)) {
+      out.push({ dep, ref: "workspace = true", kind: "workspace", inWorkspace });
+    } else if (!/\bgit\s*=/.test(body)) {
+      out.push({ dep, ref: field(body, "path") ?? field(body, "version") ?? "no git source", kind: "other", inWorkspace });
+    } else if (tag) {
+      out.push({ dep, ref: tag, kind: TAG.test(tag) ? "tag" : "other", inWorkspace });
+    } else if (rev) {
+      out.push({ dep, ref: rev, kind: "rev", inWorkspace });
+    } else {
+      out.push({ dep, ref: branch ?? "the default branch", kind: "branch", inWorkspace });
+    }
   };
   const lines = text.split(/\r?\n/);
-  let table = null; // the body of a [dependencies.ks-utility] table
-  const flush = () => { if (table !== null) entry(table); table = null; };
-  for (const line of lines) {
+  let inDeps = false;
+  let inWorkspace = false;
+  let subtable = null; // { key, inWorkspace, body }
+  const flush = () => {
+    if (subtable !== null) {
+      const pkg = field(subtable.body, "package");
+      const dep = pkg ?? subtable.key;
+      if (KS_CRATES.has(subtable.key) || KS_CRATES.has(pkg) || KS_GIT_URL_RE.test(subtable.body)) {
+        entry(dep, subtable.body, subtable.inWorkspace);
+      }
+      subtable = null;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = stripTomlComment(rawLine);
     if (/^\s*\[/.test(line)) {
       flush();
-      if (/^\s*\[(?:[\w.-]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\.ks-utility\]/.test(line)) table = "";
+      const sub = DEP_SUBTABLE_RE.exec(line);
+      if (sub) {
+        inDeps = false;
+        inWorkspace = Boolean(sub[1]);
+        subtable = { key: sub[2] ?? sub[3] ?? sub[4], inWorkspace, body: "" };
+        continue;
+      }
+      const sec = DEP_SECTION_RE.exec(line);
+      inDeps = Boolean(sec);
+      inWorkspace = Boolean(sec?.[1]);
       continue;
     }
-    if (table !== null) { table += `${line}\n`; continue; }
-    if (/^\s*ks-utility(?:\.workspace)?\s*=/.test(line) || /\bpackage\s*=\s*"ks-utility"/.test(line)) entry(line);
+    if (subtable !== null) { subtable.body += `${line}\n`; continue; }
+    if (!inDeps) continue;
+    const m = /^\s*("?[\w-]+"?|'[\w-]+')(?:\.([\w.-]+))?\s*=\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const key = unquoteKey(m[1]);
+    const subKey = m[2];
+    const rhs = m[3];
+    const body = subKey ? `${subKey} = ${rhs}` : rhs;
+    const pkg = field(body, "package");
+    if (KS_CRATES.has(key) || KS_CRATES.has(pkg) || KS_GIT_URL_RE.test(body)) {
+      entry(pkg ?? key, body, inWorkspace);
+    }
   }
   flush();
   return out;
+}
+
+/** ks-utility / ks-core crate declarations in a Cargo.toml text: [{ ref, kind }]. */
+export function cargoDeclarations(text) {
+  return parseCargoDeclarations(text).map(({ ref, kind }) => ({ ref, kind }));
 }
 
 /** What a package-lock.json resolves ks-utility to: the full commits, and the refs it records. */
@@ -99,17 +169,47 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
   const stale = (t) => (TAG.test(t) ? `${t} is older than the newest tag ${newest.tag}` : `${t} is not the newest tag ${newest.tag}`);
   const manifests = all.filter((f) => /^(package\.json|Cargo\.toml)$/.test(basename(f)));
   const declared = [];
+  const workspaceRefs = [];
+  const cargoCache = new Map();
+  const readCargoParsed = (f) => {
+    if (!cargoCache.has(f)) cargoCache.set(f, parseCargoDeclarations(readText(f)));
+    return cargoCache.get(f);
+  };
   for (const f of manifests) {
     const text = readText(f);
-    if (!/ks-utility/.test(text)) continue;
-    const found = basename(f) === "package.json" ? npmDeclarations(text) : cargoDeclarations(text);
-    if (found === null) { problems.push(`${rel(f)}: not valid JSON, so its ks-utility pin cannot be read`); continue; }
-    for (const d of found) declared.push({ ...d, file: f });
+    if (basename(f) === "package.json") {
+      if (!/ks-utility/.test(text)) continue;
+      const found = npmDeclarations(text);
+      if (found === null) { problems.push(`${rel(f)}: not valid JSON, so its ks-utility pin cannot be read`); continue; }
+      for (const d of found) declared.push({ ...d, dep: "ks-utility", file: f });
+    } else {
+      if (!/ks-(?:utility|core|file-index)/.test(text)) continue;
+      const found = readCargoParsed(f);
+      for (const d of found) {
+        if (d.kind === "workspace") workspaceRefs.push({ ...d, file: f });
+        else declared.push({ ...d, file: f });
+      }
+    }
+  }
+  // Resolve `workspace = true` / `.workspace = true` against the nearest ancestor `[workspace.dependencies]`.
+  for (const wr of workspaceRefs) {
+    let resolved = false;
+    for (let dir = dirname(wr.file); ; dir = dirname(dir)) {
+      const candidate = join(dir, "Cargo.toml");
+      if (existsSync(candidate)) {
+        const wsEntry = readCargoParsed(candidate).find((e) => e.inWorkspace && e.dep === wr.dep);
+        if (wsEntry) { resolved = true; break; }
+      }
+      if (dir === root || dirname(dir) === dir || !dir.startsWith(root)) break;
+    }
+    if (!resolved) {
+      problems.push(`${rel(wr.file)} declares ${wr.dep} with workspace = true, but no ancestor [workspace.dependencies] pins it`);
+    }
   }
 
   // ---- the stack
   const kotlin = existsSync(join(root, "settings.gradle.kts")) || /path\s*=\s*ks-utility\b/.test(readText(join(root, ".gitmodules")));
-  const tauri = all.some((f) => basename(f) === "tauri.conf.json") || declared.length > 0;
+  const tauri = all.some((f) => basename(f) === "tauri.conf.json") || declared.length > 0 || workspaceRefs.length > 0;
   if (!kotlin && !tauri) {
     problems.push("the ks-utility pin cannot be checked: no settings.gradle.kts (a Kotlin app) and no tauri.conf.json or package.json/Cargo.toml naming ks-utility (a Tauri app)");
     return problems;
@@ -156,14 +256,15 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
     if (rustUses && cargo.length === 0) problems.push("ks-utility pin MISSING: Rust code uses ks_utility but no Cargo.toml depends on ks-utility");
     for (const d of declared) {
       const at = rel(d.file);
+      const name = d.dep ?? "ks-utility";
       if (d.kind === "tag") {
-        if (!isNewestTag(d.ref)) problems.push(`${at} pins ks-utility ${d.ref}, not the newest tag ${newest.tag} (STALE: ${stale(d.ref)}); move the pin first (the suite's release cycle, step 1)`);
+        if (!isNewestTag(d.ref)) problems.push(`${at} pins ${name} ${d.ref}, not the newest tag ${newest.tag} (STALE: ${stale(d.ref)}); move the pin first (the suite's release cycle, step 1)`);
       } else if (d.kind === "rev") {
-        if (!devOk(d.ref)) problems.push(`${at} pins ks-utility commit ${short(d.ref)}, not the newest tag ${newest.tag}; only a DEV build may pin a commit, and only one of ks-utility's main`);
+        if (!devOk(d.ref)) problems.push(`${at} pins ${name} commit ${short(d.ref)}, not the newest tag ${newest.tag}; only a DEV build may pin a commit, and only one of ks-utility's main`);
       } else if (d.kind === "branch") {
-        problems.push(`${at} pins ks-utility branch ${d.ref} (pin a tag, or in a DEV build a commit)`);
+        problems.push(`${at} pins ${name} branch ${d.ref} (pin a tag, or in a DEV build a commit)`);
       } else {
-        problems.push(`${at} pins ks-utility as "${d.ref}", not a git tag of ks-utility (pin the newest tag ${newest.tag})`);
+        problems.push(`${at} pins ${name} as "${d.ref}", not a git tag of ks-utility (pin the newest tag ${newest.tag})`);
       }
     }
     // The same pin may be written as a short or a long commit; two tags, or two different commits, disagree.
@@ -185,8 +286,9 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
       const isNpm = basename(d.file) === "package.json";
       const lock = isNpm ? (existsSync(join(dirname(d.file), "package-lock.json")) ? join(dirname(d.file), "package-lock.json") : null) : lockOf(d.file, "Cargo.lock");
       if (!lock) { problems.push(`${rel(d.file)} pins ks-utility but ${isNpm ? "package-lock.json" : "Cargo.lock"} is MISSING: commit the lock file, it records the commit the build gets`); continue; }
-      if (want === null || seen.has(`${lock}:${d.ref}`)) continue; // a manifest already reported as not right
-      seen.add(`${lock}:${d.ref}`);
+      const depKey = isNpm ? "npm" : (d.dep ?? "ks-utility");
+      if (want === null || seen.has(`${lock}:${depKey}:${d.ref}`)) continue; // a manifest already reported as not right
+      seen.add(`${lock}:${depKey}:${d.ref}`);
       const text = readText(lock);
       const matches = (sha) => (want === devCommit && want !== newest.commit ? sameCommit(sha, want) : sha === want);
       if (isNpm) {
@@ -195,11 +297,15 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
         for (const sha of shas) if (!matches(sha)) problems.push(`${rel(lock)} resolves ks-utility ${short(sha)}, not ${d.ref} (${short(want)}): STALE lock file; run npm install`);
         for (const r of lockRefs) if (r !== d.ref) problems.push(`${rel(lock)} records ks-utility ${r}, ${rel(d.file)} pins ${d.ref}: CONFLICT; run npm install`);
       } else {
+        const name = d.dep ?? "ks-utility";
         const res = cargoLockResolutions(text);
-        if (res.length === 0) problems.push(`${rel(lock)} does not resolve ks-utility (MISSING): run cargo update -p ks-utility after moving the pin`);
+        if (res.length === 0) problems.push(`${rel(lock)} does not resolve ${name} (MISSING): run cargo update -p ${name} after moving the pin`);
+        else if (name !== "ks-utility" && !new RegExp(`name\\s*=\\s*"${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\s*\\n(?:[^[]*\\n)?source\\s*=\\s*"git\\+https://github\\.com/[\\w.-]+/ks-(?:core|utility)`).test(text)) {
+          problems.push(`${rel(lock)} does not resolve ${name} (MISSING): run cargo update -p ${name} after moving the pin`);
+        }
         for (const r of res) {
-          if (!matches(r.sha)) problems.push(`${rel(lock)} resolves ks-utility ${short(r.sha)}, not ${d.ref} (${short(want)}): STALE lock file; run cargo update -p ks-utility`);
-          else if (r.ref && r.ref !== d.ref && !sameCommit(r.ref, d.ref)) problems.push(`${rel(lock)} records ks-utility ${r.ref}, ${rel(d.file)} pins ${d.ref}: CONFLICT; run cargo update -p ks-utility`);
+          if (!matches(r.sha)) problems.push(`${rel(lock)} resolves ks-utility ${short(r.sha)}, not ${d.ref} (${short(want)}): STALE lock file; run cargo update -p ${name}`);
+          else if (r.ref && r.ref !== d.ref && !sameCommit(r.ref, d.ref)) problems.push(`${rel(lock)} records ks-utility ${r.ref}, ${rel(d.file)} pins ${d.ref}: CONFLICT; run cargo update -p ${name}`);
         }
       }
     }

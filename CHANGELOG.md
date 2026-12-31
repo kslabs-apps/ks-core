@@ -4,6 +4,17 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-12-31
+
+### Fixed
+- **Rust `curl-transport` feature declares `"http"` (`rust/Cargo.toml`, `rust/tests/dependencies.rs`, `.github/workflows/ci.yml`):** fixes compilation with `--no-default-features --features "signed-update,curl-transport"` (used by `ks-code`) and adds that CI matrix step.
+- **`pin-check.mjs` & `suite-bump.mjs` workspace inheritance and `ks-file-index` lockstep:** resolves `workspace = true` / `.workspace = true` in member `Cargo.toml` files against the nearest ancestor `[workspace.dependencies]` table (erroring only when no ancestor pins it), recognizes `ks-file-index` and any crate whose `git` URL points to `ks-(?:core|utility)`, bumps them in lockstep (including multi-line `[...dependencies.<crate>]` tables), and passes all bumped crates to `cargo update -p ...`.
+- **`suite-check.mjs` `MAC_IN_PLACE` recognizes `engine::install`:** matches `/\b(?:install|engine)::install(?:_\w+)?\s*\(/` so Rust apps calling `app_update::engine::install(...)` pass the Mac in-place update rule.
+- **Rust `app_update::engine::check` sends `If-None-Match` when `UpToDate`:** sends the saved ETag when `known.is_none()` (still bypassing when `known` is invalid so a full `200` recovers it) and returns `CheckOutcome::UpToDate` preserving the ETag on `304 Not Modified`.
+- **`mac-runtime.gradle.kts` & `class-sharing.gradle.kts` Compose 1.12.2 + configuration-cache fixes:** sets `createRuntimeImage.javaHome` inside `gradle.taskGraph.whenReady` (Compose 1.12.2 overwrites `configureEach` and `afterEvaluate`), removes script-object captures from `doFirst`/`doLast` (`task.logger.lifecycle(...)` in both scripts), so `org.gradle.configuration-cache=true` succeeds cleanly.
+- **`release-build.mjs` FFmpeg cache enabled on macOS prod builds too:** widens the `prepareReleaseFfmpegCache` gate from `platform === "windows"` to `platform === "windows" || platform === "mac"` (defaulting `inputs.platform` to `platform` when omitted).
+- **`suite-check.mjs` skips legacy script-only `test-suite/` folders:** guards `loadAndValidateSuite` on `test-suite/suite.json` so pre-Spec-19 script directories (such as `ks-jaiplayer`) do not hard-fail `own-check`.
+
 ## [0.41.1] - 2026-12-31
 
 ### Fixed
