@@ -295,7 +295,7 @@ test("recordDeviceRoundFromResults enforces clean tree, complete core results, a
         },
         cleanGit,
       ),
-    /full 40-char hex hash/,
+    /full 40- or 64-char hex hash/,
   );
 
   assert.throws(

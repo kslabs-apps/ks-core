@@ -36,6 +36,7 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
+import { GIT_OID_HEX_SRC } from "./git-oid.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDistForTree, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
@@ -504,8 +505,9 @@ export function runPreflight({
 /** Exports git submodules pinned at `commit` (recursively) from their local checkouts. */
 function extractSubmodules(repoDir, commit, destDir, exec = execFileSync) {
   const tree = String(exec("git", ["-C", repoDir, "ls-tree", "-r", commit], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  const submoduleLineRe = new RegExp(`^160000\\s+commit\\s+(${GIT_OID_HEX_SRC})\\t(.+)$`);
   for (const line of tree.split(/\r?\n/)) {
-    const m = /^160000\s+commit\s+([0-9a-f]{40})\t(.+)$/.exec(line);
+    const m = submoduleLineRe.exec(line);
     if (!m) continue;
     const [, subSha, subPath] = m;
     if (!isPlainPath(subPath)) throw new Error(`unsafe submodule path: ${subPath}`);

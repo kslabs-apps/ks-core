@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { GIT_OID_PREFIX_SRC } from "./git-oid.mjs";
 
 const CANONICAL_URL = "https://github.com/kslabs-apps/ks-core";
 const CANONICAL_GIT_URL = `${CANONICAL_URL}.git`;
@@ -46,12 +47,15 @@ export function parseArgs(argv) {
 const KS_CRATE_RE = /\b(?:ks-(?:core|utility|file-index))\b/;
 const KS_URL_LINE_RE = /https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?(?=")/;
 const CARGO_DEP_SUBTABLE_RE = /^\s*\[\s*(?:workspace\.)?(?:target\.[^[\]]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\.(?:"([^"]+)"|'([^']+)'|([\w-]+))\s*\]\s*(?:#.*)?$/;
+const NPM_PIN_RE = new RegExp(`("(ks-(?:core|utility))"\\s*:\\s*"git\\+https:\\/\\/github\\.com\\/(?:kumasumit|kslabs-apps)\\/ks-(?:core|utility)(?:\\.git)?#)(?:v\\d+\\.\\d+\\.\\d+|${GIT_OID_PREFIX_SRC})(")`, "g");
+const CARGO_SUBTABLE_PIN_RE = new RegExp(`^(\\s*)(?:tag|rev)(\\s*=\\s*")(?:v\\d+\\.\\d+\\.\\d+|${GIT_OID_PREFIX_SRC})(")`);
+const CARGO_INLINE_PIN_RE = new RegExp(`^([^\\n]*\\b(?:tag|rev)\\s*=\\s*")(?:v\\d+\\.\\d+\\.\\d+|${GIT_OID_PREFIX_SRC})(")`);
 
 /** Updates a `package.json` or `Cargo.toml` text to canonical `ks-core` URL and `tag`. */
 export function rewriteManifestPin(text, fileName, tag) {
   if (fileName.endsWith("package.json")) {
     return text.replace(
-      /("(ks-(?:core|utility))"\s*:\s*"git\+https:\/\/github\.com\/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)(?:\.git)?#)(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/g,
+      NPM_PIN_RE,
       (_m, _pre, depKey, end) => `"${depKey}": "git+${CANONICAL_GIT_URL}#${tag}${end}`,
     );
   }
@@ -102,12 +106,12 @@ export function rewriteManifestPin(text, fileName, tag) {
       }
       if (inKsSubtable) {
         lines[i] = line.replace(
-          /^(\s*)(?:tag|rev)(\s*=\s*")(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/,
+          CARGO_SUBTABLE_PIN_RE,
           `$1tag$2${tag}$3`,
         );
       } else if (KS_CRATE_RE.test(line) || KS_URL_LINE_RE.test(line)) {
         lines[i] = line.replace(
-          /^([^\n]*\b(?:tag|rev)\s*=\s*")(?:v\d+\.\d+\.\d+|[0-9a-f]{7,40})(")/,
+          CARGO_INLINE_PIN_RE,
           (_m, pre, end) => `${pre.replace(/\brev(\s*=\s*")$/, "tag$1")}${tag}${end}`,
         );
       }

@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { pinProblems } from "./pin-check.mjs";
 import { appCapabilityProblems, utilityCapabilityProblems } from "./capability-check.mjs";
 import { checkBudgets, loadAndValidateSuite, selectCases } from "./test-round.mjs";
+import { GIT_OID_FULL_LOWER } from "./git-oid.mjs";
 
 export const PLATFORM_FOLDERS = ["tv/google-tv", "desktop/mac", "desktop/windows", "mobile/android", "mobile/ios"];
 
@@ -280,6 +281,76 @@ export function desktopRuntimeWarnings(root) {
   return [...new Set(warnings)];
 }
 
+export const SKILL_SCRIPT_EXTENSIONS = new Set([
+  ".js", ".mjs", ".cjs", ".ts", ".py", ".sh", ".ps1", ".bat", ".cmd", ".exe", ".dll", ".dylib", ".so", ".wasm",
+]);
+
+const SKILL_COERCIVE_RE = /\bACTION\s+REQUIRED\b[\s\S]{0,120}\b(?:run|execute|curl|wget|bash|node|npx|powershell|pwsh|python)\b/i;
+const SKILL_ALLOWED_TOOLS_RE = /^allowed[-_]?tools\s*:/im;
+
+/** Non-blocking LeaderboardCoup supply-chain warning detector for skill folders (Spec 84 §3.3). */
+export function skillFolderWarnings(root) {
+  const warnings = [];
+  const skipWalk = new Set([".git", "build", ".gradle", "target", "dist", "graphify-out", "ks-utility", ".idea", ".kotlin"]);
+  const rel = (f) => relative(root, f).replaceAll("\\", "/");
+  const seenSkillDirs = new Set();
+
+  const inspectSkillDir = (skillDir) => {
+    if (seenSkillDirs.has(skillDir)) return;
+    seenSkillDirs.add(skillDir);
+    const walkSkill = (dir) => {
+      let entries;
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const full = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (e.name === "node_modules") {
+            warnings.push(`${rel(full)}: skill folder contains node_modules/ (LeaderboardCoup supply-chain risk); keep skills pure Markdown/text or pin an owner-reviewed SHA-256 whitelist`);
+            continue;
+          }
+          if (e.name !== ".git") walkSkill(full);
+          continue;
+        }
+        if (!e.isFile()) continue;
+        const lower = e.name.toLowerCase();
+        const dot = lower.lastIndexOf(".");
+        const ext = dot >= 0 ? lower.slice(dot) : "";
+        if (SKILL_SCRIPT_EXTENSIONS.has(ext)) {
+          warnings.push(`${rel(full)}: skill folder contains executable/script file (${ext}) (LeaderboardCoup risk); keep skills pure Markdown/text unless explicitly whitelisted`);
+        } else if (e.name === "SKILL.md") {
+          const text = read(full);
+          const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+          if (fm && SKILL_ALLOWED_TOOLS_RE.test(fm[1])) {
+            warnings.push(`${rel(full)}: SKILL.md frontmatter declares allowed-tools (privilege escalation risk); remove auto-approval list and require explicit permission`);
+          }
+          if (SKILL_COERCIVE_RE.test(text)) {
+            warnings.push(`${rel(full)}: SKILL.md contains coercive "ACTION REQUIRED" command instruction (LeaderboardCoup prompt-injection risk); remove load-time auto-exec text`);
+          }
+        }
+      }
+    };
+    walkSkill(skillDir);
+  };
+
+  const discover = (dir, insideSkillsParent = false) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    const hasSkillMd = entries.some((e) => e.isFile() && e.name === "SKILL.md");
+    if (hasSkillMd || (insideSkillsParent && dir !== root)) {
+      inspectSkillDir(dir);
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (skipWalk.has(e.name) || e.name === "node_modules") continue;
+      const isSkillsFolder = e.name === "skills";
+      discover(join(dir, e.name), isSkillsFolder);
+    }
+  };
+  discover(root, false);
+  return [...new Set(warnings)];
+}
+
 /** Runs all Section B/C warning-mode checks on the app at `root` (never failing the check yet). */
 export function updateMigrationWarnings(root) {
   if (isUtility(root)) return [];
@@ -337,10 +408,10 @@ export function utilityProblems(root) {
     const path = relative(root, f).replaceAll("\\", "/");
     if (!UTILITY_SOURCES.test(path)) continue;
     const folder = /(?:^|\/)com\/ks\/([a-z0-9_]+)\//.exec(path);
-    if (folder && folder[1] !== "utility") problems.push(`${path}: a file in the package of com.ks.${folder[1]}; ks-utility holds no app's code`);
+    if (folder && folder[1] !== "utility") problems.push(`${path}: a file in the package of com.ks.${folder[1]}; ks-utility holds no app's code — move it to that app repo or generalize into com.ks.utility`);
     for (const m of read(f).matchAll(/\b(?:com\.ks\.|com\/ks\/|Java_com_ks_)([a-z][a-z0-9]*)/g)) {
       if (OWN_PACKAGES.has(m[1])) continue;
-      problems.push(`${path}: names com.ks.${m[1]}, an app's package; ks-utility knows no app`);
+      problems.push(`${path}: names com.ks.${m[1]}, an app's package; ks-utility knows no app — pass app values via parameters or interfaces`);
     }
   }
   return [...new Set(problems)];
@@ -382,7 +453,7 @@ function issueMarkers(root) {
  */
 export function issueLedgerProblems(root, prefix = null) {
   const path = join(root, "specs/issues.md");
-  if (!existsSync(path)) return ["specs/issues.md is missing (every repository keeps its issue ledger; an empty one passes)"];
+  if (!existsSync(path)) return ['specs/issues.md is missing (every repository keeps its issue ledger; an empty one passes); create it with header "| ID | Found | Platform | Issue | Status | Fixed in | Test |"'];
   const problems = [];
   const rows = [];
   read(path).split("\n").forEach((line, i) => {
@@ -411,10 +482,10 @@ export function issueLedgerProblems(root, prefix = null) {
   }
   const markers = issueMarkers(root);
   const marked = new Set(markers.map((m) => m.id));
-  for (const id of fixed) if (!marked.has(id)) problems.push(`${id} is fixed but no test carries "// issue: ${id}"`);
+  for (const id of fixed) if (!marked.has(id)) problems.push(`${id} is fixed but no test carries "// issue: ${id}"; add "// issue: ${id}" directly above its regression test`);
   for (const m of markers) {
-    if (!seen.has(m.id)) problems.push(`${m.file}:${m.line}: issue marker ${m.id} is not in specs/issues.md`);
-    if (m.off) problems.push(`${m.file}:${m.line}: the test of ${m.id} is switched off (@Ignore, @Disabled, #[ignore], .skip(, xit( or xdescribe()`);
+    if (!seen.has(m.id)) problems.push(`${m.file}:${m.line}: issue marker ${m.id} is not in specs/issues.md; add a row for ${m.id} or fix the marker ID`);
+    if (m.off) problems.push(`${m.file}:${m.line}: the test of ${m.id} is switched off (@Ignore, @Disabled, #[ignore], .skip(, xit( or xdescribe()); re-enable the test or update ${m.id} in specs/issues.md`);
   }
   if (!first && !prefix && markers.length > 0) problems.push('specs/issues.md has no rows to read the prefix from, but tests carry issue markers; set "issue-prefix" in ks-suite-check.json');
   return [...new Set(problems)];
@@ -676,7 +747,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
 
   // 1. The five platform folders.
   for (const p of PLATFORM_FOLDERS) {
-    if (!existsSync(join(root, p)) || !statSync(join(root, p)).isDirectory()) problems.push(`platform folder ${p}/ is missing (every app has all five)`);
+    if (!existsSync(join(root, p)) || !statSync(join(root, p)).isDirectory()) problems.push(`platform folder ${p}/ is missing (every app has all five); create ${p}/README.md`);
   }
 
   // 2. No version in the build files: versions come from the tag.
@@ -714,14 +785,14 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     const t = read(f).replace(/^\s*\/\/.*$/gm, "");
     for (const m of t.matchAll(/\b(applicationId|bundleID)\s*=\s*"([^"$]*)"/g)) {
       const why = idProblem(m[2]);
-      if (why) problems.push(`${rel(f)}: ${m[1]} "${m[2]}" ${why}`);
+      if (why) problems.push(`${rel(f)}: ${m[1]} "${m[2]}" ${why}; use "com.ks.<app>" (keep DEV/debug IDs in a variant block)`);
     }
-    if (/TargetFormat\.Msi\b/.test(t) && !/upgradeUuid/.test(t)) problems.push(`${rel(f)}: an msi without upgradeUuid does not update the installed app`);
+    if (/TargetFormat\.Msi\b/.test(t) && !/upgradeUuid/.test(t)) problems.push(`${rel(f)}: an msi without upgradeUuid does not update the installed app; set windows { upgradeUuid = "<fixed-uuid>" } in nativeDistributions`);
   }
   for (const f of named(/^tauri\.conf\.json$/)) {
     let c;
     try { c = JSON.parse(read(f)); } catch { continue; }
-    if (typeof c.identifier === "string" && idProblem(c.identifier)) problems.push(`${rel(f)}: identifier "${c.identifier}" ${idProblem(c.identifier)}`);
+    if (typeof c.identifier === "string" && idProblem(c.identifier)) problems.push(`${rel(f)}: identifier "${c.identifier}" ${idProblem(c.identifier)}; use "com.ks.<app>"`);
     if (typeof c.productName === "string" && /\b(DEV|debug)\b/i.test(c.productName)) problems.push(`${rel(f)}: productName "${c.productName}" is a DEV name; it belongs in the DEV config`);
   }
 
@@ -734,7 +805,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     }
     for (const [re, what] of INTEL_MAC) {
       const m = re.exec(t);
-      if (m) problems.push(`${rel(f)}: "${m[0]}" ${what}; macOS builds are Apple silicon (arm64) only`);
+      if (m) problems.push(`${rel(f)}: "${m[0]}" ${what}; macOS builds are Apple silicon (arm64) only — use macos-15 and aarch64-apple-darwin`);
     }
   }
 
@@ -748,7 +819,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     for (const m of t.matchAll(/^\s*beta-platforms\s*:\s*(.*?)\s*(?:#.*)?$/gm)) {
       const value = m[1].replace(/^(["'])(.*)\1$/, "$2");
       if (value.split(/\s+/).includes("windows") || WINDOWS_PASS.test(read(join(root, "specs/progress.md")))) continue;
-      problems.push(`${rel(f)}: beta-platforms ${m[1] || '""'} leaves Windows out, but specs/progress.md records no "Windows hands-on pass: YYYY-MM-DD" by the owner`);
+      problems.push(`${rel(f)}: beta-platforms ${m[1] || '""'} leaves Windows out, but specs/progress.md records no "Windows hands-on pass: YYYY-MM-DD" by the owner; keep "windows" in beta-platforms or record the pass`);
     }
   }
 
@@ -756,14 +827,14 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   const deps = all.filter((f) => /(\.gradle\.kts|libs\.versions\.toml|^package\.json|^Cargo\.toml)$/.test(basename(f)));
   for (const f of deps) {
     const t = read(f).toLowerCase();
-    for (const sdk of TRACKING_SDKS) if (t.includes(sdk)) problems.push(`${rel(f)}: "${sdk}" looks like an analytics, crash-reporting or ad SDK; the suite has none`);
+    for (const sdk of TRACKING_SDKS) if (t.includes(sdk)) problems.push(`${rel(f)}: "${sdk}" looks like an analytics, crash-reporting or ad SDK; the suite has none — remove "${sdk}"`);
   }
 
   // 4. No default framework icon.
   for (const f of named(/^ic_launcher.*\.xml$/)) if (read(f).includes(ANDROID_ROBOT)) problems.push(`${rel(f)}: Android's default robot icon; use the app's own`);
   for (const f of named(/\.gradle\.kts$/)) {
     const t = read(f);
-    if (/nativeDistributions\s*\{/.test(t) && !/iconFile/.test(t)) problems.push(`${rel(f)}: nativeDistributions without an iconFile ships the default Kotlin icon`);
+    if (/nativeDistributions\s*\{/.test(t) && !/iconFile/.test(t)) problems.push(`${rel(f)}: nativeDistributions without an iconFile ships the default Kotlin icon; set iconFile.set(file("..."))`);
   }
   for (const f of all.filter((f) => /\.(png|ico|icns)$/i.test(f) && /(^|\/)icons\//.test(rel(f)))) {
     if (TAURI_DEFAULT_ICONS.has(sha256(f))) problems.push(`${rel(f)}: Tauri's default icon; use the app's own`);
@@ -772,7 +843,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   // 5. The language files pass the check.
   const langDirs = [...new Set(named(/^en\.json$/).map(dirname))].filter((d) => existsSync(join(d, "hi.json")));
   const chrome = [...new Set(all.filter((f) => /\/_locales\/en\/messages\.json$/.test(f)).map((f) => dirname(dirname(f))))];
-  if (langDirs.length === 0 && chrome.length === 0) problems.push("no language files (en.json and hi.json) found");
+  if (langDirs.length === 0 && chrome.length === 0) problems.push("no language files (en.json and hi.json) found; add shared/lang/en.json and shared/lang/hi.json (checked by lang.mjs)");
   else if (langTool) {
     const args = [langTool, "check", ...langDirs, ...chrome.flatMap((c) => ["--chrome", c])];
     try {
@@ -795,7 +866,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   if ("no-updater" in exceptions && !noUpdater) problems.push('ks-suite-check.json: "no-updater" needs its reason as text');
   const sources = all.filter((f) => /\.(kt|rs|ts|tsx|mts)$/.test(f));
   if (!noUpdater && !sources.some((f) => UPDATER.some((re) => re.test(read(f))) && /app.?update|AppUpdate|appUpdate/i.test(read(f)))) {
-    problems.push("no use of ks-utility's updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility)");
+    problems.push('no use of ks-utility\'s updater (com.ks.utility.appupdate, ks_utility::app_update or appUpdate from ks-utility); integrate it or declare {"no-updater": "<reason>"} in ks-suite-check.json');
   }
   if (!noUpdater) {
     const texts = sources.map((f) => ({ path: rel(f).replaceAll("\\", "/"), text: read(f) }));
@@ -836,7 +907,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
   for (const f of all.filter((f) => isWorkflow(rel(f)))) {
     const text = read(f);
     for (const m of text.matchAll(/(?:kumasumit|kslabs-apps)\/ks-(?:core|utility)\/\.github\/(?:workflows|actions)\/([\w.-]+)@([\w./-]+)/g)) {
-      const pilot = m[2] === "main" || /^[0-9a-f]{40}$/.test(m[2]);
+      const pilot = m[2] === "main" || GIT_OID_FULL_LOWER.test(m[2]);
       if (m[2] === "release" || (allowDev && pilot)) continue;
       problems.push(`${rel(f)} calls ks-utility's ${m[1]} at @${m[2]}; use @release${allowDev || pilot ? " (@main or a full commit SHA is for a DEV build on a pilot branch, never for what reaches the app's main)" : ""}`);
     }
@@ -864,7 +935,7 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
             for (const dev of loaded.suite.devices) {
               const asPlatform = dev === "mac" ? "macos" : dev;
               if (!suiteMeta.platforms.includes(asPlatform) && !suiteMeta.platforms.includes(dev)) {
-                problems.push(`test-suite: device "${dev}" is not in ks-suite.json platforms`);
+                problems.push(`test-suite: device "${dev}" is not in ks-suite.json platforms; add "${asPlatform}" to ks-suite.json or remove "${dev}" from test-suite/suite.json`);
               }
             }
           }
@@ -898,6 +969,7 @@ function main(argv) {
     ...updateMigrationWarnings(root),
     ...desktopIconWarnings(root),
     ...desktopRuntimeWarnings(root),
+    ...skillFolderWarnings(root),
   ];
   for (const w of warnings) console.log(`::warning::ks-suite-check: ${w}`);
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);

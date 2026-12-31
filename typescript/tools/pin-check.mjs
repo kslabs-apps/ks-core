@@ -20,9 +20,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { GIT_OID_HEX_SRC, GIT_OID_PREFIX_LOWER } from "./git-oid.mjs";
 
 const TAG = /^v\d+\.\d+\.\d+$/;
-const SHA = /^[0-9a-f]{7,40}$/;
+const SHA = GIT_OID_PREFIX_LOWER;
 const short = (s) => String(s).slice(0, 7);
 
 const readText = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
@@ -144,15 +145,16 @@ export function cargoDeclarations(text) {
 
 /** What a package-lock.json resolves ks-utility to: the full commits, and the refs it records. */
 export function npmLockResolutions(text) {
-  const shas = [...text.matchAll(/"resolved"\s*:\s*"[^"]*\/ks-(?:core|utility)(?:\.git)?#([0-9a-f]{40})"/g)].map((m) => m[1]);
+  const re = new RegExp(`"resolved"\\s*:\\s*"[^"]*\\/ks-(?:core|utility)(?:\\.git)?#(${GIT_OID_HEX_SRC})"`, "g");
+  const shas = [...text.matchAll(re)].map((m) => m[1]);
   const refs = [...text.matchAll(/"ks-utility"\s*:\s*"[^"]*\/ks-(?:core|utility)(?:\.git)?#([^"\s]+)"/g)].map((m) => m[1]);
   return { shas, refs };
 }
 
 /** What a Cargo.lock resolves ks-utility to: [{ ref, sha }]. */
 export function cargoLockResolutions(text) {
-  return [...text.matchAll(/source\s*=\s*"git\+https:\/\/github\.com\/[\w.-]+\/ks-(?:core|utility)(?:\.git)?(?:\?(?:tag|rev|branch)=([^"#]+))?#([0-9a-f]{40})"/g)]
-    .map((m) => ({ ref: m[1] ?? null, sha: m[2] }));
+  const re = new RegExp(`source\\s*=\\s*"git\\+https:\\/\\/github\\.com\\/[\\w.-]+\\/ks-(?:core|utility)(?:\\.git)?(?:\\?(?:tag|rev|branch)=([^"#]+))?#(${GIT_OID_HEX_SRC})"`, "g");
+  return [...text.matchAll(re)].map((m) => ({ ref: m[1] ?? null, sha: m[2] }));
 }
 
 /** The ks-utility pin problems of the app at `root`. `all` is the app's files (suite-check's list). */
@@ -229,7 +231,7 @@ export function pinProblems(root, all, { newest, allowDev = false, devCommit = n
     } else if (!line) {
       problems.push(`${where}: MISSING, the committed tree has no ks-utility entry`);
     } else {
-      const m = /^(\d+) \w+ ([0-9a-f]{40})\t/.exec(line);
+      const m = new RegExp(`^(\\d+) \\w+ (${GIT_OID_HEX_SRC})\\t`).exec(line);
       if (!m || m[1] !== "160000") problems.push(`${where}: ks-utility is a folder of files in the committed tree, not a submodule link; no copy of ks-utility is committed`);
       else {
         const sha = m[2];

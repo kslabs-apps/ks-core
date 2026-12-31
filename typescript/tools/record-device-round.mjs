@@ -8,12 +8,11 @@
 
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { GIT_OID_FULL, GIT_OID_PREFIX } from "./git-oid.mjs";
 
 const ALLOWED_PLATFORMS = new Set(["android", "google-tv", "mac", "windows", "chrome"]);
 const ALLOWED_STATUSES = new Set(["pass", "fail", "skip"]);
-const FULL_HEX_40 = /^[0-9a-f]{40}$/i;
 const REPO_PATTERN = /^[^/\s]+\/[^/\s]+$/;
-const SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 
 function defaultGit(args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -41,16 +40,16 @@ function defaultPostStatus({ repo, sha, payload }) {
  * Every entry must come from a runner object with `{ platform, status, coreComplete }`.
  */
 export function buildVerifiedStatusPayload({ sha, tree, results, targetUrl }, git = defaultGit) {
-  if (!sha || !SHA_PATTERN.test(sha)) {
-    throw new Error("sha (7-40 hex chars) is required");
+  if (!sha || !GIT_OID_PREFIX.test(sha)) {
+    throw new Error("sha (7-64 hex chars) is required");
   }
   const dirty = git(["status", "--porcelain"]);
   if (dirty.length > 0) {
     throw new Error("refusing to record device-round: git working tree is dirty");
   }
   const resolvedTree = (tree || git(["rev-parse", `${sha}^{tree}`])).toLowerCase();
-  if (!FULL_HEX_40.test(resolvedTree)) {
-    throw new Error(`resolved tree SHA "${resolvedTree}" is not a full 40-char hex hash`);
+  if (!GIT_OID_FULL.test(resolvedTree)) {
+    throw new Error(`resolved tree SHA "${resolvedTree}" is not a full 40- or 64-char hex hash`);
   }
   if (!Array.isArray(results) || results.length === 0) {
     throw new Error("results must be a non-empty array of runner result objects");

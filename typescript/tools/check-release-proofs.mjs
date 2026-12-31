@@ -16,11 +16,11 @@
 
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { GIT_OID_FULL_LOWER } from "./git-oid.mjs";
 
 export const ALLOWED_PLATFORMS = Object.freeze(["android", "google-tv", "mac", "windows", "chrome"]);
 const ALLOWED_PLATFORM_SET = new Set(ALLOWED_PLATFORMS);
 const ALLOWED_EVENTS = new Set(["pull_request", "push", "workflow_dispatch"]);
-const FULL_HEX_40 = /^[0-9a-f]{40}$/;
 
 /** True when a repo-relative path is documentation only. */
 export function isDocsOnly(filePath) {
@@ -72,13 +72,13 @@ export function resolveCodeCommit(targetSha, git = defaultGit) {
   return { targetSha, targetTree, codeSha: targetSha, codeTree: targetTree };
 }
 
-/** Extracts the exact 40-char `tree=<40hex>` token from a `device-round` status description. */
+/** Extracts the exact 40- or 64-char `tree=<sha>` token from a `device-round` status description. */
 export function extractTreeSha(description) {
   const tokens = String(description || "").trim().split(/\s+/).filter(Boolean);
   const matches = tokens.filter((t) => t.startsWith("tree="));
   if (matches.length !== 1) return null;
   const value = matches[0].slice("tree=".length).toLowerCase();
-  return FULL_HEX_40.test(value) ? value : null;
+  return GIT_OID_FULL_LOWER.test(value) ? value : null;
 }
 
 /** Strict token check: ONLY exact `<platform>=pass` counts (rejects `mac:pass`, `mac=skip`, `mac=fail`, `mac not run`, etc.). */
@@ -145,7 +145,7 @@ export function evaluateDeviceRound({
     const desc = String(latest.description || "");
     const foundTree = extractTreeSha(desc);
     if (!foundTree) {
-      seenReasons.push(`missing full 40-char tree=<sha> on ${sha}`);
+      seenReasons.push(`missing full 40/64-char tree=<sha> on ${sha}`);
       continue;
     }
     if (!trees.has(foundTree)) {
