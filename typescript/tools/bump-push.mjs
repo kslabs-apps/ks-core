@@ -52,7 +52,7 @@ export function stagePin(kind, cwd) {
   if (files.length) git(["add", "--", ...files], { cwd });
 }
 
-const MOVE = /^chore: move ks-utility to /;
+const MOVE = /^chore: move ks-(?:core|utility) to /;
 
 /** Fetches the branch of the move: { tip } (empty when there is none) and whether someone else's commits are on it. */
 function branchState(cwd, remote, base, branch) {

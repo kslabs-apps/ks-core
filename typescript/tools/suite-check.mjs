@@ -789,7 +789,8 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
           const suiteMeta = JSON.parse(suiteMetaRaw);
           if (Array.isArray(suiteMeta.platforms)) {
             for (const dev of loaded.suite.devices) {
-              if (!suiteMeta.platforms.includes(dev)) {
+              const asPlatform = dev === "mac" ? "macos" : dev;
+              if (!suiteMeta.platforms.includes(asPlatform) && !suiteMeta.platforms.includes(dev)) {
                 problems.push(`test-suite: device "${dev}" is not in ks-suite.json platforms`);
               }
             }

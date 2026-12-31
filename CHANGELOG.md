@@ -4,6 +4,13 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-31
+
+### Fixed
+- **`suite-check.mjs` `mac` vs `macos` platform mapping (P0):** maps `test-suite/suite.json` device `"mac"` to `ks-suite.json` platform `"macos"` so Mac apps with `test-suite/` pass `own-check`.
+- **`suite-bump.mjs` lockfiles, `.gitmodules`, PR reuse, and `bump-push.mjs` regex:** canonicalizes `.gitmodules` to `ks-core.git`, updates `package-lock.json` / `Cargo.lock`, commits on `feat/ks-utility` before running `suite-check.mjs`, reuses existing open PRs, and matches `chore: move ks-(?:core|utility) to ` in `bump-push.mjs`.
+- **Moved Wave 1 JS tests into `typescript/test/*.test.ts`:** ensures `npm test` in CI executes them and keeps `typescript/tools/` free of test files.
+
 ## [0.41.0] - 2026-12-31
 
 ### Added
