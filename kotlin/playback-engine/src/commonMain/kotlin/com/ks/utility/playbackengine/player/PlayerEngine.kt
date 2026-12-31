@@ -99,6 +99,13 @@ interface PlayerEngine {
      */
     fun compareOriginal(held: Boolean) {}
 
+    /**
+     * On Android/Google TV, prefers decoding encoded audio (AC-3/E-AC-3/DTS) to PCM so dynamics
+     * and centre-channel effects run instead of bypassing [AudioDsp] via passthrough. Soundbar
+     * users can pass `false` to allow raw HDMI passthrough. Default `true` on Android/TV.
+     */
+    fun setPreferEffectsOverPassthrough(prefer: Boolean) {}
+
     /** Stops playback and forgets the media; the engine can open another file afterwards. */
     fun stop()
 

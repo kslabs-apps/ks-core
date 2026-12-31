@@ -7,12 +7,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -60,6 +63,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -72,6 +77,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +88,7 @@ import com.ks.utility.playbackengine.player.PlaybackState
 import com.ks.utility.playbackengine.player.PlaybackStatus
 import com.ks.utility.playbackengine.player.SEEK_STEP_MS
 import com.ks.utility.playbackengine.ui.LocalSubtitleBottomInset
+import com.ks.utility.playbackui.KS_BILINGUAL_LINE_HEIGHT_RATIO
 import com.ks.utility.playbackui.PlaybackMark
 import com.ks.utility.playbackui.PlayerConfig
 import com.ks.utility.playbackui.PlayerEvent
@@ -170,7 +177,7 @@ internal fun eventFor(action: PlayerAction, playback: PlaybackState, form: Playe
     PlayerAction.FrameForward -> PlayerEvent.StepFrameForward
     PlayerAction.CycleAbRepeat -> PlayerEvent.CycleAbRepeat
     PlayerAction.SaveSnapshot -> PlayerEvent.SaveSnapshot
-    PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.Help -> null
+    PlayerAction.Back, PlayerAction.Subtitles, PlayerAction.ToggleInspector, PlayerAction.Help -> null
 }
 
 internal const val DELAY_STEP_MS = 100L
@@ -266,6 +273,7 @@ internal fun ThemedPlayer(
     initialEqualizer: Boolean = false,
     initialMoreOpen: Boolean = false,
     initialVolumeOpen: Boolean = false,
+    initialInspector: Boolean = false,
 ) {
     val clock = remember { PlaybackClock(state.playback.positionMs) }
     val targetPositionMs = state.playback.positionMs
@@ -281,7 +289,7 @@ internal fun ThemedPlayer(
     CompositionLocalProvider(LocalFormFactor provides config.formFactor) {
         MaterialTheme(colorScheme = theme.colors, typography = theme.typography) {
             if (config.rotation == null || config.formFactor != PlayerFormFactor.Phone) {
-                Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false, initialMoreOpen = initialMoreOpen, initialVolumeOpen = initialVolumeOpen)
+                Player(stableState, stableSend, stableLatest, clock, config, slots, theme.logo, modifier, initialMenu, initialHelp, initialEqualizer, inline = false, initialMoreOpen = initialMoreOpen, initialVolumeOpen = initialVolumeOpen, initialInspector = initialInspector)
             } else {
                 // Phone that turns: upright, the picture stands on top in 16:9 with the details below;
                 // sideways it fills the screen. One tree for both, so the player (its panels, its
@@ -355,6 +363,7 @@ private fun Player(
     inline: Boolean = false,
     initialMoreOpen: Boolean = false,
     initialVolumeOpen: Boolean = false,
+    initialInspector: Boolean = false,
 ) {
     recordRecomposition("player")
     val playback = state.playback
@@ -389,6 +398,7 @@ private fun Player(
     // A finger or button is down on the seek bar: the controls stay, and no gesture takes the touch.
     var scrubbing by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(initialHelp) }
+    var inspectorOpen by remember { mutableStateOf(initialInspector) }
     // The custom equalizer, a page of the Sound panel.
     var equalizer by remember { mutableStateOf(initialEqualizer) }
     // Phone: pinch switches between fitting and filling the screen; gestures show a hint.
@@ -509,6 +519,7 @@ private fun Player(
                 menu = null
             }
             help -> help = false
+            inspectorOpen -> inspectorOpen = false
             question -> send(PlayerEvent.Close)
             card != null -> send(PlayerEvent.WatchCredits)
             // The skip button alone is hidden by Back.
@@ -527,7 +538,12 @@ private fun Player(
 
     fun handle(event: KeyEvent, tvControlsShown: Boolean): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
-        val action = actionForKey(event.key, event.isShiftPressed, tvControlsShown)
+        val action = actionForKey(
+            event.key,
+            event.isShiftPressed,
+            tvControlsShown,
+            metaOrCtrl = event.isMetaPressed || event.isCtrlPressed,
+        )
         if (action == null) {
             if (tvControlsShown || !slots.onKey(event.key)) return false
             send(PlayerEvent.UserInput)
@@ -553,6 +569,7 @@ private fun Player(
         }
         when (action) {
             PlayerAction.Subtitles -> if (config.trackMenus) menu = Menu.Subtitles
+            PlayerAction.ToggleInspector -> inspectorOpen = !inspectorOpen
             PlayerAction.Help -> help = !help
             else -> Unit
         }
@@ -760,6 +777,13 @@ private fun Player(
                     }
                 }
                 if (help && form == PlayerFormFactor.Desktop && !modal) KeyboardHelp(Modifier.align(Alignment.TopEnd).padding(end = 28.dp, top = 64.dp))
+                if (inspectorOpen && !modal) {
+                    PlaybackInspector(
+                        state = state,
+                        playback = playback,
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = config.titleBarInset + 56.dp),
+                    )
+                }
             }
             val current = state.episodes?.current
             when {
@@ -904,4 +928,75 @@ private fun SeekNoticeBanner(state: PlaybackState) {
     if (!shown || state.error != null) return
     val message = if (unseekable) Res.string.seek_unavailable else Res.string.seek_failed
     Notice(Modifier.padding(horizontal = 16.dp)) { Text(stringResource(message), color = Color.White, fontSize = 18.text) }
+}
+
+/** Toggleable monochrome Playback Inspector overlay (`Cmd+I` / `Ctrl+I`) driven strictly by existing state. */
+@Composable
+private fun PlaybackInspector(state: PlayerUiState, playback: PlaybackState, modifier: Modifier = Modifier) {
+    val unknown = stringResource(Res.string.player_inspector_unknown)
+    val soundValue = state.sound?.let { s ->
+        val mode = stringResource(s.playing.title)
+        val suffix = when {
+            s.passthrough -> stringResource(Res.string.player_inspector_passthrough)
+            s.toneOnly -> stringResource(Res.string.player_inspector_tone_only)
+            s.output != null -> stringResource(Res.string.sound_dsp_active)
+            else -> null
+        }
+        listOfNotNull(mode, suffix).joinToString(" · ")
+    } ?: unknown
+    val outputValue = state.sound?.output?.let { stringResource(it.title) } ?: unknown
+    val titleFont = 13.text
+    Column(
+        modifier
+            .widthIn(min = 240.dp, max = 340.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xE8101418))
+            .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            stringResource(Res.string.player_inspector),
+            color = Color.White,
+            fontSize = titleFont,
+            lineHeight = (titleFont.value * KS_BILINGUAL_LINE_HEIGHT_RATIO).sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        InspectorRow(stringResource(Res.string.player_inspector_resolution), unknown)
+        InspectorRow(stringResource(Res.string.player_inspector_codec), unknown)
+        InspectorRow(stringResource(Res.string.player_inspector_sound), soundValue)
+        if (state.sound?.output != null) {
+            InspectorRow(stringResource(Res.string.player_inspector_output), outputValue)
+        }
+        InspectorRow(stringResource(Res.string.player_inspector_fps), unknown)
+        InspectorRow(stringResource(Res.string.player_inspector_dropped_frames), unknown)
+        InspectorRow(stringResource(Res.string.player_inspector_speed), com.ks.utility.playbackui.player.formatSpeed(playback.speed))
+    }
+}
+
+@Composable
+private fun InspectorRow(label: String, value: String) {
+    val labelFont = 12.text
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = Overlay.faint,
+            fontSize = labelFont,
+            lineHeight = (labelFont.value * KS_BILINGUAL_LINE_HEIGHT_RATIO).sp,
+            modifier = Modifier.padding(end = 12.dp),
+        )
+        Text(
+            value,
+            color = Color.White,
+            fontSize = labelFont,
+            lineHeight = (labelFont.value * KS_BILINGUAL_LINE_HEIGHT_RATIO).sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

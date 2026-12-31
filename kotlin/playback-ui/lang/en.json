@@ -94,6 +94,8 @@
   "sound.dialogue.description": "Voices lifted, music and effects lowered",
   "sound.night": "Night mode",
   "sound.night.description": "Explosions quieter, whispers louder",
+  "sound.night.descriptionTone": "Rumble softened, voices lifted",
+  "sound.dspActive": "PCM DSP active",
   "sound.loud": "Loud and clear",
   "sound.loud.description": "For quiet or small speakers, no distortion",
   "sound.music": "Music",
@@ -146,5 +148,18 @@
   "player.abClear": "Clear A–B repeat",
   "player.savePicture": "Save picture",
   "player.pictureInPicture": "Picture in picture",
-  "player.keyExtra": "Frame: , / . · A–B: L · Save picture: T"
+  "player.keyExtra": "Frame: , / . · A–B: L · Save picture: T",
+  "player.timeToggleHint": "Toggle remaining time",
+  "player.inspector": "Playback inspector",
+  "player.inspector.resolution": "Resolution",
+  "player.inspector.codec": "Codec",
+  "player.inspector.sound": "Sound",
+  "player.inspector.fps": "FPS",
+  "player.inspector.droppedFrames": "Dropped frames",
+  "player.inspector.speed": "Speed",
+  "player.inspector.output": "Output",
+  "player.inspector.passthrough": "Passthrough",
+  "player.inspector.toneOnly": "Equalizer only",
+  "player.inspector.unknown": "—",
+  "player.keyInspector": "Inspector: Cmd+I / Ctrl+I"
 }

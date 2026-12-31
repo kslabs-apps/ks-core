@@ -36,6 +36,8 @@ enum class Dynamics(
     val attackMs: Float,
     val releaseMs: Float,
     val makeupDb: Float,
+    /** Soft-knee width in dB centered on [thresholdDb]; 0 applies a hard knee. */
+    val kneeDb: Float = 0f,
 ) {
     None(0f, 1f, 1f, 1f, 0f),
 
@@ -46,7 +48,7 @@ enum class Dynamics(
     Loud(-20f, 3f, 5f, 150f, 7f),
 
     /** Quiet speech up, explosions down: for low volume at night. */
-    Night(-32f, 4f, 5f, 300f, 12f),
+    Night(-32f, 5f, 2f, 280f, 13f, kneeDb = 6f),
 }
 
 /** What the engine applies. Gains are in dB; [bandsDb] follows [BAND_HZ]. */
@@ -160,7 +162,7 @@ data class AudioSettings(
             AudioPreset.Cinema to listOf(3f, 4f, 2f, 0f, 0f, 1.5f, 3f, 2f, 1f, 0f),
             AudioPreset.Dialogue to listOf(-5f, -4f, -2.5f, -1f, 0.5f, 2.5f, 4.5f, 3f, 0.5f, 0f),
             AudioPreset.LoudClear to listOf(1f, 2f, 1f, 0f, 0f, 1f, 2f, 1.5f, 1f, 0f),
-            AudioPreset.Night to listOf(-6f, -5f, -3f, -1f, 0f, 1.5f, 3f, 1.5f, 0f, 0f),
+            AudioPreset.Night to listOf(-8f, -6f, -3.5f, -1f, 0f, 1.5f, 3f, 1.5f, 0f, 0f),
             AudioPreset.Vocal to listOf(-3f, -3f, -2f, -0.5f, 2f, 4f, 4.5f, 2f, 0f, -1f),
         )
 
@@ -169,7 +171,7 @@ data class AudioSettings(
             AudioPreset.Cinema to Triple(Dynamics.Light, 3f, 1.25f),
             AudioPreset.Dialogue to Triple(Dynamics.Light, 6f, 1f),
             AudioPreset.LoudClear to Triple(Dynamics.Loud, 2f, 1f),
-            AudioPreset.Night to Triple(Dynamics.Night, 4f, 1f),
+            AudioPreset.Night to Triple(Dynamics.Night, 5f, 1f),
             AudioPreset.Vocal to Triple(Dynamics.None, 3f, 1f),
             AudioPreset.Music to Triple(Dynamics.None, 0f, 1.1f),
         )
@@ -221,6 +223,13 @@ private fun magnitude(c: DoubleArray, w: Double): Double {
 }
 
 private operator fun List<Double>.component5() = this[4]
+
+/**
+ * Whether encoded audio passthrough (Dolby/AC-3/E-AC-3/DTS) should yield to PCM decoding so
+ * [AudioDsp] effects that require processing (Night, Clear Dialogue, Loud & Clear, Cinema) run.
+ */
+internal fun shouldDecodeForEffects(preferEffects: Boolean, chain: AudioChain?): Boolean =
+    preferEffects && chain?.needsProcessing == true
 
 /** How much of the audio effects a platform can apply. */
 enum class AudioSupport {

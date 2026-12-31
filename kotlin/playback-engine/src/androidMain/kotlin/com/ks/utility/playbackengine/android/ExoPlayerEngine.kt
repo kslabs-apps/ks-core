@@ -32,14 +32,18 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.common.Format
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import com.ks.utility.playbackengine.audio.AudioChain
 import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.audio.AudioSupport
+import com.ks.utility.playbackengine.audio.shouldDecodeForEffects
 import com.ks.utility.playbackengine.ffmpeg.FfmpegAudioRenderer
 import com.ks.utility.playbackengine.ffmpeg.FfmpegLibrary
 import com.ks.utility.playbackengine.net.PinnedHttp
@@ -99,16 +103,39 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     private val brokenDecoders = BrokenDecoders(context.applicationContext)
 
+    /** When true, encoded audio (AC-3/E-AC-3/DTS) is decoded to PCM so DSP effects apply. */
+    @Volatile private var preferEffectsOverPassthrough = true
+    @Volatile private var forcePcmForEffects = false
+
     /** The Media3 player underneath, for a host's media session (and the video surface). */
     val player: ExoPlayer = ExoPlayer.Builder(
         context.applicationContext,
         object : DefaultRenderersFactory(context.applicationContext) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context)
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+                val delegate = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(effects))
                     .build()
+                return object : ForwardingAudioSink(delegate) {
+                    override fun supportsFormat(format: Format): Boolean {
+                        if (forcePcmForEffects && format.sampleMimeType != MimeTypes.AUDIO_RAW) return false
+                        return super.supportsFormat(format)
+                    }
+
+                    override fun getFormatSupport(format: Format): Int {
+                        if (forcePcmForEffects && format.sampleMimeType != MimeTypes.AUDIO_RAW) {
+                            return AudioSink.SINK_FORMAT_UNSUPPORTED
+                        }
+                        return super.getFormatSupport(format)
+                    }
+
+                    override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport {
+                        if (forcePcmForEffects) return AudioOffloadSupport.DEFAULT_UNSUPPORTED
+                        return super.getFormatOffloadSupport(format)
+                    }
+                }
+            }
 
             // The platform's renderer first (decoder or passthrough), then FFmpeg, on the same sink,
             // so the audio effects apply to both.
@@ -202,8 +229,31 @@ class ExoPlayerEngine(context: Context) : PlayerEngine {
 
     override fun compareOriginal(held: Boolean) = effects.compareOriginal(held)
 
+    override fun setPreferEffectsOverPassthrough(prefer: Boolean) {
+        if (preferEffectsOverPassthrough == prefer) return
+        preferEffectsOverPassthrough = prefer
+        applyEffects()
+    }
+
     /** Music settings once the file is known to have no video; video settings otherwise. */
-    private fun applyEffects() = effects.setChain(if (isAudioOnly()) musicEffects else videoEffects)
+    private fun applyEffects() {
+        val active = if (isAudioOnly()) musicEffects else videoEffects
+        effects.setChain(active)
+        val prevForce = forcePcmForEffects
+        val nextForce = shouldDecodeForEffects(preferEffectsOverPassthrough, active)
+        forcePcmForEffects = nextForce
+        if (prevForce != nextForce && player.currentMediaItem != null) {
+            val conflict = (nextForce && passthrough) || (!nextForce && !passthrough && output == AudioOutput.Hdmi)
+            if (conflict) {
+                val pos = player.currentPosition
+                val playing = player.playWhenReady
+                player.stop()
+                player.prepare()
+                player.seekTo(pos)
+                player.playWhenReady = playing
+            }
+        }
+    }
 
     init {
         player.addAnalyticsListener(object : AnalyticsListener {

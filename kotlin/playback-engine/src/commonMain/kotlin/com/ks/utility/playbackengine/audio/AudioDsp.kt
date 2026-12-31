@@ -92,8 +92,7 @@ class AudioDsp(private val sampleRate: Int, private val channels: Int) {
     /** What [dynamics] does to sound at a usual level (-20 dBFS peaks). */
     private fun typicalDynamicsDb(dynamics: Dynamics): Float {
         if (dynamics == Dynamics.None) return 0f
-        val over = max(0f, -20f - dynamics.thresholdDb)
-        return dynamics.makeupDb - over * (1f - 1f / dynamics.ratio)
+        return dynamics.makeupDb - compressorReductionDb(-20f, dynamics)
     }
 
     /** Forgets the filters' and the detectors' state, after a seek. */
@@ -155,8 +154,7 @@ class AudioDsp(private val sampleRate: Int, private val channels: Int) {
                 envelope = if (peak > envelope) p.attack * envelope + (1 - p.attack) * peak
                 else p.release * envelope + (1 - p.release) * peak
                 val levelDb = 20f * log10(envelope + 1e-9f)
-                val over = levelDb - p.dynamics.thresholdDb
-                val reductionDb = if (over > 0) over * (1f - 1f / p.dynamics.ratio) else 0f
+                val reductionDb = compressorReductionDb(levelDb, p.dynamics)
                 gain = dbToGain(-reductionDb) * p.makeup
             }
             if (gain != 1f) for (c in 0 until ch) samples[base + c] *= gain
@@ -201,6 +199,29 @@ class AudioDsp(private val sampleRate: Int, private val channels: Int) {
         const val SILENT_POWER = 1e-6
         fun dbToGain(db: Float): Float = 10f.pow(db / 20f)
     }
+}
+
+/**
+ * Gain reduction in dB for an envelope at [levelDb] under [dynamics], using a quadratic soft knee
+ * of width [Dynamics.kneeDb] centered on [Dynamics.thresholdDb] (zero extra latency, zero alloc).
+ */
+internal fun compressorReductionDb(levelDb: Float, dynamics: Dynamics): Float {
+    if (dynamics == Dynamics.None || dynamics.ratio <= 1f) return 0f
+    val slope = 1f - 1f / dynamics.ratio
+    val over = levelDb - dynamics.thresholdDb
+    val knee = dynamics.kneeDb
+    if (knee > 0f) {
+        val halfKnee = knee * 0.5f
+        return when {
+            over <= -halfKnee -> 0f
+            over >= halfKnee -> over * slope
+            else -> {
+                val d = over + halfKnee
+                slope * d * d / (2f * knee)
+            }
+        }
+    }
+    return if (over > 0f) over * slope else 0f
 }
 
 /** Clamps for writing back to 16-bit PCM (the limiter already keeps samples within -1 dBFS). */

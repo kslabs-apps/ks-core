@@ -80,6 +80,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -506,12 +507,12 @@ internal fun Modifier.probe(name: String): Modifier = composed {
 }
 
 /** Under this width the desktop controls omit optional inline prev/next buttons (always in More + keys). */
-internal val DesktopStackBelow = 380.dp
+internal val DesktopStackBelow = 460.dp
 
 @Composable
 private fun ControlsScope.DesktopControls() {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val barWidth = minOf(420.dp, maxWidth * 0.88f)
+        val barWidth = minOf(540.dp, maxWidth * 0.88f)
         val compact = maxWidth < 600.dp
         DesktopControlsAt(barWidth, compact)
     }
@@ -538,6 +539,7 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
     val onMenu = LocalMenuOpen.current
     var moreOpen by remember { mutableStateOf(initialMoreOpen) }
     var volumeOpen by remember { mutableStateOf(initialVolumeOpen) }
+    var showRemaining by remember { mutableStateOf(false) }
     fun setMore(open: Boolean) { moreOpen = open; onMenu(open || volumeOpen) }
     fun setVolume(open: Boolean) { volumeOpen = open; onMenu(open || moreOpen) }
     DisposableEffect(Unit) { onDispose { onBarHover(false) } }
@@ -677,6 +679,55 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
                 DesktopTransport(showPlaylistButtons = list != null && barWidth >= DesktopStackBelow)
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.sound?.takeIf { config.soundMenu }?.let { soundState ->
+                        val soundLabel = stringResource(Res.string.player_sound)
+                        val modeTitle = stringResource(soundState.playing.title)
+                        if (barWidth >= 480.dp) {
+                            DesktopTip("$soundLabel: $modeTitle") {
+                                Pill(
+                                    modeTitle,
+                                    { open(Menu.Sound) },
+                                    Modifier.probe("sound").widthIn(max = 112.dp),
+                                    icon = PlayerIcons.Effects,
+                                    iconSize = 16.dp,
+                                    label = "$soundLabel: $modeTitle",
+                                    height = 30.dp,
+                                    fontSize = 12.text,
+                                    weight = FontWeight.Medium,
+                                    padding = 8.dp,
+                                )
+                            }
+                        } else {
+                            DesktopTip("$soundLabel: $modeTitle") {
+                                RoundButton(
+                                    PlayerIcons.Effects,
+                                    "$soundLabel: $modeTitle",
+                                    { open(Menu.Sound) },
+                                    Modifier.probe("sound"),
+                                    size = 34.dp,
+                                    iconSize = 18.dp,
+                                    background = Color.Transparent,
+                                )
+                            }
+                        }
+                    }
+                    if (config.speedMenu) {
+                        val speedLabel = stringResource(Res.string.player_speed)
+                        val speedText = formatSpeed(playback.speed)
+                        DesktopTip("$speedLabel ($speedText)") {
+                            Pill(
+                                speedText,
+                                { open(Menu.Speed) },
+                                Modifier.probe("speed"),
+                                label = "$speedLabel: $speedText",
+                                height = 30.dp,
+                                fontSize = 12.text,
+                                weight = FontWeight.Medium,
+                                padding = 8.dp,
+                                background = if (abs(playback.speed - 1f) > 0.001f) Overlay.chosen else Overlay.button,
+                            )
+                        }
+                    }
                     if (hasSubtitles()) {
                         DesktopTip(stringResource(Res.string.player_subtitles) + " (C)") {
                             RoundButton(
@@ -727,11 +778,28 @@ private fun ControlsScope.DesktopControlsAt(barWidth: Dp, compact: Boolean) {
                 }
             }
 
-            // Lower row: time played, seek bar, whole length.
+            // Lower row: time played, seek bar, clickable whole length / remaining + end time toggle.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ElapsedTimeText(clock, Overlay.soft, 12.text, maxLines = 1)
                 Box(Modifier.weight(1f)) { SeekBar(trackHeight = 4, thumb = 12) }
-                DurationTimeText(playback.durationMs, Overlay.soft, 12.text)
+                val toggleLabel = stringResource(Res.string.player_time_toggle_hint)
+                Box(
+                    Modifier
+                        .probe("durationToggle")
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(role = Role.Button, onClick = { showRemaining = !showRemaining })
+                        .semantics { contentDescription = toggleLabel }
+                        .padding(horizontal = 2.dp, vertical = 1.dp),
+                ) {
+                    if (showRemaining) {
+                        RemainingTimeText(
+                            clock, playback.durationMs, playback.speed, Overlay.soft, 12.text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        DurationTimeText(playback.durationMs, Overlay.soft, 12.text)
+                    }
+                }
             }
         }
     }
@@ -1044,7 +1112,7 @@ private fun ControlsScope.SeekBar(trackHeight: Int, thumb: Int) {
                             val to = (mark.endMs.toFloat() / duration).coerceIn(0f, 1f)
                             drawRect(if (phone) Overlay.softer else Overlay.markOnTrack, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
                         }
-                        if (state.chapters.size > 1) {
+                        if (state.chapters.isNotEmpty()) {
                             val tickW = 2.dp.toPx()
                             for (chapter in state.chapters) {
                                 if (chapter.startMs <= 0L || chapter.startMs >= duration) continue

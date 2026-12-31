@@ -37,6 +37,7 @@ internal enum class PlayerAction {
     FrameForward,
     CycleAbRepeat,
     SaveSnapshot,
+    ToggleInspector,
     Help,
 
     /** Leave full screen, else hide the controls, else close the video. Handled by the interface. */
