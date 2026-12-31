@@ -1,0 +1,21 @@
+[package]
+name = "ks-file-index"
+version = "0.0.0"
+edition = "2024"
+authors = ["Kumar Sumit"]
+license = "MIT"
+description = "KS-Suite: names, places, sizes and dates of all files of a drive, searched in milliseconds (no window, no network, no log)"
+publish = false
+
+[lib]
+name = "ks_file_index"
+crate-type = ["rlib"]
+
+# Zero third-party dependencies: reuses `ks-utility` from this repository (hardware-accelerated
+# SHA-256 once `feat/java25-checksum` merges before `feat/file-index`). System calls are declared
+# by hand in `src/platform`, the only module with `unsafe`.
+[dependencies]
+ks-utility = { path = ".." }
+
+[profile.release]
+opt-level = 3
