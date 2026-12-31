@@ -772,8 +772,9 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     problems.push(...workflowOldRepoProblems(rel(f), text));
   }
 
-  // 9. When `test-suite/` is present, validate its schema, scripts, and D80 core budgets.
-  if (existsSync(join(root, "test-suite"))) {
+  // 9. When `test-suite/suite.json` is present, validate its schema, scripts, and D80 core budgets.
+  // Legacy script-only `test-suite/` folders without `suite.json` are skipped until migrated.
+  if (existsSync(join(root, "test-suite", "suite.json"))) {
     const loaded = loadAndValidateSuite(root, { checkScripts: true });
     for (const err of loaded.errors) problems.push(`test-suite: ${err}`);
     if (loaded.errors.length === 0 && loaded.suite && loaded.cases) {

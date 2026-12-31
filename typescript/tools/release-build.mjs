@@ -667,8 +667,8 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     const gradleEnv = job.gradleHome ? { GRADLE_USER_HOME: slashes(assertDedicatedReleaseGradleHome(job.gradleHome)) } : {};
     if (job.gradleHome) mkdirSync(job.gradleHome, { recursive: true });
     let ffmpegEntry = null;
-    if (platform === "windows" && variant === "prod" && job.ffmpegCacheRoot && job.ffmpegInputs) {
-      ffmpegEntry = prepareReleaseFfmpegCache({ cacheRoot: job.ffmpegCacheRoot, inputs: job.ffmpegInputs, env: process.env });
+    if ((platform === "windows" || platform === "mac") && variant === "prod" && job.ffmpegCacheRoot && job.ffmpegInputs) {
+      ffmpegEntry = prepareReleaseFfmpegCache({ cacheRoot: job.ffmpegCacheRoot, inputs: { ...job.ffmpegInputs, platform: job.ffmpegInputs.platform ?? platform }, env: process.env });
       result.ffmpegCache = { enabled: true, hit: ffmpegEntry.hit, key: ffmpegEntry.key, ...(ffmpegEntry.reason ? { reason: ffmpegEntry.reason } : {}) };
       console.log(`[${platform}] release FFmpeg cache: ${ffmpegEntry.hit ? "verified hit" : `miss (${ffmpegEntry.reason})`} (${ffmpegEntry.key})`);
     }

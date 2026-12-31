@@ -544,3 +544,10 @@ test("Section B/C warning rules close PR #58 gaps (api.github.com, split openCon
   assert.ok(warns.some((w: string) => /SharedAppUpdates/.test(w)));
   assert.ok(warns.some((w: string) => /signed-updates: false/.test(w)));
 });
+
+test("legacy script-only test-suite/ without suite.json does not fail suiteCheck", () => {
+  const root = goodApp();
+  write(root, "test-suite/README.md", "legacy scripts\n");
+  write(root, "test-suite/check.py", "print('ok')\n");
+  assert.deepEqual(check(root), []);
+});

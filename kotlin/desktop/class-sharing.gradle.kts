@@ -30,7 +30,7 @@ tasks.matching { it.name == "createRuntimeImage" }.configureEach {
             check(process.waitFor() == 0) { "java -Xshare:dump failed:\n$output" }
             val archive = image.walkTopDown().firstOrNull { it.name == "classes.jsa" }
             check(archive != null && archive.length() > 0) { "class sharing: no archive was written:\n$output" }
-            logger.lifecycle("Class-data-sharing archive: ${archive.length()} bytes")
+            task.logger.lifecycle("Class-data-sharing archive: ${archive.length()} bytes")
         } finally {
             if (borrowed) java.delete()
         }
