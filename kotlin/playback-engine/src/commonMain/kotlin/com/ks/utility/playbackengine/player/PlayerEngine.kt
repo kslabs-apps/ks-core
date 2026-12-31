@@ -74,6 +74,12 @@ interface PlayerEngine {
     /** Human-readable reason the last [takeSnapshot] call failed, or null when it succeeded. */
     fun lastSnapshotError(): String? = null
 
+    /**
+     * Hints whether playback controls/HUD are currently visible; engines may reduce polling
+     * cadence while hidden (for example from 5 Hz to 1 Hz during steady-state playback).
+     */
+    fun setHudVisible(visible: Boolean) {}
+
     /** What this engine can play on this device now; may take a moment on Android. */
     fun capabilities(): PlaybackCapabilities = PlaybackCapabilities()
 
@@ -92,6 +98,13 @@ interface PlayerEngine {
      * once; releasing brings them back. Does nothing where the engine has no effects.
      */
     fun compareOriginal(held: Boolean) {}
+
+    /**
+     * On Android/Google TV, prefers decoding encoded audio (AC-3/E-AC-3/DTS) to PCM so dynamics
+     * and centre-channel effects run instead of bypassing [AudioDsp] via passthrough. Soundbar
+     * users can pass `false` to allow raw HDMI passthrough. Default `true` on Android/TV.
+     */
+    fun setPreferEffectsOverPassthrough(prefer: Boolean) {}
 
     /** Stops playback and forgets the media; the engine can open another file afterwards. */
     fun stop()

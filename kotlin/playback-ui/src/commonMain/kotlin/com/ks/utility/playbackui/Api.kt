@@ -251,4 +251,6 @@ public sealed interface PlayerEvent {
     public data object StepFrameBack : PlayerEvent
     /** Asks the host to save the current video frame to the system's Pictures folder (never sent). */
     public data object SaveSnapshot : PlayerEvent
+    /** Reports whether playback controls/HUD are currently visible so the engine can adjust polling cadence. */
+    public data class SetHudVisible(public val visible: Boolean) : PlayerEvent
 }

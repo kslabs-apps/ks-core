@@ -10,7 +10,7 @@ import com.ks.utility.playbackui.player.PlayerAction
  * On TV, while the controls bar is shown, the arrows and the centre button move focus and press
  * the focused control instead, so they are not mapped then ([tvControlsShown]).
  */
-internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = false): PlayerAction? {
+internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boolean = false, metaOrCtrl: Boolean = false): PlayerAction? {
     when (key) {
         Key.MediaPlayPause -> return PlayerAction.TogglePlay
         // A headset or the system may send Play while playing; it must not pause.
@@ -22,6 +22,7 @@ internal fun actionForKey(key: Key, shift: Boolean = false, tvControlsShown: Boo
         Key.MediaNext -> return PlayerAction.NextItem
         Key.MediaPrevious -> return PlayerAction.PreviousItem
     }
+    if (metaOrCtrl && key == Key.I) return PlayerAction.ToggleInspector
     if (tvControlsShown) return null
     return when (key) {
         Key.Spacebar, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> PlayerAction.TogglePlay

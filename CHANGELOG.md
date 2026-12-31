@@ -4,6 +4,19 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-31
+
+### Added
+- **Event-driven track/chapter caching & HUD-aware poll cadence (`playback-engine`, `playback-ui`):** `VlcPlayerEngine` now refreshes track/chapter descriptions only on `vlcState` transitions or libVLC `EVENT_LENGTH_CHANGED` / `EVENT_ES_*` events (and on explicit open/stop/track changes) instead of every second (`ticks % 5 == 0`), and adds `PlayerEngine.setHudVisible(visible: Boolean)` (wired from `PlayerScreen` `controlsShown` via `PlayerEvent.SetHudVisible` and `PlayerStateHolder` with A–B repeat / skip-mark boundary guards) dropping steady-state playback polling from `200 ms` (`5 Hz`) to `1000 ms` (`1 Hz`) while the HUD is hidden.
+- **Zero-alloc desktop video frame drawing (`playback-engine`):** `VideoFrames.Layout` pre-caches shared `range` and `matrix` uniform arrays, and `drawVideoFrame` eliminates per-frame `List`, `Pair`, and `FloatArray` allocations with `try/finally` Skia resource cleanup.
+- **Shared bilingual typography helper (`playback-ui`):** added `KS_BILINGUAL_LINE_HEIGHT_RATIO` (`1.35f`), `TextStyle.withBilingualLineHeight(...)`, and `ksBilingualTypography(...)` enforcing `lineHeight >= fontSize * 1.35f` with `LineHeightStyle(Alignment.Proportional, Trim.None)` so Devanagari matras never clip (`DESIGN.md` §5).
+- **Non-blocking desktop icon & runtime warnings (`typescript/tools/suite-check.mjs`):** added `icoHas256Frame`, `desktopIconWarnings` (`.icns > 250 KB`, `.ico < 15 KB` or missing a `256x256` frame), and `desktopRuntimeWarnings` (Compose Desktop modules omitting `mac-runtime.gradle.kts` / `class-sharing.gradle.kts`).
+- **Git 3.0 SHA-256 OID readiness (`typescript/tools/git-oid.mjs`):** exported `GIT_OID_FULL` (`40|64` hex) and `GIT_OID_PREFIX` (`7..64` hex) and updated `release-files.mjs`, `test-round.mjs`, `check-release-proofs.mjs`, `record-device-round.mjs`, `pin-check.mjs`, `suite-check.mjs`, `suite-bump.mjs`, and `release-build.mjs` while keeping `mac-keychain.mjs` X.509 thumbprint matching at 40 hex.
+- **Actionable `suite-check.mjs` messages & `LeaderboardCoup` skill warning:** audited failure messages so each states what failed plus the exact fix/replacement helper (`Tell -> Show -> Check -> Block`), and added non-blocking `skillFolderWarnings` detecting `node_modules/`, executable/script extensions, `allowed-tools` frontmatter, and coercive `ACTION REQUIRED` instructions inside skill folders.
+- **Gradle graph-height & Git hotspot auditors:** added pure-stdlib `typescript/tools/ks-gradle-graph-check.mjs` (`no plugin -> plugin`, `no impl -> impl`, `no-cycle`, `maxGraphHeight <= 5`) and `typescript/tools/ks-hotspot-audit.mjs` (90-day top 3% churn hotspots + cross-module co-change coupling pairs).
+- **Soft-knee Night mode, effects-over-passthrough policy & player HUD/inspector upgrades (`playback-engine`, `playback-ui`):** upgraded `Dynamics.Night` to soft-knee (`kneeDb = 6f`, `5:1`, `-32 dB`, `2 ms` attack, `280 ms` release, `+13 dB` makeup, sub-bass cut `-8/-6/-3.5/-1 dB`, `+5 dB` centre dialogue); added `PlayerEngine.setPreferEffectsOverPassthrough(Boolean)` so Android/Google TV can decode AC-3/E-AC-3/DTS to PCM instead of bypassing `EffectsAudioProcessor`; enabled Desktop Night mode (safe EQ curve); removed `.uppercase()` on Sound panel headings for Devanagari clarity; added direct HUD Sound pill & Speed chip, chapter tick marks, clickable total ↔ remaining/end-time toggle, and toggleable `Cmd+I`/`Ctrl+I` Playback Inspector.
+- **Compact SHA-256 `release-files` status & frame-count ICO check (`typescript/tools`):** `formatReleaseFilesDescription` emits `t=<64> f=<64>` (`133` chars `<= 140`) for SHA-256 Git OIDs while keeping `tree=<40> files-sha256=<64>` (`123` chars) for SHA-1; `desktopIconWarnings` drops the raw `15 KB` floor and checks `ICONDIR.idCount >= 4` plus a `256x256` frame.
+
 ## [0.41.2] - 2026-12-31
 
 ### Fixed

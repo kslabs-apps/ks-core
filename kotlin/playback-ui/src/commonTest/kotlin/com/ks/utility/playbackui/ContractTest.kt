@@ -231,13 +231,19 @@ class ContractTest {
     }
 
     @Test fun aToneOnlyEngineOffersAndPlaysOnlyWhatItsEqualizerDoesWell() {
-        val settings = SoundSettings(video = SoundMode.Night, music = SoundMode.Auto)
-        assertEquals(SoundMode.Original, settings.playing(MediaKind.Video, toneOnly = true))
-        assertNull(settings.chain(MediaKind.Video, toneOnly = true))
-        assertEquals(SoundMode.Night, settings.playing(MediaKind.Video))
-        assertEquals(SoundMode.Music, settings.playing(MediaKind.Music, toneOnly = true))
+        val cinema = SoundSettings(video = SoundMode.Cinema, music = SoundMode.Auto)
+        assertEquals(SoundMode.Original, cinema.playing(MediaKind.Video, toneOnly = true))
+        assertNull(cinema.chain(MediaKind.Video, toneOnly = true))
+        assertEquals(SoundMode.Cinema, cinema.playing(MediaKind.Video))
+        assertEquals(SoundMode.Music, cinema.playing(MediaKind.Music, toneOnly = true))
+
+        val night = SoundSettings(video = SoundMode.Night, music = SoundMode.Auto)
+        assertEquals(SoundMode.Night, night.playing(MediaKind.Video, toneOnly = true))
+        assertNotNull(night.chain(MediaKind.Video, toneOnly = true))
+        assertTrue(SoundMode.Night in TONE_ONLY_MODES)
+
         assertEquals(SoundMode.ClearDialogue, SoundSettings(video = SoundMode.ClearDialogue).playing(MediaKind.Video, toneOnly = true))
-        for (hidden in listOf(SoundMode.Cinema, SoundMode.Night, SoundMode.LoudClear)) assertFalse(hidden in TONE_ONLY_MODES)
+        for (hidden in listOf(SoundMode.Cinema, SoundMode.LoudClear)) assertFalse(hidden in TONE_ONLY_MODES)
     }
 
     @Test fun theCustomEqualizerIsKeptBandByBandAndApplied() = player {

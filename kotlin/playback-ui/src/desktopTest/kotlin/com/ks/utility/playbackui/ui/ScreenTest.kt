@@ -141,7 +141,7 @@ class ScreenTest {
             frames(2)
         }
 
-        val actions get() = events.filter { it != PlayerEvent.UserInput }
+        val actions get() = events.filter { it != PlayerEvent.UserInput && it !is PlayerEvent.SetHudVisible }
         override fun close() = scene.close()
     }
 

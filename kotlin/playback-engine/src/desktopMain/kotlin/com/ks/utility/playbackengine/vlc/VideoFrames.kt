@@ -68,6 +68,11 @@ internal class VideoFrames {
         val vOffset = uOffset + chromaPitch.toLong() * chromaLines
         val bytes = if (planes == 2) vOffset else vOffset + chromaPitch.toLong() * chromaLines
 
+        /** Pre-cached shader range uniform (black, luma scale, chroma centre, chroma scale). */
+        val range: FloatArray = rangeOf(chroma, colour.fullRange)
+        /** Pre-cached shader YUV-to-RGB matrix weights (R from Cr, G from Cb, G from Cr, B from Cb). */
+        val matrix: FloatArray = matrixOf(chroma, width, height, colour.matrix)
+
         private fun align(value: Int, to: Int) = (value + to - 1) / to * to
     }
 
@@ -261,5 +266,39 @@ internal class VideoFrames {
          */
         internal fun visibleSize(coded: Int, offset: Int, visible: Int): Int =
             if (offset == 0 && visible > 0 && visible <= coded && coded - visible < MAX_PADDING) visible else coded
+
+        private val I420_LIMITED_RANGE = floatArrayOf(16f / 255f, 255f / 219f, 128f / 255f, 255f / 224f)
+        private val I420_FULL_RANGE = floatArrayOf(0f, 1f, 128f / 255f, 1f)
+        private val P010_LIMITED_RANGE = floatArrayOf(4096f / 65535f, 65535f / (876f * 64f), 32768f / 65535f, 65535f / (896f * 64f))
+        private val P010_FULL_RANGE = floatArrayOf(0f, 65535f / 65472f, 32768f / 65535f, 65535f / 65472f)
+
+        private val BT2020_WEIGHTS = floatArrayOf(1.4746f, 0.16455f, 0.57135f, 1.8814f)
+        private val BT709_WEIGHTS = floatArrayOf(1.5748f, 0.18732f, 0.46812f, 1.8556f)
+        private val BT601_WEIGHTS = floatArrayOf(1.402f, 0.34414f, 0.71414f, 1.772f)
+
+        /**
+         * Range mapping (black, luma scale, chroma centre, chroma scale) for each layout: limited
+         * range (black at 16, white at 235 in 8 bits), or full range when the file says so.
+         */
+        internal fun rangeOf(chroma: Chroma, full: Boolean): FloatArray = when (chroma) {
+            Chroma.I420 -> if (full) I420_FULL_RANGE else I420_LIMITED_RANGE
+            Chroma.P010 -> if (full) P010_FULL_RANGE else P010_LIMITED_RANGE
+        }
+
+        /**
+         * YUV-to-RGB weights (R from Cr, G from Cb, G from Cr, B from Cb): the file's own matrix
+         * when it states one ([VideoColour]); otherwise by size: 10-bit UHD is BT.2020, HD and
+         * larger BT.709, smaller BT.601.
+         */
+        internal fun matrixOf(chroma: Chroma, width: Int, height: Int, matrix: Int): FloatArray = when (matrix) {
+            9, 10 -> BT2020_WEIGHTS
+            1 -> BT709_WEIGHTS
+            5, 6 -> BT601_WEIGHTS
+            else -> when {
+                chroma == Chroma.P010 && (width >= 3840 || height >= 2160) -> BT2020_WEIGHTS
+                height >= 720 || width >= 1280 -> BT709_WEIGHTS
+                else -> BT601_WEIGHTS
+            }
+        }
     }
 }

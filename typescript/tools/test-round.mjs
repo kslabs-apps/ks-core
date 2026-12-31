@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { GIT_OID_FULL } from "./git-oid.mjs";
 
 export const VALID_DEVICES = ["android", "google-tv", "mac", "windows", "chrome"];
 export const VALID_LEVELS = ["core", "changed", "large"];
@@ -23,7 +24,6 @@ export const TOTAL_BUDGET_SECS = 1800; // 30 minutes (D80)
 export const DEFAULT_RESULTS_ROOT = path.join(os.homedir(), "aiDevTest", "results");
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const HEX_40 = /^[0-9a-f]{40}$/i;
 const PROJECTOR_RE = /\bprojector\b/i;
 
 function isInside(childPath, parentPath) {
@@ -509,8 +509,8 @@ export function defaultRecorder({ repo, sha, tree, results, dryRun, exec = execF
   const description = buildStatusDescription(tree, results);
   const state = statusStateFor(description, results);
   if (dryRun) return { posted: false, state, description };
-  if (!repo || !sha || !HEX_40.test(tree)) {
-    throw new Error("cannot post device-round status without repo, sha, and 40-char tree hash");
+  if (!repo || !sha || !GIT_OID_FULL.test(tree)) {
+    throw new Error("cannot post device-round status without repo, sha, and 40/64-char tree hash");
   }
   if (!state) {
     return { posted: false, state: null, description };
@@ -672,7 +672,7 @@ export async function runTestRound({
   if (!dryRun) {
     if (safety.dirty) {
       recordReason = "dirty-working-tree";
-    } else if (!HEX_40.test(safety.tree)) {
+    } else if (!GIT_OID_FULL.test(safety.tree)) {
       recordReason = "missing-tree-hash";
     } else if (!Object.values(deviceResults).some((r) => (r.coreComplete && r.status === "pass") || r.status === "fail")) {
       recordReason = "no-device-ran";

@@ -38,6 +38,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -151,13 +152,24 @@ class VlcPlayerEngine private constructor(
      * (AST-042, specs/playback-contract.md "Wake-ups").
      */
     private val pollGate = WakeGate()
+    /** Wakes a 1 Hz HUD-hidden poll sleep early when controls reappear or a command arrives. */
+    private val cadenceGate = WakeGate()
+    /** Hint from the UI layer: true keeps 5 Hz polling, false drops steady-state playback to 1 Hz. */
+    @Volatile private var hudVisible = true
+    /** Set when libVLC signals ES/length changes or playback opens/switches tracks. */
+    private val tracksDirty = AtomicBoolean(true)
     /** [System.nanoTime] until which the loop keeps polling whatever the state says, after a call or an event. */
     @Volatile private var awakeUntil = 0L
     private val onStateEvent = LibVlc.EventCallback { _, _ -> stayAwake() }
+    private val onTrackEvent = LibVlc.EventCallback { _, _ ->
+        tracksDirty.set(true)
+        stayAwake()
+    }
 
     private fun stayAwake(forMs: Long = AWAKE_MS) {
         awakeUntil = maxOf(awakeUntil, System.nanoTime() + forMs * 1_000_000)
         pollGate.wake()
+        cadenceGate.wake()
     }
 
     // libvlc_event_t: int type, void *p_obj, then the event's data (here float new_cache) at byte 16.
@@ -191,6 +203,8 @@ class VlcPlayerEngine private constructor(
                 lib.libvlc_event_attach(events, LibVlc.EVENT_BUFFERING, onBuffering, null)
                 // What can change the state while nothing is polling it.
                 for (type in WAKE_EVENTS) lib.libvlc_event_attach(events, type, onStateEvent, null)
+                // Track/chapter list changes: refresh only on transitions or these events.
+                for (type in TRACK_EVENTS) lib.libvlc_event_attach(events, type, onTrackEvent, null)
             }
             TestSteps.start(this@VlcPlayerEngine)
             instance = inst
@@ -385,6 +399,7 @@ class VlcPlayerEngine private constructor(
 
     override fun open(media: MediaRef, startPositionMs: Long) {
         val l = lib ?: return
+        tracksDirty.set(true)
         stayAwake()
         // Everything the earlier open still runs ends at once, here, not when the libVLC thread gets to it.
         val generation = dropOpen()
@@ -684,21 +699,26 @@ class VlcPlayerEngine private constructor(
 
     override fun selectAudioTrack(id: Int) {
         _state.update { it.copy(audioTrackId = id) }
+        tracksDirty.set(true)
         call { mp -> libvlc_audio_set_track(mp, id) }
     }
 
     override fun selectSubtitleTrack(id: Int?) {
         _state.update { it.copy(subtitleTrackId = id) }
+        tracksDirty.set(true)
         call { mp ->
             if (hardwareNow && id != null) switchToSoftware(this, mp, spu = id) else libvlc_video_set_spu(mp, id ?: -1)
         }
     }
 
-    override fun addSubtitle(uri: String) = call { mp ->
-        // A subtitle link of pinned media is checked like the media itself.
-        @Suppress("NAME_SHADOWING")
-        val uri = proxy?.takeIf { MediaRef(uri, "").isStream }?.address(uri) ?: uri
-        if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
+    override fun addSubtitle(uri: String) {
+        tracksDirty.set(true)
+        call { mp ->
+            // A subtitle link of pinned media is checked like the media itself.
+            @Suppress("NAME_SHADOWING")
+            val uri = proxy?.takeIf { MediaRef(uri, "").isStream }?.address(uri) ?: uri
+            if (hardwareNow) switchToSoftware(this, mp, slave = uri) else libvlc_media_player_add_slave(mp, LibVlc.SLAVE_SUBTITLE, uri, 1)
+        }
     }
 
     override fun setSubtitleDelay(delayMs: Long) {
@@ -778,8 +798,18 @@ class VlcPlayerEngine private constructor(
 
     override fun lastSnapshotError(): String? = lastSnapshotFailure
 
+    override fun setHudVisible(visible: Boolean) {
+        val was = hudVisible
+        hudVisible = visible
+        if (visible && !was) {
+            cadenceGate.wake()
+            pollGate.wake()
+        }
+    }
+
     override fun stop() {
         dropOpen()
+        tracksDirty.set(true)
         wantedSubtitleDelayMs = 0L
         wantedAudioDelayMs = 0L
         _state.update { PlaybackState(volume = it.volume, muted = it.muted, speed = it.speed, error = it.error.takeIf { e -> e == PlayerError.EngineMissing }) }
@@ -842,6 +872,7 @@ class VlcPlayerEngine private constructor(
         var ticks = 0
         var lastVlcState = -1
         while (scope.isActive) {
+            cadenceGate.drain()
             val mp = player ?: return
             val seen = seeks.begin()
             val vlcState = l.libvlc_media_player_get_state(mp)
@@ -914,7 +945,13 @@ class VlcPlayerEngine private constructor(
                     delay(POLL_MS)
                     continue
                 }
-                val refreshTracks = vlcState != lastVlcState || ticks % 5 == 0
+                val dirty = tracksDirty.getAndSet(false)
+                val refreshTracks = if (vlcState in PLAYING_STATES) {
+                    shouldRefreshTracks(vlcState, lastVlcState, dirty)
+                } else {
+                    if (dirty) tracksDirty.set(true)
+                    false
+                }
                 val length = l.libvlc_media_player_get_length(mp).coerceAtLeast(0)
                 val polled = if (status == PlaybackStatus.Ended) length else l.libvlc_media_player_get_time(mp).coerceAtLeast(0)
                 val place = seeks.polled(seen, polled, playing = status == PlaybackStatus.Playing && bufferedPercent >= 100f)
@@ -942,7 +979,7 @@ class VlcPlayerEngine private constructor(
                             else -> PlayerError.CannotOpen
                         },
                     )
-                    if (refreshTracks && vlcState in PLAYING_STATES) {
+                    if (refreshTracks) {
                         val languages = trackLanguages(l, mp)
                         val audio = tracks(l, l.libvlc_audio_get_track_description(mp), languages)
                         val subs = tracks(l, l.libvlc_video_get_spu_description(mp), languages)
@@ -962,7 +999,17 @@ class VlcPlayerEngine private constructor(
             if (vlcState == LibVlc.STATE_PLAYING && subtitleClearance != null) applySubtitleMargin(mp, always = lastVlcState != vlcState || ticks % 5 == 0)
             lastVlcState = vlcState
             ticks++
-            if (mayPark(vlcState)) pollGate.sleep() else delay(POLL_MS)
+            if (mayPark(vlcState)) {
+                pollGate.sleep()
+            } else {
+                val interval = pollIntervalMs(
+                    vlcState = vlcState,
+                    hudVisible = hudVisible,
+                    buffering = bufferedPercent < 100f,
+                    seekSettling = seeks.settling,
+                )
+                if (interval > POLL_MS) cadenceGate.sleepUpTo(interval) else delay(interval)
+            }
         }
     }
 
@@ -1033,12 +1080,37 @@ class VlcPlayerEngine private constructor(
 
         /** libVLC's equalizer preamp that leaves the level unchanged (0 would lower it by 12 dB). */
         internal const val VLC_UNITY_PREAMP_DB = 12f
-        private const val POLL_MS = 200L
+        internal const val POLL_MS = 200L
+        /** Steady-state poll cadence when the HUD is hidden and no boundary needs 5 Hz accuracy. */
+        internal const val POLL_HIDDEN_MS = 1_000L
         /** After a call or an event the loop polls at least this long, so a change that follows is seen. */
         private const val AWAKE_MS = 3_000L
         private val BUSY_STATES = setOf(LibVlc.STATE_OPENING, LibVlc.STATE_BUFFERING, LibVlc.STATE_PLAYING)
-        /** libVLC 3's event numbers: Playing, Paused, Stopped, EndReached, EncounteredError, ESAdded, ESDeleted, ESSelected. */
-        private val WAKE_EVENTS = intArrayOf(260, 261, 262, 265, 266, 276, 277, 278)
+        /** libVLC 3's state event numbers: Playing, Paused, Stopped, EndReached, EncounteredError. */
+        private val WAKE_EVENTS = intArrayOf(260, 261, 262, 265, 266)
+        /** libVLC 3's track/chapter events: LengthChanged, ESAdded, ESDeleted, ESSelected. */
+        internal val TRACK_EVENTS = intArrayOf(
+            LibVlc.EVENT_LENGTH_CHANGED,
+            LibVlc.EVENT_ES_ADDED,
+            LibVlc.EVENT_ES_DELETED,
+            LibVlc.EVENT_ES_SELECTED,
+        )
+
+        /** Whether track and chapter descriptions should be queried from libVLC on this poll. */
+        internal fun shouldRefreshTracks(vlcState: Int, lastVlcState: Int, tracksDirty: Boolean): Boolean =
+            vlcState != lastVlcState || tracksDirty
+
+        /** Poll delay in ms: drops from 5 Hz to 1 Hz when playing steadily with the HUD hidden. */
+        internal fun pollIntervalMs(
+            vlcState: Int,
+            hudVisible: Boolean,
+            buffering: Boolean = false,
+            seekSettling: Boolean = false,
+        ): Long = if (vlcState == LibVlc.STATE_PLAYING && !hudVisible && !buffering && !seekSettling) {
+            POLL_HIDDEN_MS
+        } else {
+            POLL_MS
+        }
         /** A stream that has not started playing after this long is reported as timed out. */
         internal const val STREAM_OPEN_TIMEOUT_MS = 30_000L
         private val SEEK_KNOWN = setOf(PlaybackStatus.Playing, PlaybackStatus.Paused)

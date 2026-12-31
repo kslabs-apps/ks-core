@@ -55,12 +55,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ks.utility.playbackengine.audio.AudioOutput
 import com.ks.utility.playbackengine.audio.CONTROL_MAX
+import com.ks.utility.playbackui.KS_BILINGUAL_LINE_HEIGHT_RATIO
 import com.ks.utility.playbackui.PlayerEvent
 import com.ks.utility.playbackui.PlayerFormFactor
 import com.ks.utility.playbackui.SoundMode
 import com.ks.utility.playbackui.SoundState
 import com.ks.utility.playbackui.TONE_ONLY_MODES
 import com.ks.utility.playbackui.resources.*
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.ui.geometry.Offset
 import com.ks.utility.playbackengine.audio.BAND_HZ
@@ -106,7 +108,7 @@ private val SoundMode.description: StringResource
         SoundMode.Custom -> Res.string.sound_custom_description
     }
 
-private val AudioOutput.title: StringResource
+internal val AudioOutput.title: StringResource
     get() = when (this) {
         AudioOutput.TvSpeakers -> Res.string.sound_output_tv
         AudioOutput.PhoneSpeaker -> Res.string.sound_output_phone
@@ -162,8 +164,22 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
         verticalArrangement = Arrangement.spacedBy(lineGap),
     ) {
         val output: @Composable () -> Unit = {
-            sound.output?.let {
-                Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.px)) {
+                sound.output?.let {
+                    Text(stringResource(Res.string.sound_playing_on, stringResource(it.title)), color = Overlay.faint, fontSize = 14.text)
+                    if (!sound.passthrough) {
+                        val badgeFont = 12.text
+                        Text(
+                            stringResource(Res.string.sound_dsp_active),
+                            Modifier.clip(RoundedCornerShape(6.px)).background(Overlay.chosen).padding(horizontal = 10.px, vertical = 4.px),
+                            color = Overlay.soft,
+                            fontSize = badgeFont,
+                            lineHeight = (badgeFont.value * KS_BILINGUAL_LINE_HEIGHT_RATIO).sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 18.px, end = 18.px, bottom = 6.px), verticalAlignment = Alignment.CenterVertically) {
@@ -194,12 +210,16 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
                 // A computer offers only what its equalizer does well.
                 val modes = if (sound.toneOnly) all.filter { it in TONE_ONLY_MODES } else all
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
+                    val headingFont = 13.text
                     Text(
-                        stringResource(heading).uppercase(), Modifier.padding(start = 18.px, top = 10.px, bottom = 4.px),
-                        color = Overlay.accentText(MaterialTheme.colorScheme.primary), fontSize = 13.text, fontWeight = FontWeight.Bold,
+                        stringResource(heading), Modifier.padding(start = 18.px, top = 10.px, bottom = 4.px),
+                        color = Overlay.accentText(MaterialTheme.colorScheme.primary),
+                        fontSize = headingFont,
+                        lineHeight = (headingFont.value * KS_BILINGUAL_LINE_HEIGHT_RATIO).sp,
+                        fontWeight = FontWeight.Bold,
                     )
                     for (mode in modes) {
-                        Mode(mode, mode == sound.playing, if (mode == sound.playing) Modifier.focusRequester(focus) else Modifier, compare) {
+                        Mode(mode, mode == sound.playing, sound.toneOnly, if (mode == sound.playing) Modifier.focusRequester(focus) else Modifier, compare) {
                             send(PlayerEvent.SelectSound(mode))
                         }
                     }
@@ -264,7 +284,7 @@ internal fun BoxScope.SoundPanel(sound: SoundState, equalizer: Boolean, showEqua
 }
 
 @Composable
-private fun Mode(mode: SoundMode, selected: Boolean, modifier: Modifier, compare: (Boolean) -> Unit, onClick: () -> Unit) {
+private fun Mode(mode: SoundMode, selected: Boolean, toneOnly: Boolean, modifier: Modifier, compare: (Boolean) -> Unit, onClick: () -> Unit) {
     Pressable(
         onClick,
         modifier.fillMaxWidth().pointerInput(Unit) {
@@ -287,9 +307,10 @@ private fun Mode(mode: SoundMode, selected: Boolean, modifier: Modifier, compare
         corner = 10.px, background = Color.Transparent, arrangement = Arrangement.Start,
     ) {
         val normal = LocalContentColor.current == Color.White
+        val descRes = if (toneOnly && mode == SoundMode.Night) Res.string.sound_night_description_tone else mode.description
         Column(Modifier.padding(horizontal = 18.px, vertical = 9.px), verticalArrangement = Arrangement.spacedBy(2.px)) {
             Text(stringResource(mode.title) + if (selected) " ✓" else "", fontSize = 19.text, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(mode.description), color = if (normal) Overlay.faint else Color(0xFF3B4552), fontSize = 14.text, maxLines = 4)
+            Text(stringResource(descRes), color = if (normal) Overlay.faint else Color(0xFF3B4552), fontSize = 14.text, maxLines = 4)
         }
     }
 }

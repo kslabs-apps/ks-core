@@ -192,4 +192,98 @@ class AudioModesTest {
         val tunings = AudioOutput.entries.map { chain(AudioPreset.Cinema, it)!! }
         assertEquals(tunings.size, tunings.toSet().size)
     }
+
+    @Test fun softKneeTransitionsSmoothlyAroundThreshold() {
+        val night = Dynamics.Night
+        assertEquals(6f, night.kneeDb)
+        assertEquals(5f, night.ratio)
+        assertEquals(2f, night.attackMs)
+        assertEquals(280f, night.releaseMs)
+        assertEquals(13f, night.makeupDb)
+
+        val slope = 1f - 1f / night.ratio
+        val halfKnee = night.kneeDb * 0.5f
+        // Below the knee: zero gain reduction.
+        assertEquals(0f, compressorReductionDb(night.thresholdDb - halfKnee - 5f, night))
+        assertEquals(0f, compressorReductionDb(night.thresholdDb - halfKnee, night))
+        // Exactly at the threshold (knee midpoint): quadratic formula gives slope * knee / 8.
+        val atThreshold = compressorReductionDb(night.thresholdDb, night)
+        assertEquals(slope * night.kneeDb / 8f, atThreshold, 1e-4f)
+        // Above the knee: joins the linear curve continuously.
+        val atTop = compressorReductionDb(night.thresholdDb + halfKnee, night)
+        assertEquals(halfKnee * slope, atTop, 1e-4f)
+        assertEquals((halfKnee + 10f) * slope, compressorReductionDb(night.thresholdDb + halfKnee + 10f, night), 1e-4f)
+
+        // Monotonic and smooth across the entire knee transition (no jumps).
+        var prev = 0f
+        var stepDb = night.thresholdDb - halfKnee - 1f
+        while (stepDb <= night.thresholdDb + halfKnee + 1f) {
+            val cur = compressorReductionDb(stepDb, night)
+            assertTrue(cur >= prev - 1e-5f, "reduction dropped at $stepDb dB: $prev -> $cur")
+            assertTrue(cur - prev < 0.25f, "discontinuity at $stepDb dB: $prev -> $cur")
+            prev = cur
+            stepDb += 0.25f
+        }
+
+        // Backward-compatible hard knee (kneeDb == 0f) for Light/Loud.
+        assertEquals(0f, Dynamics.Light.kneeDb)
+        assertEquals(0f, compressorReductionDb(Dynamics.Light.thresholdDb, Dynamics.Light))
+        assertTrue(compressorReductionDb(Dynamics.Light.thresholdDb + 1f, Dynamics.Light) > 0f)
+    }
+
+    @Test fun nightModeTamesFullScaleTransientBurstWhileLiftingQuietSpeech() {
+        val nightChain = chain(AudioPreset.Night)!!
+        assertEquals(10, nightChain.bandsDb.size)
+        assertEquals(listOf(-8f, -6f, -3.5f, -1f), nightChain.bandsDb.take(4))
+        assertEquals(5f, nightChain.centerDb)
+
+        // 2 s quiet speech (~-38 dBFS) -> 0.5 s 0 dBFS transient burst -> 2 s quiet speech.
+        val frames = RATE * 5
+        val burstStart = RATE * 2
+        val burstEnd = burstStart + RATE / 2
+        val signal = FloatArray(frames * 2) { idx ->
+            val f = idx / 2
+            val amp = if (f in burstStart until burstEnd) 1.0 else 0.012
+            (amp * sin(2 * PI * 1500 * f / RATE)).toFloat()
+        }
+        val out = process(nightChain, signal)
+        // Burst must never clip above the -1 dBFS limiter ceiling.
+        val burstPeak = (burstStart * 2 until burstEnd * 2).maxOf { abs(out[it]) }
+        assertTrue(burstPeak <= 0.892f, "0 dBFS burst clipped: $burstPeak")
+
+        // Quiet speech after settling must stay clearly lifted relative to the burst.
+        val speechRms = sqrt((RATE until burstStart).sumOf { out[it * 2].toDouble().pow(2) } / (burstStart - RATE))
+        val burstRms = sqrt((burstStart + RATE / 8 until burstEnd).sumOf { out[it * 2].toDouble().pow(2) } / (burstEnd - burstStart - RATE / 8))
+        val inRatioDb = 20 * log10(1.0 / 0.012)
+        val outRatioDb = 20 * log10(burstRms / speechRms)
+        assertTrue(inRatioDb - outRatioDb >= 10.0, "expected >=10 dB crest narrowing, got ${inRatioDb - outRatioDb} dB ($inRatioDb -> $outRatioDb)")
+    }
+
+    @Test fun clearDialogueAndMusicPresetsPreserveExpectedCurves() {
+        val dialogue = chain(AudioPreset.Dialogue)!!
+        assertEquals(10, dialogue.bandsDb.size)
+        assertTrue(dialogue.bandsDb[0] < 0f && dialogue.bandsDb[6] > 3f)
+        assertEquals(Dynamics.Light, dialogue.dynamics)
+        assertEquals(6f, dialogue.centerDb)
+
+        val music = chain(AudioPreset.Music)!!
+        assertEquals(10, music.bandsDb.size)
+        assertTrue(music.bandsDb[1] > 0f && music.bandsDb[8] > 0f)
+        assertEquals(Dynamics.None, music.dynamics)
+        assertEquals(0f, music.centerDb)
+        assertTrue(music.width > 1f)
+    }
+
+    @Test fun passthroughPolicyDecodesForProcessingModesUnlessUserOptsOut() {
+        for (preset in listOf(AudioPreset.Night, AudioPreset.Dialogue, AudioPreset.LoudClear, AudioPreset.Cinema)) {
+            val c = chain(preset)!!
+            assertTrue(shouldDecodeForEffects(preferEffects = true, chain = c), "$preset should decode PCM when effects preferred")
+            assertEquals(false, shouldDecodeForEffects(preferEffects = false, chain = c), "$preset must allow passthrough when user opts out")
+        }
+        // Tone-only modes without dynamics or centre lift do not force PCM bypass of HDMI passthrough.
+        for (preset in listOf(AudioPreset.Music, AudioPreset.BassBoost)) {
+            assertEquals(false, shouldDecodeForEffects(preferEffects = true, chain = chain(preset)))
+        }
+        assertEquals(false, shouldDecodeForEffects(preferEffects = true, chain = null))
+    }
 }

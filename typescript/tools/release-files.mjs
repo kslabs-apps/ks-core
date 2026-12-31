@@ -7,12 +7,13 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { extractTreeSha, hasExactPlatformPass } from "./check-release-proofs.mjs";
+import { GIT_OID_FULL_LOWER } from "./git-oid.mjs";
 import { assetProblems, parseSums } from "./release-verify.mjs";
 
 export const RELEASE_FILES_CONTEXT = "release-files";
 export const DEVICE_ROUND_CONTEXT = "device-round";
 export const HEX_64 = /^[0-9a-f]{64}$/;
-export const HEX_40 = /^[0-9a-f]{40}$/;
+export { GIT_OID_FULL, GIT_OID_PREFIX } from "./git-oid.mjs";
 export const IGNORED_META_FILES = new Set(["SHA256SUMS", "SHA256SUMS.sig", "files-sha256"]);
 
 export const normalizeHex = (value) => (value ?? "").replace(/[:\s]/g, "").toLowerCase();
@@ -88,26 +89,26 @@ export function verifyOwnBuildFiles(filesDir, sumsText, expectedFilesSha256 = ""
   return problems;
 }
 
-/** Formats the `release-files` commit status description (123 chars, fits GitHub's 140-char limit). */
+/** Formats the `release-files` commit status description (123 chars for SHA-1, 133 chars for SHA-256 — both fit GitHub's 140-char limit). */
 export function formatReleaseFilesDescription(treeSha, filesSha256) {
   const tree = normalizeHex(treeSha);
   const files = normalizeHex(filesSha256);
-  if (!HEX_40.test(tree)) throw new Error(`invalid tree SHA: ${treeSha}`);
+  if (!GIT_OID_FULL_LOWER.test(tree)) throw new Error(`invalid tree SHA: ${treeSha}`);
   if (!HEX_64.test(files)) throw new Error(`invalid files-sha256: ${filesSha256}`);
-  const desc = `tree=${tree} files-sha256=${files}`;
+  const desc = tree.length === 64 ? `t=${tree} f=${files}` : `tree=${tree} files-sha256=${files}`;
   if (desc.length > 140) throw new Error(`status description exceeds 140 characters (${desc.length})`);
   return desc;
 }
 
-/** Strictly parses `tree=<40hex> files-sha256=<64hex>` from a `release-files` status description. */
+/** Strictly parses `tree=<40|64hex> files-sha256=<64hex>` or compact `t=<64hex> f=<64hex>` from a `release-files` status description. */
 export function parseReleaseFilesDescription(description) {
   const tokens = String(description || "").trim().split(/\s+/).filter(Boolean);
-  const treeMatches = tokens.filter((t) => t.startsWith("tree="));
-  const fileMatches = tokens.filter((t) => t.startsWith("files-sha256="));
+  const treeMatches = tokens.filter((t) => t.startsWith("tree=") || t.startsWith("t="));
+  const fileMatches = tokens.filter((t) => t.startsWith("files-sha256=") || t.startsWith("f="));
   if (treeMatches.length !== 1 || fileMatches.length !== 1) return null;
-  const tree = treeMatches[0].slice("tree=".length).toLowerCase();
-  const filesSha256 = fileMatches[0].slice("files-sha256=".length).toLowerCase();
-  if (!HEX_40.test(tree) || !HEX_64.test(filesSha256)) return null;
+  const tree = treeMatches[0].slice(treeMatches[0].indexOf("=") + 1).toLowerCase();
+  const filesSha256 = fileMatches[0].slice(fileMatches[0].indexOf("=") + 1).toLowerCase();
+  if (!GIT_OID_FULL_LOWER.test(tree) || !HEX_64.test(filesSha256)) return null;
   return { tree, filesSha256 };
 }
 
@@ -165,7 +166,7 @@ export function evaluateReleaseFilesStatus({
 }) {
   const wantTree = normalizeHex(targetTree);
   const wantFiles = normalizeHex(expectedFilesSha256);
-  if (!HEX_40.test(wantTree)) return { ok: false, reason: `invalid target tree SHA: ${targetTree}` };
+  if (!GIT_OID_FULL_LOWER.test(wantTree)) return { ok: false, reason: `invalid target tree SHA: ${targetTree}` };
   if (!HEX_64.test(wantFiles)) return { ok: false, reason: `invalid expected files-sha256: ${expectedFilesSha256}` };
 
   const order = [...new Set((candidateShas || [targetSha]).filter(Boolean))];
@@ -435,7 +436,7 @@ export function tagProblem(repo, tag, sha, exec = execFileSync) {
  * platform's does not (updaters read the list). `metaDir`/notes.md replaces the draft's notes.
  */
 export async function publishDraft({ repo, tag, sha, metaDir, exec = execFileSync, wait = () => new Promise((done) => setTimeout(done, 5_000)) }) {
-  if (!HEX_40.test(sha ?? "")) throw new Error(`not a commit: ${sha}`);
+  if (!GIT_OID_FULL_LOWER.test(sha ?? "")) throw new Error(`not a commit: ${sha}`);
   const id = releaseId(metaDir), text = (f) => readFileSync(join(metaDir, f), "utf8");
   // GitHub may need a moment until it states the digest of the new signature.
   for (let tries = 0; ; tries++) {
@@ -466,14 +467,14 @@ export function checkReferencedWorkflows(runData, expectedSha = null) {
     return { ok: false, sha: null, problems: ["referenced_workflows is empty or missing"] };
   }
   const want = expectedSha ? expectedSha.trim().toLowerCase() : null;
-  if (want && !HEX_40.test(want)) {
+  if (want && !GIT_OID_FULL_LOWER.test(want)) {
     return { ok: false, sha: null, problems: [`invalid expected commit SHA: ${expectedSha}`] };
   }
   const seen = new Map();
   for (const entry of refs) {
     const path = entry?.path ?? "(unknown workflow)";
     const sha = (entry?.sha ?? "").trim().toLowerCase();
-    if (!HEX_40.test(sha)) {
+    if (!GIT_OID_FULL_LOWER.test(sha)) {
       problems.push(`${path}: missing or invalid commit SHA (${entry?.sha ?? "none"})`);
       continue;
     }
@@ -535,7 +536,7 @@ export function verifyDistForTree({
   } catch (e) {
     return { ok: false, problems: [`invalid build-meta.json: ${e.message}`] };
   }
-  if (!HEX_40.test(meta?.tree ?? "")) {
+  if (!GIT_OID_FULL_LOWER.test(meta?.tree ?? "")) {
     problems.push(`build-meta.json has missing or invalid tree SHA (${meta?.tree ?? "none"})`);
   } else {
     let headTree = "";

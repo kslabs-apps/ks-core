@@ -124,6 +124,7 @@ public final class com/ks/utility/playbackengine/audio/Dynamics : java/lang/Enum
 	public static final field None Lcom/ks/utility/playbackengine/audio/Dynamics;
 	public final fun getAttackMs ()F
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getKneeDb ()F
 	public final fun getMakeupDb ()F
 	public final fun getRatio ()F
 	public final fun getReleaseMs ()F
@@ -479,7 +480,9 @@ public abstract interface class com/ks/utility/playbackengine/player/PlayerEngin
 	public abstract fun selectSubtitleTrack (Ljava/lang/Integer;)V
 	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public fun setHudVisible (Z)V
 	public abstract fun setMuted (Z)V
+	public fun setPreferEffectsOverPassthrough (Z)V
 	public abstract fun setSpeed (F)V
 	public fun setSubtitleDelay (J)V
 	public abstract fun setVolume (I)V
@@ -501,6 +504,8 @@ public final class com/ks/utility/playbackengine/player/PlayerEngine$DefaultImpl
 	public static fun registerEncryptedSource (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;)V
 	public static fun setAudioDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
 	public static fun setAudioEffects (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public static fun setHudVisible (Lcom/ks/utility/playbackengine/player/PlayerEngine;Z)V
+	public static fun setPreferEffectsOverPassthrough (Lcom/ks/utility/playbackengine/player/PlayerEngine;Z)V
 	public static fun setSubtitleDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
 	public static fun stepFrameBack (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
 	public static fun stepFrameForward (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
@@ -699,7 +704,9 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public fun selectSubtitleTrack (Ljava/lang/Integer;)V
 	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public fun setHudVisible (Z)V
 	public fun setMuted (Z)V
+	public fun setPreferEffectsOverPassthrough (Z)V
 	public fun setSpeed (F)V
 	public fun setSubtitleDelay (J)V
 	public fun setVolume (I)V

@@ -127,14 +127,15 @@ internal fun Pill(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, label: String? = null,
     height: Dp, fontSize: androidx.compose.ui.unit.TextUnit, corner: Dp = 100.dp, background: Color = Overlay.button,
     weight: FontWeight = FontWeight.SemiBold, padding: Dp = 24.px,
+    iconSize: Dp = 24.px,
     /** A count in a small pill after the words. */
     badge: String? = null,
     /** Faded: there is nothing to choose between, though it can still be opened. */
     dimmed: Boolean = false,
 ) {
     Pressable(onClick, modifier.defaultMinSize(minWidth = height, minHeight = height), corner, background, label = label) {
-        Row(Modifier.alpha(if (dimmed) 0.55f else 1f).padding(horizontal = padding), horizontalArrangement = Arrangement.spacedBy(10.px), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) Icon(icon, null, Modifier.size(24.px))
+        Row(Modifier.alpha(if (dimmed) 0.55f else 1f).padding(horizontal = padding), horizontalArrangement = Arrangement.spacedBy(if (iconSize < 20.dp) 6.dp else 10.px), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null, Modifier.size(iconSize))
             Text(text, Modifier.weight(1f, fill = false), fontSize = fontSize, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
             badge?.let {
                 Text(

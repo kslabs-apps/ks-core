@@ -94,6 +94,8 @@
   "sound.dialogue.description": "आवाज़ें ऊपर, संगीत और इफ़ेक्ट नीचे",
   "sound.night": "नाइट मोड",
   "sound.night.description": "धमाके धीमे, फुसफुसाहट तेज़",
+  "sound.night.descriptionTone": "गहरा शोर धीमा, आवाज़ें साफ़",
+  "sound.dspActive": "PCM DSP सक्रिय",
   "sound.loud": "तेज़ और साफ़",
   "sound.loud.description": "धीमे या छोटे स्पीकर के लिए, बिना खरखराहट",
   "sound.music": "संगीत",
@@ -146,5 +148,18 @@
   "player.abClear": "A–B दोहराना बंद करें",
   "player.savePicture": "तस्वीर सेव करें",
   "player.pictureInPicture": "पिक्चर-इन-पिक्चर",
-  "player.keyExtra": "फ़्रेम: , / . · A–B: L · तस्वीर सेव: T"
+  "player.keyExtra": "फ़्रेम: , / . · A–B: L · तस्वीर सेव: T",
+  "player.timeToggleHint": "बचा हुआ समय बदलें",
+  "player.inspector": "प्लेबैक जानकारी",
+  "player.inspector.resolution": "रेज़ोल्यूशन",
+  "player.inspector.codec": "कोडेक",
+  "player.inspector.sound": "साउंड",
+  "player.inspector.fps": "FPS",
+  "player.inspector.droppedFrames": "छूटे फ़्रेम",
+  "player.inspector.speed": "स्पीड",
+  "player.inspector.output": "आउटपुट",
+  "player.inspector.passthrough": "पासथ्रू",
+  "player.inspector.toneOnly": "सिर्फ़ इक्वलाइज़र",
+  "player.inspector.unknown": "—",
+  "player.keyInspector": "जानकारी: Cmd+I / Ctrl+I"
 }

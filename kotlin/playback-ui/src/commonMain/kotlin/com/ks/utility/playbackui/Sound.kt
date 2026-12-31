@@ -72,11 +72,13 @@ private fun SoundMode.preset(kind: MediaKind): AudioPreset = when (this) {
 }
 
 /**
- * The modes an engine that changes the tone only does well (desktop, the plan's U2e). The others
- * need compression, a centre channel or stereo width, and are not offered there.
+ * The modes an engine that changes the tone only does well (desktop, the plan's U2e). Includes
+ * [SoundMode.Night] using its safe EQ curve (rumble cut + speech lift) without libVLC 3's
+ * non-live compressor. The others need compression, a centre channel or stereo width, and are
+ * not offered there.
  */
 internal val TONE_ONLY_MODES: Set<SoundMode> =
-    setOf(SoundMode.ClearDialogue, SoundMode.Music, SoundMode.BassBoost, SoundMode.Vocals, SoundMode.Original, SoundMode.Custom)
+    setOf(SoundMode.ClearDialogue, SoundMode.Night, SoundMode.Music, SoundMode.BassBoost, SoundMode.Vocals, SoundMode.Original, SoundMode.Custom)
 
 /**
  * The mode heard for [kind]. With [toneOnly], Auto leaves videos as they are (Cinema is not
