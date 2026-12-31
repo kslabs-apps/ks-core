@@ -214,7 +214,7 @@ test("a Mac app's update installs itself", () => {
   assert.match(of("use ks_utility::app_update::install;\nfn go() { install::open(f, NAME) }", "src/updates.rs").join(), /macOS blocks/);
   assert.deepEqual(of("val i = DesktopUpdateInstall(id, version, dir, DesktopInstaller(name, quit))"), []);
   assert.deepEqual(of("installer.install(file, sums, sig, DesktopInstaller.Trust(id, version))"), []);
-  for (const call of ["install::install(f, NAME, s, g, t)", "app_update::install::install_retrying(&f, NAME)", "install::install_before_swap(&f)"]) {
+  for (const call of ["install::install(f, NAME, s, g, t)", "app_update::install::install_retrying(&f, NAME)", "install::install_before_swap(&f)", "engine::install(&cfg, &verified, &trust, false)", "app_update::engine::install(&cfg, &verified, &trust, false)"]) {
     assert.deepEqual(of(`use ks_utility::app_update;\nfn go() { ${call} }`, "shared/src-tauri/src/updates.rs"), [], call);
   }
   // A comment or a test is no update; an app that does not ship for the Mac needs none.

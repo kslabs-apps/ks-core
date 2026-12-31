@@ -82,7 +82,7 @@ const UPDATER = [/com\.ks\.utility\.appupdate/, /ks_utility::app_update/, /from\
 const MAC_IN_PLACE = [
   (t) => /\bDesktopUpdateInstall\s*\(/.test(t),
   (t) => /\bDesktopInstaller\.Trust\s*\(/.test(t) && /\.\s*install\s*\(/.test(t),
-  (t) => /\bapp_update\b/.test(t) && /\binstall::install(?:_\w+)?\s*\(/.test(t),
+  (t) => /\bapp_update\b/.test(t) && /\b(?:install|engine)::install(?:_\w+)?\s*\(/.test(t),
 ];
 
 /** What is wrong with the Mac update of the app whose card (ks-suite.json) is `card`; `sources` are its files, `{ path, text }`. */

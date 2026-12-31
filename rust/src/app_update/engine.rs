@@ -284,7 +284,9 @@ pub fn check(
     }
 
     let valid_known = valid_known_offer(known, platform);
-    let send_etag = etag.map(str::trim).filter(|e| !e.is_empty() && valid_known.is_some());
+    let send_etag = etag
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && (known.is_none() || valid_known.is_some()));
     let progress = Progress::new();
 
     let mut headers = vec![
@@ -300,17 +302,25 @@ pub fn check(
 
     match net.page(&config.manifest_url, &headers, MANIFEST_MAX_BYTES, &progress) {
         Ok(page) if page.unchanged || page.status == 304 => {
-            if let Some(k) = valid_known.filter(|_| send_etag.is_some()) {
-                let outcome = if is_newer(&k.version, current_version) {
-                    CheckOutcome::Available(k.clone())
-                } else {
-                    CheckOutcome::UpToDate
-                };
-                return CheckResult {
-                    outcome,
-                    etag: page.etag.or_else(|| send_etag.map(str::to_owned)),
-                    at: now,
-                };
+            if send_etag.is_some() {
+                if let Some(k) = valid_known {
+                    let outcome = if is_newer(&k.version, current_version) {
+                        CheckOutcome::Available(k.clone())
+                    } else {
+                        CheckOutcome::UpToDate
+                    };
+                    return CheckResult {
+                        outcome,
+                        etag: page.etag.or_else(|| send_etag.map(str::to_owned)),
+                        at: now,
+                    };
+                } else if known.is_none() {
+                    return CheckResult {
+                        outcome: CheckOutcome::UpToDate,
+                        etag: page.etag.or_else(|| send_etag.map(str::to_owned)),
+                        at: now,
+                    };
+                }
             }
         }
         Ok(page) if is_rate_limited(page.status) => {
@@ -940,6 +950,70 @@ mod tests {
         let dev = check(&config(), &empty, Platform::MacosArm64, "0.0.0", None, None, true, now);
         assert_eq!(dev.outcome, CheckOutcome::UpToDate);
         assert!(empty.requests().is_empty());
+    }
+
+    #[test]
+    fn not_modified_on_up_to_date_sends_if_none_match_and_preserves_etag() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let net = MockNet::new(vec![
+            Ok(Page::not_modified(None)),
+            Ok(Page::not_modified(Some("\"e3\"".into()))),
+        ]);
+        let res = check(
+            &config(),
+            &net,
+            Platform::MacosArm64,
+            "1.4.0",
+            None,
+            Some(" \"e2\" "),
+            false,
+            now,
+        );
+        assert_eq!(res.outcome, CheckOutcome::UpToDate);
+        assert_eq!(res.etag.as_deref(), Some("\"e2\""));
+        assert!(net.requests()[0].1.iter().any(|(k, v)| k == "If-None-Match" && v == "\"e2\""));
+
+        let refreshed = check(
+            &config(),
+            &net,
+            Platform::MacosArm64,
+            "1.4.0",
+            None,
+            Some("\"e2\""),
+            false,
+            now,
+        );
+        assert_eq!(refreshed.outcome, CheckOutcome::UpToDate);
+        assert_eq!(refreshed.etag.as_deref(), Some("\"e3\""));
+        assert!(net.requests()[1].1.iter().any(|(k, v)| k == "If-None-Match" && v == "\"e2\""));
+
+        // Invalid known offer must not send If-None-Match so a full 200 manifest can recover it.
+        let mut invalid = sample_offer("1.5.0");
+        invalid.sha256 = Some("not-a-sha".to_owned());
+        let manifest_body = format!(
+            r#"{{"schema":1,"apps":{{"demo":{{"app":{{"macos":{{"version":"1.5.0","tag":"v1.5.0","asset":"ks-demo-v1.5.0-macos-arm64.dmg","sha256":"{}"}}}}}}}}}}"#,
+            "c".repeat(64)
+        );
+        let recover = MockNet::new(vec![Ok(Page {
+            status: 200,
+            body: manifest_body.into_bytes(),
+            etag: Some("\"e4\"".into()),
+            retry_after: None,
+            unchanged: false,
+        })]);
+        let recovered = check(
+            &config(),
+            &recover,
+            Platform::MacosArm64,
+            "1.4.0",
+            Some(&invalid),
+            Some("\"e1\""),
+            false,
+            now,
+        );
+        assert!(!recover.requests()[0].1.iter().any(|(k, _)| k == "If-None-Match"));
+        assert!(matches!(recovered.outcome, CheckOutcome::Available(_)));
+        assert_eq!(recovered.etag.as_deref(), Some("\"e4\""));
     }
 
     #[test]
