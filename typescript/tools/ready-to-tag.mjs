@@ -106,31 +106,45 @@ function gate(id, name, status, detail, fix = "") {
 /** Detect app kind, platforms, and release.yml flags from the repository. */
 export function detectAppConfig(dir) {
   const releaseYml = readText(join(dir, ".github/workflows/release.yml"));
+  const code = releaseYml.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   const hasSettingsGradle = existsSync(join(dir, "settings.gradle.kts"));
   const hasTauriConf = walkFiles(dir).some((f) => basename(f) === "tauri.conf.json");
-  const isTauriWorkflow = /tauri-app-release-check\.yml/.test(releaseYml);
-  const isKotlinWorkflow = /kotlin-app-release\.yml/.test(releaseYml);
-  const kind = isTauriWorkflow || hasTauriConf
-    ? "tauri"
-    : isKotlinWorkflow || hasSettingsGradle
-      ? "kotlin"
-      : existsSync(join(dir, "Cargo.toml"))
-        ? "rust-native"
-        : "unknown";
+  const isTauriWorkflow = /tauri-app-release-check\.yml/.test(code);
+  const isKotlinWorkflow = /kotlin-app-release\.yml/.test(code);
+  const isOwnReleasePublish = /own-release-publish\.yml/.test(code);
+  const isHybridWorkflow = isKotlinWorkflow && isOwnReleasePublish;
+  const kind = isHybridWorkflow
+    ? "kotlin"
+    : isTauriWorkflow || hasTauriConf
+      ? "tauri"
+      : isKotlinWorkflow || hasSettingsGradle
+        ? "kotlin"
+        : existsSync(join(dir, "Cargo.toml"))
+          ? "rust-native"
+          : "unknown";
 
   const platforms = new Set();
-  if (isTauriWorkflow) {
-    const m = /^\s*platforms:\s*["']?([^"'\n#]+)["']?/m.exec(releaseYml);
-    if (m) for (const p of m[1].trim().split(/\s+/)) if (p) platforms.add(p);
-  } else if (isKotlinWorkflow) {
-    const code = releaseYml.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  if (isKotlinWorkflow) {
     // Android is enabled unless `android-module: ""` explicitly disables it; default phone apps have android.
     const explicitAndroidOff = /android-module:\s*["']?\s*["']?\s*$/m.test(code);
+    const hasAndroidModule = /android-module:\s*["']?:/.test(code);
     const hasAndroidDir = existsSync(join(dir, "mobile/android/build.gradle.kts"));
-    if (!explicitAndroidOff && hasAndroidDir) platforms.add("android");
+    if (hasAndroidModule || (!explicitAndroidOff && hasAndroidDir)) platforms.add("android");
     if (/tv-module:\s*["']?:/.test(code)) platforms.add("google-tv");
     if (/mac-module["']?\s*:\s*["']?:/.test(code)) platforms.add("mac");
     if (/windows-module["']?\s*:\s*["']?:/.test(code)) platforms.add("windows");
+    if (isHybridWorkflow) {
+      // Hybrid workflows build desktop packages on our own Mac/Windows PCs even when mac-module/windows-module are empty.
+      if (/\bmac-v\*/.test(code) || existsSync(join(dir, "desktop/mac/build.gradle.kts"))) platforms.add("mac");
+      if (/\bwindows-v\*/.test(code) || existsSync(join(dir, "desktop/windows/build.gradle.kts"))) platforms.add("windows");
+      if (/\bmac-v\*/.test(code) === false && /\bwindows-v\*/.test(code) === false && !platforms.has("mac") && !platforms.has("windows")) {
+        platforms.add("mac");
+        platforms.add("windows");
+      }
+    }
+  } else if (isTauriWorkflow) {
+    const m = /^\s*platforms:\s*["']?([^"'\n#]+)["']?/m.exec(code);
+    if (m) for (const p of m[1].trim().split(/\s+/)) if (p) platforms.add(p);
   }
 
   // Fallback to ks-suite.json when workflow doesn't declare platforms.
@@ -153,7 +167,6 @@ export function detectAppConfig(dir) {
     }
   }
 
-  const code = releaseYml.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   const signedUpdates = /^\s*signed-updates:\s*true\b/m.test(code);
   const usesMacCert = /\bKS_MAC_CERT_P12_BASE64\b/.test(code);
   const hasAppleSecrets = /\bAPPLE_CERTIFICATE\b/.test(code);

@@ -602,3 +602,55 @@ for (const tc of REAL_12_REPLAYS) {
     assert.ok(targetGate.fix.trim().length > 10, "must include an actionable 1-sentence fix");
   });
 }
+
+test("detectAppConfig: hybrid release.yml (Android+TV+own-build desktop) is classified as kotlin with all 4 platforms", () => {
+  // Style A: Griha Hub (mac-module/windows-module empty because own-build handles desktop).
+  const grihaDir = mkdtempSync(join(tmpdir(), "ks-hybrid-griha-"));
+  write(grihaDir, "settings.gradle.kts", 'rootProject.name = "griha"\n');
+  write(grihaDir, "mobile/android/build.gradle.kts", "");
+  write(grihaDir, "desktop/mac/build.gradle.kts", "");
+  write(grihaDir, "desktop/windows/build.gradle.kts", "");
+  write(grihaDir, ".github/workflows/release.yml", `
+name: Release
+on:
+  push:
+    tags: ["v*.*.*", "*-v*.*.*"]
+jobs:
+  check:
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release
+  publish:
+    uses: kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release
+  mobile:
+    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release
+    with:
+      android-module: ":mobile:android"
+      tv-module: ":tv:google-tv"
+      mac-module: ""
+      windows-module: ""
+`);
+  const grihaCfg = detectAppConfig(grihaDir);
+  assert.equal(grihaCfg.kind, "kotlin");
+  assert.deepEqual(grihaCfg.platforms.sort(), ["android", "google-tv", "mac", "windows"]);
+
+  // Style B: Kiran Beam / JaiPlayer (all 4 modules declared + own-release-publish).
+  const beamDir = mkdtempSync(join(tmpdir(), "ks-hybrid-beam-"));
+  write(beamDir, "settings.gradle.kts", 'rootProject.name = "beam"\n');
+  write(beamDir, ".github/workflows/release.yml", `
+name: Release
+jobs:
+  check:
+    uses: kslabs-apps/ks-core/.github/workflows/tauri-app-release-check.yml@release
+  publish:
+    uses: kslabs-apps/ks-core/.github/workflows/own-release-publish.yml@release
+  mobile:
+    uses: kslabs-apps/ks-core/.github/workflows/kotlin-app-release.yml@release
+    with:
+      android-module: ":mobile:android"
+      tv-module: ":tv:google-tv"
+      mac-module: ":desktop:mac"
+      windows-module: ":desktop:windows"
+`);
+  const beamCfg = detectAppConfig(beamDir);
+  assert.equal(beamCfg.kind, "kotlin");
+  assert.deepEqual(beamCfg.platforms.sort(), ["android", "google-tv", "mac", "windows"]);
+});
