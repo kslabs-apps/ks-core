@@ -13,6 +13,7 @@ import {
   desktopIconWarnings,
   desktopRuntimeWarnings,
   githubApiUpdateWarnings,
+  icoFrameCount,
   icoHas256Frame,
   macUpdateProblems,
   MAX_ICNS_BYTES,
@@ -576,10 +577,11 @@ function makeIco(entries: { width: number; height: number }[], totalSize: number
   return buf;
 }
 
-test("desktop icon warnings flag bloated .icns and low-res or missing-256 .ico without blocking", () => {
+test("desktop icon warnings flag bloated .icns and low-frame or missing-256 .ico without blocking", () => {
   assert.equal(icoHas256Frame(makeIco([{ width: 0, height: 0 }], MIN_ICO_BYTES)), true);
   assert.equal(icoHas256Frame(makeIco([{ width: 48, height: 48 }], MIN_ICO_BYTES)), false);
   assert.equal(icoHas256Frame(Buffer.from([0, 0, 1, 0])), false);
+  assert.equal(icoFrameCount(Buffer.from([0, 0, 1, 0])), 0);
 
   const root = goodApp();
   mkdirSync(join(root, "desktop/mac/packaging"), { recursive: true });
@@ -587,15 +589,23 @@ test("desktop icon warnings flag bloated .icns and low-res or missing-256 .ico w
   writeFileSync(join(root, "desktop/mac/packaging/icon-big.icns"), Buffer.alloc(MAX_ICNS_BYTES + 1));
   writeFileSync(join(root, "desktop/mac/packaging/icon-ok.icns"), Buffer.alloc(MAX_ICNS_BYTES));
   writeFileSync(join(root, "desktop/windows/packaging/icon-small.ico"), makeIco([{ width: 48, height: 48 }], 4096));
-  writeFileSync(join(root, "desktop/windows/packaging/icon-no256.ico"), makeIco([{ width: 128, height: 128 }], MIN_ICO_BYTES + 512));
-  writeFileSync(join(root, "desktop/windows/packaging/icon-ok.ico"), makeIco([{ width: 32, height: 32 }, { width: 0, height: 0 }], MIN_ICO_BYTES + 512));
+  writeFileSync(join(root, "desktop/windows/packaging/icon-no256.ico"), makeIco([{ width: 16, height: 16 }, { width: 32, height: 32 }, { width: 48, height: 48 }, { width: 128, height: 128 }], MIN_ICO_BYTES + 512));
+  // Valid 7-slice PNG-backed 10 KB icon with 256×256 frame (like Kiran Beam) must NOT warn.
+  writeFileSync(
+    join(root, "desktop/windows/packaging/icon-beam-ok.ico"),
+    makeIco(
+      [{ width: 16, height: 16 }, { width: 24, height: 24 }, { width: 32, height: 32 }, { width: 48, height: 48 }, { width: 64, height: 64 }, { width: 128, height: 128 }, { width: 0, height: 0 }],
+      10 * 1024,
+    ),
+  );
 
   assert.deepEqual(check(root), [], "icon warnings stay non-blocking");
   const warns = desktopIconWarnings(root);
   assert.equal(warns.length, 3, warns.join(" | "));
   assert.ok(warns.some((w: string) => /icon-big\.icns.*> 250 KB/.test(w)));
-  assert.ok(warns.some((w: string) => /icon-small\.ico.*< 15 KB.*missing a 256x256 frame/.test(w)));
+  assert.ok(warns.some((w: string) => /icon-small\.ico.*1 frame.*< 4.*missing a 256x256 frame/.test(w)));
   assert.ok(warns.some((w: string) => /icon-no256\.ico.*missing a 256x256 frame/.test(w)));
+  assert.ok(!warns.some((w: string) => w.includes("icon-beam-ok.ico")));
 });
 
 test("desktop runtime warnings flag Compose Desktop modules missing mac-runtime or class-sharing", () => {

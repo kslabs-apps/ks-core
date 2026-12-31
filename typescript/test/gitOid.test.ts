@@ -9,7 +9,7 @@ import { buildVerifiedStatusPayload } from "../tools/record-device-round.mjs";
 // @ts-ignore: plain JS module
 import { cargoLockResolutions, npmLockResolutions } from "../tools/pin-check.mjs";
 // @ts-ignore: plain JS module
-import { checkReferencedWorkflows, parseReleaseFilesDescription } from "../tools/release-files.mjs";
+import { checkReferencedWorkflows, formatReleaseFilesDescription, parseReleaseFilesDescription } from "../tools/release-files.mjs";
 // @ts-ignore: plain JS module
 import { rewriteManifestPin } from "../tools/suite-bump.mjs";
 // @ts-ignore: plain JS module
@@ -98,11 +98,22 @@ test("test-round defaultRecorder accepts 64-char SHA-256 tree and rejects 50-cha
 
 test("release-files accepts 64-char SHA-256 OIDs and rejects 50-char OIDs", () => {
   const filesHash = "1".repeat(64);
+  const sha1Desc = formatReleaseFilesDescription(SHA1, filesHash);
+  assert.equal(sha1Desc, `tree=${SHA1} files-sha256=${filesHash}`);
+  assert.equal(sha1Desc.length, 123);
+  assert.deepEqual(parseReleaseFilesDescription(sha1Desc), { tree: SHA1, filesSha256: filesHash });
+
+  const sha256Desc = formatReleaseFilesDescription(SHA256, filesHash);
+  assert.equal(sha256Desc, `t=${SHA256} f=${filesHash}`);
+  assert.equal(sha256Desc.length, 133);
+  assert.deepEqual(parseReleaseFilesDescription(sha256Desc), { tree: SHA256, filesSha256: filesHash });
+
   assert.deepEqual(parseReleaseFilesDescription(`tree=${SHA256} files-sha256=${filesHash}`), {
     tree: SHA256,
     filesSha256: filesHash,
   });
   assert.equal(parseReleaseFilesDescription(`tree=${SHA_50} files-sha256=${filesHash}`), null);
+  assert.equal(parseReleaseFilesDescription(`t=${SHA_50} f=${filesHash}`), null);
 
   const okRefs = checkReferencedWorkflows(
     { referenced_workflows: [{ path: "o/ks-core/.github/workflows/ci.yml", sha: SHA256 }] },

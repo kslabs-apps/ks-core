@@ -89,26 +89,25 @@ export function verifyOwnBuildFiles(filesDir, sumsText, expectedFilesSha256 = ""
   return problems;
 }
 
-/** Formats the `release-files` commit status description (123 chars, fits GitHub's 140-char limit). */
+/** Formats the `release-files` commit status description (123 chars for SHA-1, 133 chars for SHA-256 — both fit GitHub's 140-char limit). */
 export function formatReleaseFilesDescription(treeSha, filesSha256) {
   const tree = normalizeHex(treeSha);
   const files = normalizeHex(filesSha256);
   if (!GIT_OID_FULL_LOWER.test(tree)) throw new Error(`invalid tree SHA: ${treeSha}`);
   if (!HEX_64.test(files)) throw new Error(`invalid files-sha256: ${filesSha256}`);
-  const desc = `tree=${tree} files-sha256=${files}`;
-  // GitHub commit status description limit is 140 chars (SHA-256 tree + files-sha256 is 147 chars).
+  const desc = tree.length === 64 ? `t=${tree} f=${files}` : `tree=${tree} files-sha256=${files}`;
   if (desc.length > 140) throw new Error(`status description exceeds 140 characters (${desc.length})`);
   return desc;
 }
 
-/** Strictly parses `tree=<40|64hex> files-sha256=<64hex>` from a `release-files` status description. */
+/** Strictly parses `tree=<40|64hex> files-sha256=<64hex>` or compact `t=<64hex> f=<64hex>` from a `release-files` status description. */
 export function parseReleaseFilesDescription(description) {
   const tokens = String(description || "").trim().split(/\s+/).filter(Boolean);
-  const treeMatches = tokens.filter((t) => t.startsWith("tree="));
-  const fileMatches = tokens.filter((t) => t.startsWith("files-sha256="));
+  const treeMatches = tokens.filter((t) => t.startsWith("tree=") || t.startsWith("t="));
+  const fileMatches = tokens.filter((t) => t.startsWith("files-sha256=") || t.startsWith("f="));
   if (treeMatches.length !== 1 || fileMatches.length !== 1) return null;
-  const tree = treeMatches[0].slice("tree=".length).toLowerCase();
-  const filesSha256 = fileMatches[0].slice("files-sha256=".length).toLowerCase();
+  const tree = treeMatches[0].slice(treeMatches[0].indexOf("=") + 1).toLowerCase();
+  const filesSha256 = fileMatches[0].slice(fileMatches[0].indexOf("=") + 1).toLowerCase();
   if (!GIT_OID_FULL_LOWER.test(tree) || !HEX_64.test(filesSha256)) return null;
   return { tree, filesSha256 };
 }

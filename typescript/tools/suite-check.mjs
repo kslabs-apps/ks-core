@@ -211,13 +211,21 @@ export function unsignedReleaseWorkflowWarnings(workflows) {
 
 export const MAX_ICNS_BYTES = 250 * 1024;
 export const MIN_ICO_BYTES = 15 * 1024;
+export const MIN_ICO_FRAMES = 4;
+
+/** Returns the number of entries in a valid Windows .ico ICONDIR header, or 0 if invalid. */
+export function icoFrameCount(buf) {
+  if (!buf || buf.length < 6) return 0;
+  if (buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) return 0;
+  const count = buf.readUInt16LE(4);
+  if (count === 0 || buf.length < 6 + count * 16) return 0;
+  return count;
+}
 
 /** Parses a Windows .ico header and returns true when a valid 256×256 image entry is present. */
 export function icoHas256Frame(buf) {
-  if (!buf || buf.length < 6) return false;
-  if (buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) return false;
-  const count = buf.readUInt16LE(4);
-  if (count === 0 || buf.length < 6 + count * 16) return false;
+  const count = icoFrameCount(buf);
+  if (count === 0) return false;
   for (let i = 0; i < count; i++) {
     const off = 6 + i * 16;
     const width = buf[off];
@@ -230,7 +238,7 @@ export function icoHas256Frame(buf) {
   return false;
 }
 
-/** Warning-mode icon checks: macOS .icns > 250 KB, Windows .ico < 15 KB or missing a 256×256 frame. */
+/** Warning-mode icon checks: macOS .icns > 250 KB, Windows .ico missing a 256×256 frame or having < 4 slices. */
 export function desktopIconWarnings(root) {
   if (isUtility(root)) return [];
   const warnings = [];
@@ -248,7 +256,8 @@ export function desktopIconWarnings(root) {
       let buf;
       try { buf = readFileSync(f); } catch { continue; }
       const reasons = [];
-      if (buf.length < MIN_ICO_BYTES) reasons.push(`${(buf.length / 1024).toFixed(1)} KB (< 15 KB)`);
+      const count = icoFrameCount(buf);
+      if (count < MIN_ICO_FRAMES) reasons.push(`${count} frame${count === 1 ? "" : "s"} (< ${MIN_ICO_FRAMES})`);
       if (!icoHas256Frame(buf)) reasons.push("missing a 256x256 frame");
       if (reasons.length > 0) {
         warnings.push(`${rel(f)}: Windows icon ${reasons.join(" and ")}; rebuild with multi-DPI PNG frames including 256x256`);
