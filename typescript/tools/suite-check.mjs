@@ -208,6 +208,78 @@ export function unsignedReleaseWorkflowWarnings(workflows) {
   return warnings;
 }
 
+export const MAX_ICNS_BYTES = 250 * 1024;
+export const MIN_ICO_BYTES = 15 * 1024;
+
+/** Parses a Windows .ico header and returns true when a valid 256×256 image entry is present. */
+export function icoHas256Frame(buf) {
+  if (!buf || buf.length < 6) return false;
+  if (buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) return false;
+  const count = buf.readUInt16LE(4);
+  if (count === 0 || buf.length < 6 + count * 16) return false;
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 16;
+    const width = buf[off];
+    const height = buf[off + 1];
+    const bytesInRes = buf.readUInt32LE(off + 8);
+    const imageOffset = buf.readUInt32LE(off + 12);
+    // In ICONDIRENTRY, 0 denotes 256 pixels.
+    if (width === 0 && height === 0 && bytesInRes > 0 && imageOffset + bytesInRes <= buf.length) return true;
+  }
+  return false;
+}
+
+/** Warning-mode icon checks: macOS .icns > 250 KB, Windows .ico < 15 KB or missing a 256×256 frame. */
+export function desktopIconWarnings(root) {
+  if (isUtility(root)) return [];
+  const warnings = [];
+  const rel = (f) => relative(root, f).replaceAll("\\", "/");
+  for (const f of files(root)) {
+    const lower = f.toLowerCase();
+    if (lower.endsWith(".icns")) {
+      let size = 0;
+      try { size = statSync(f).size; } catch { continue; }
+      if (size > MAX_ICNS_BYTES) {
+        const kb = Math.round(size / 1024);
+        warnings.push(`${rel(f)}: macOS icon is ${kb} KB (> 250 KB); re-pack with PNG-compressed iconutil`);
+      }
+    } else if (lower.endsWith(".ico")) {
+      let buf;
+      try { buf = readFileSync(f); } catch { continue; }
+      const reasons = [];
+      if (buf.length < MIN_ICO_BYTES) reasons.push(`${(buf.length / 1024).toFixed(1)} KB (< 15 KB)`);
+      if (!icoHas256Frame(buf)) reasons.push("missing a 256x256 frame");
+      if (reasons.length > 0) {
+        warnings.push(`${rel(f)}: Windows icon ${reasons.join(" and ")}; rebuild with multi-DPI PNG frames including 256x256`);
+      }
+    }
+  }
+  return [...new Set(warnings)];
+}
+
+/** Warning-mode check for Compose Desktop modules missing ks-core's mac-runtime or class-sharing scripts. */
+export function desktopRuntimeWarnings(root) {
+  if (isUtility(root)) return [];
+  const warnings = [];
+  const rel = (f) => relative(root, f).replaceAll("\\", "/");
+  for (const f of files(root)) {
+    if (!f.endsWith(".gradle.kts")) continue;
+    const text = read(f).replace(/^\s*\/\/.*$/gm, "");
+    if (!/\bnativeDistributions\s*\{/.test(text)) continue;
+    const path = rel(f);
+    const hasMac = /(^|\/)desktop\/mac(\/|$)/.test(path) || /\bmacOS\s*\{/.test(text) || /\bTargetFormat\.Dmg\b/.test(text);
+    const hasMacRuntime = /mac-runtime\.gradle\.kts/.test(text);
+    const hasClassSharing = /class-sharing\.gradle\.kts/.test(text);
+    if (hasMac && !hasMacRuntime) {
+      warnings.push(`${path}: Compose Desktop macOS module omits mac-runtime.gradle.kts (Temurin 25 hardware AES/SHA)`);
+    }
+    if (!hasClassSharing) {
+      warnings.push(`${path}: Compose Desktop module omits class-sharing.gradle.kts (AppCDS cold-start cache)`);
+    }
+  }
+  return [...new Set(warnings)];
+}
+
 /** Runs all Section B/C warning-mode checks on the app at `root` (never failing the check yet). */
 export function updateMigrationWarnings(root) {
   if (isUtility(root)) return [];
@@ -822,7 +894,11 @@ function main(argv) {
   const here = dirname(fileURLToPath(import.meta.url));
   const problems = suiteCheck(root, { newest: tag && commit ? { tag, commit } : null, langTool: join(here, "lang.mjs"), allowDev: rest.includes("--rehearsal"), devCommit: opt("--dev-commit") ?? null, requireSubmodule: rest.includes("--require-submodule") });
   problems.push(...ciProblems(root), ...soloProblems(root, process.env));
-  const warnings = updateMigrationWarnings(root);
+  const warnings = [
+    ...updateMigrationWarnings(root),
+    ...desktopIconWarnings(root),
+    ...desktopRuntimeWarnings(root),
+  ];
   for (const w of warnings) console.log(`::warning::ks-suite-check: ${w}`);
   for (const p of problems) console.log(`::error::ks-suite-check: ${p}`);
   const warnNote = warnings.length ? ` (${warnings.length} warning(s))` : "";

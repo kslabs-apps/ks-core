@@ -479,6 +479,7 @@ public abstract interface class com/ks/utility/playbackengine/player/PlayerEngin
 	public abstract fun selectSubtitleTrack (Ljava/lang/Integer;)V
 	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public fun setHudVisible (Z)V
 	public abstract fun setMuted (Z)V
 	public abstract fun setSpeed (F)V
 	public fun setSubtitleDelay (J)V
@@ -501,6 +502,7 @@ public final class com/ks/utility/playbackengine/player/PlayerEngine$DefaultImpl
 	public static fun registerEncryptedSource (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/player/EncryptedMediaSource;)V
 	public static fun setAudioDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
 	public static fun setAudioEffects (Lcom/ks/utility/playbackengine/player/PlayerEngine;Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public static fun setHudVisible (Lcom/ks/utility/playbackengine/player/PlayerEngine;Z)V
 	public static fun setSubtitleDelay (Lcom/ks/utility/playbackengine/player/PlayerEngine;J)V
 	public static fun stepFrameBack (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
 	public static fun stepFrameForward (Lcom/ks/utility/playbackengine/player/PlayerEngine;)V
@@ -699,6 +701,7 @@ public final class com/ks/utility/playbackengine/vlc/VlcPlayerEngine : com/ks/ut
 	public fun selectSubtitleTrack (Ljava/lang/Integer;)V
 	public fun setAudioDelay (J)V
 	public fun setAudioEffects (Lcom/ks/utility/playbackengine/audio/AudioChain;Lcom/ks/utility/playbackengine/audio/AudioChain;)V
+	public fun setHudVisible (Z)V
 	public fun setMuted (Z)V
 	public fun setSpeed (F)V
 	public fun setSubtitleDelay (J)V

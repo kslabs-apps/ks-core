@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -364,6 +365,21 @@ private fun Player(
     var interaction by remember { mutableIntStateOf(0) }
     var controlsShown by remember { mutableStateOf(true) }
     fun poke() { controlsShown = true; interaction++ }
+    var lastReportedHud by remember { mutableStateOf(true) }
+    LaunchedEffect(controlsShown) {
+        if (controlsShown != lastReportedHud) {
+            lastReportedHud = controlsShown
+            send(PlayerEvent.SetHudVisible(controlsShown))
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!lastReportedHud) {
+                lastReportedHud = true
+                send(PlayerEvent.SetHudVisible(true))
+            }
+        }
+    }
     var menu by remember { mutableStateOf(initialMenu) }
     var appMenuOpen by remember { mutableStateOf(initialMoreOpen || initialVolumeOpen) }
     var controlsHovered by remember { mutableStateOf(false) }

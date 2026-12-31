@@ -4,6 +4,14 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-31
+
+### Added
+- **Event-driven track/chapter caching & HUD-aware poll cadence (`playback-engine`, `playback-ui`):** `VlcPlayerEngine` now refreshes track/chapter descriptions only on `vlcState` transitions or libVLC `EVENT_LENGTH_CHANGED` / `EVENT_ES_*` events (and on explicit open/stop/track changes) instead of every second (`ticks % 5 == 0`), and adds `PlayerEngine.setHudVisible(visible: Boolean)` (wired from `PlayerScreen` `controlsShown` via `PlayerEvent.SetHudVisible` and `PlayerStateHolder` with A–B repeat / skip-mark boundary guards) dropping steady-state playback polling from `200 ms` (`5 Hz`) to `1000 ms` (`1 Hz`) while the HUD is hidden.
+- **Zero-alloc desktop video frame drawing (`playback-engine`):** `VideoFrames.Layout` pre-caches shared `range` and `matrix` uniform arrays, and `drawVideoFrame` eliminates per-frame `List`, `Pair`, and `FloatArray` allocations with `try/finally` Skia resource cleanup.
+- **Shared bilingual typography helper (`playback-ui`):** added `KS_BILINGUAL_LINE_HEIGHT_RATIO` (`1.35f`), `TextStyle.withBilingualLineHeight(...)`, and `ksBilingualTypography(...)` enforcing `lineHeight >= fontSize * 1.35f` with `LineHeightStyle(Alignment.Proportional, Trim.None)` so Devanagari matras never clip (`DESIGN.md` §5).
+- **Non-blocking desktop icon & runtime warnings (`typescript/tools/suite-check.mjs`):** added `icoHas256Frame`, `desktopIconWarnings` (`.icns > 250 KB`, `.ico < 15 KB` or missing a `256x256` frame), and `desktopRuntimeWarnings` (Compose Desktop modules omitting `mac-runtime.gradle.kts` / `class-sharing.gradle.kts`).
+
 ## [0.41.2] - 2026-12-31
 
 ### Fixed

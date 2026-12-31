@@ -156,6 +156,14 @@ internal interface LibVlc : Library {
         // libvlc_state_t
         /** libvlc_MediaPlayerBuffering. */
         const val EVENT_BUFFERING = 259
+        /** libvlc_MediaPlayerLengthChanged. */
+        const val EVENT_LENGTH_CHANGED = 273
+        /** libvlc_MediaPlayerESAdded. */
+        const val EVENT_ES_ADDED = 276
+        /** libvlc_MediaPlayerESDeleted. */
+        const val EVENT_ES_DELETED = 277
+        /** libvlc_MediaPlayerESSelected. */
+        const val EVENT_ES_SELECTED = 278
 
         const val STATE_NOTHING = 0
         const val STATE_OPENING = 1

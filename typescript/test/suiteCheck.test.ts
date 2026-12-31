@@ -10,8 +10,13 @@ import { fileURLToPath } from "node:url";
 import {
   composeSharedUpdaterWarnings,
   customInstallerWarnings,
+  desktopIconWarnings,
+  desktopRuntimeWarnings,
   githubApiUpdateWarnings,
+  icoHas256Frame,
   macUpdateProblems,
+  MAX_ICNS_BYTES,
+  MIN_ICO_BYTES,
   splitOpenConnectionWarnings,
   unsignedReleaseWorkflowWarnings,
   updateDownloadProblems,
@@ -550,4 +555,69 @@ test("legacy script-only test-suite/ without suite.json does not fail suiteCheck
   write(root, "test-suite/README.md", "legacy scripts\n");
   write(root, "test-suite/check.py", "print('ok')\n");
   assert.deepEqual(check(root), []);
+});
+
+function makeIco(entries: { width: number; height: number }[], totalSize: number): Buffer {
+  const headerSize = 6 + entries.length * 16;
+  const buf = Buffer.alloc(Math.max(totalSize, headerSize + entries.length));
+  buf.writeUInt16LE(0, 0); // reserved
+  buf.writeUInt16LE(1, 2); // type = icon
+  buf.writeUInt16LE(entries.length, 4);
+  entries.forEach((entry, i) => {
+    const off = 6 + i * 16;
+    buf[off] = entry.width;
+    buf[off + 1] = entry.height;
+    buf.writeUInt16LE(1, off + 4);
+    buf.writeUInt16LE(32, off + 6);
+    buf.writeUInt32LE(1, off + 8);
+    buf.writeUInt32LE(headerSize + i, off + 12);
+  });
+  return buf;
+}
+
+test("desktop icon warnings flag bloated .icns and low-res or missing-256 .ico without blocking", () => {
+  assert.equal(icoHas256Frame(makeIco([{ width: 0, height: 0 }], MIN_ICO_BYTES)), true);
+  assert.equal(icoHas256Frame(makeIco([{ width: 48, height: 48 }], MIN_ICO_BYTES)), false);
+  assert.equal(icoHas256Frame(Buffer.from([0, 0, 1, 0])), false);
+
+  const root = goodApp();
+  mkdirSync(join(root, "desktop/mac/packaging"), { recursive: true });
+  mkdirSync(join(root, "desktop/windows/packaging"), { recursive: true });
+  writeFileSync(join(root, "desktop/mac/packaging/icon-big.icns"), Buffer.alloc(MAX_ICNS_BYTES + 1));
+  writeFileSync(join(root, "desktop/mac/packaging/icon-ok.icns"), Buffer.alloc(MAX_ICNS_BYTES));
+  writeFileSync(join(root, "desktop/windows/packaging/icon-small.ico"), makeIco([{ width: 48, height: 48 }], 4096));
+  writeFileSync(join(root, "desktop/windows/packaging/icon-no256.ico"), makeIco([{ width: 128, height: 128 }], MIN_ICO_BYTES + 512));
+  writeFileSync(join(root, "desktop/windows/packaging/icon-ok.ico"), makeIco([{ width: 32, height: 32 }, { width: 0, height: 0 }], MIN_ICO_BYTES + 512));
+
+  assert.deepEqual(check(root), [], "icon warnings stay non-blocking");
+  const warns = desktopIconWarnings(root);
+  assert.equal(warns.length, 3, warns.join(" | "));
+  assert.ok(warns.some((w: string) => /icon-big\.icns.*> 250 KB/.test(w)));
+  assert.ok(warns.some((w: string) => /icon-small\.ico.*< 15 KB.*missing a 256x256 frame/.test(w)));
+  assert.ok(warns.some((w: string) => /icon-no256\.ico.*missing a 256x256 frame/.test(w)));
+});
+
+test("desktop runtime warnings flag Compose Desktop modules missing mac-runtime or class-sharing", () => {
+  const root = goodApp();
+  write(root, "desktop/mac/build.gradle.kts", 'compose.desktop { application { nativeDistributions { macOS { iconFile.set(file("icon.icns")) } } } }\n');
+  write(root, "desktop/windows/build.gradle.kts", 'compose.desktop { application { nativeDistributions { targetFormats(TargetFormat.Msi); windows { upgradeUuid = "u"; iconFile.set(file("a.ico")) } } } }\n');
+
+  assert.deepEqual(check(root), [], "runtime warnings stay non-blocking");
+  const warns = desktopRuntimeWarnings(root);
+  assert.equal(warns.length, 3, warns.join(" | "));
+  assert.ok(warns.some((w: string) => /desktop\/mac\/build\.gradle\.kts.*mac-runtime\.gradle\.kts/.test(w)));
+  assert.ok(warns.some((w: string) => /desktop\/mac\/build\.gradle\.kts.*class-sharing\.gradle\.kts/.test(w)));
+  assert.ok(warns.some((w: string) => /desktop\/windows\/build\.gradle\.kts.*class-sharing\.gradle\.kts/.test(w)));
+
+  write(
+    root,
+    "desktop/mac/build.gradle.kts",
+    'apply(from = "ks-utility/kotlin/desktop/mac-runtime.gradle.kts")\napply(from = "ks-utility/kotlin/desktop/class-sharing.gradle.kts")\ncompose.desktop { application { nativeDistributions { macOS { iconFile.set(file("icon.icns")) } } } }\n',
+  );
+  write(
+    root,
+    "desktop/windows/build.gradle.kts",
+    'apply(from = "ks-utility/kotlin/desktop/class-sharing.gradle.kts")\ncompose.desktop { application { nativeDistributions { targetFormats(TargetFormat.Msi); windows { upgradeUuid = "u"; iconFile.set(file("a.ico")) } } } }\n',
+  );
+  assert.deepEqual(desktopRuntimeWarnings(root), []);
 });

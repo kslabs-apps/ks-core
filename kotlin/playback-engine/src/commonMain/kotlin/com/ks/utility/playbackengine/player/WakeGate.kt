@@ -1,6 +1,7 @@
 package com.ks.utility.playbackengine.player
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Lets a polling loop sleep with no timer at all while there is nothing to watch, until something
@@ -15,8 +16,17 @@ internal class WakeGate {
         signal.trySend(Unit)
     }
 
+    /** Clears any pending wake before a new poll pass begins. */
+    fun drain() {
+        signal.tryReceive()
+    }
+
     /** Returns when [wake] has been called since the last return. Takes no timer. */
     suspend fun sleep() {
         signal.receive()
     }
+
+    /** Returns true when woken by [wake], or false once [timeoutMs] elapses. */
+    suspend fun sleepUpTo(timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { signal.receive(); true } ?: false
 }

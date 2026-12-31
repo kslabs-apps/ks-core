@@ -177,37 +177,6 @@ private val p010Hdr: RuntimeEffect by lazy { RuntimeEffect.makeForShader(p010Sou
 internal const val HDR_DESATURATION = 0.5f
 internal const val HDR_DESATURATION_EXPONENT = 2.0f
 
-/**
- * Range mapping (black, luma scale, chroma centre, chroma scale) for each layout: limited range
- * (black at 16, white at 235 in 8 bits), or full range when the file says so.
- */
-private fun rangeOf(chroma: VideoFrames.Chroma, full: Boolean): FloatArray = when (chroma) {
-    VideoFrames.Chroma.I420 -> if (full) floatArrayOf(0f, 1f, 128f / 255f, 1f) else floatArrayOf(16f / 255f, 255f / 219f, 128f / 255f, 255f / 224f)
-    VideoFrames.Chroma.P010 -> if (full) floatArrayOf(0f, 65535f / 65472f, 32768f / 65535f, 65535f / 65472f)
-    else floatArrayOf(4096f / 65535f, 65535f / (876f * 64f), 32768f / 65535f, 65535f / (896f * 64f))
-}
-
-private val BT2020_WEIGHTS = floatArrayOf(1.4746f, 0.16455f, 0.57135f, 1.8814f)
-private val BT709_WEIGHTS = floatArrayOf(1.5748f, 0.18732f, 0.46812f, 1.8556f)
-private val BT601_WEIGHTS = floatArrayOf(1.402f, 0.34414f, 0.71414f, 1.772f)
-
-/**
- * YUV-to-RGB weights (R from Cr, G from Cb, G from Cr, B from Cb): the file's own matrix when it
- * states one ([VideoColour], read from the container since libVLC 3 does not pass it on);
- * otherwise by size, as players do without it: 10-bit UHD is BT.2020, HD and larger BT.709,
- * smaller BT.601.
- */
-private fun matrixOf(layout: VideoFrames.Layout): FloatArray = when (layout.colour.matrix) {
-    9, 10 -> BT2020_WEIGHTS
-    1 -> BT709_WEIGHTS
-    5, 6 -> BT601_WEIGHTS
-    else -> when {
-        layout.chroma == VideoFrames.Chroma.P010 && (layout.width >= 3840 || layout.height >= 2160) -> BT2020_WEIGHTS
-        layout.height >= 720 || layout.width >= 1280 -> BT709_WEIGHTS
-        else -> BT601_WEIGHTS
-    }
-}
-
 @Composable
 actual fun VideoSurface(engine: PlayerEngine, modifier: Modifier, fill: Boolean) {
     val vlc = engine as? VlcPlayerEngine ?: return
@@ -260,47 +229,60 @@ internal fun drawVideoFrame(canvas: org.jetbrains.skia.Canvas, frame: VideoFrame
     val chromaWidth = (w + 1) / 2
     val chromaHeight = (h + 1) / 2
     val base = Pointer.nativeValue(frame.memory)
-    val c = l.chroma
-    val wide = c == VideoFrames.Chroma.P010
-    val planes = if (wide) {
-        // Twice as many 8-bit bytes (see p010Source); the chroma plane holds both Cb and Cr.
-        listOf(plane(base, w * 2, h, l.lumaPitch), plane(base + l.uOffset, chromaWidth * 4, chromaHeight, l.chromaPitch))
-    } else {
-        listOf(
-            plane(base, w, h, l.lumaPitch),
-            plane(base + l.uOffset, chromaWidth, chromaHeight, l.chromaPitch),
-            plane(base + l.vOffset, chromaWidth, chromaHeight, l.chromaPitch),
-        )
-    }
+    val wide = l.chroma == VideoFrames.Chroma.P010
     val colour = l.colour
     val hdr = colour.needsMapping
     val builder = RuntimeShaderBuilder(if (wide) (if (hdr) p010Hdr else p010Sdr) else (if (hdr) yuv8Hdr else yuv8Sdr))
-    val filter = if (wide) exact else sampling
-    val shaders = planes.map { it.second.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, filter, null) }
-    val names = if (wide) listOf("luma", "chroma") else listOf("luma", "cb", "cr")
-    names.forEachIndexed { i, name -> builder.child(name, shaders[i]) }
-    if (wide) {
-        builder.uniform("lumaSize", w.toFloat(), h.toFloat())
-        builder.uniform("chromaSize", chromaWidth.toFloat(), chromaHeight.toFloat())
-    }
-    rangeOf(c, colour.fullRange).let { builder.uniform("range", it[0], it[1], it[2], it[3]) }
-    if (hdr) {
-        val mode = when (colour.transfer) { VideoColour.PQ -> 1f; VideoColour.HLG -> 2f; else -> 3f }
-        builder.uniform("hdr", mode, colour.toneMapPeak, HDR_DESATURATION, HDR_DESATURATION_EXPONENT)
-    }
-    matrixOf(l).let { builder.uniform("matrix", it[0], it[1], it[2], it[3]) }
-    val shader = builder.makeShader(Matrix33(scale, 0f, left, 0f, scale, top, 0f, 0f, 1f))
-    paint.shader = shader
-    canvas.drawRect(Rect.makeXYWH(left, top, w * scale, h * scale), paint)
-    paint.shader = null
-    shader.close()
-    builder.close()
-    shaders.forEach { it.close() }
-    planes.forEach { (pixmap, image) -> image.close(); pixmap.close() }
-}
 
-/** One plane of a frame as an 8-bit Skia image over the native memory (no copy). */
-private fun plane(address: Long, width: Int, height: Int, pitch: Int): Pair<Pixmap, Image> {
-    val pixmap = Pixmap.make(ImageInfo(width, height, ColorType.GRAY_8, ColorAlphaType.OPAQUE), address, pitch)
-    return pixmap to Image.makeFromPixmap(pixmap)
+    // Zero List/Pair/FloatArray allocations per frame: wrap planes directly and bind cached layout uniforms.
+    val yPixmap = Pixmap.make(ImageInfo(if (wide) w * 2 else w, h, ColorType.GRAY_8, ColorAlphaType.OPAQUE), base, l.lumaPitch)
+    val yImage = Image.makeFromPixmap(yPixmap)
+    val uPixmap = Pixmap.make(
+        ImageInfo(if (wide) chromaWidth * 4 else chromaWidth, chromaHeight, ColorType.GRAY_8, ColorAlphaType.OPAQUE),
+        base + l.uOffset,
+        l.chromaPitch,
+    )
+    val uImage = Image.makeFromPixmap(uPixmap)
+    val vPixmap = if (wide) null else Pixmap.make(ImageInfo(chromaWidth, chromaHeight, ColorType.GRAY_8, ColorAlphaType.OPAQUE), base + l.vOffset, l.chromaPitch)
+    val vImage = vPixmap?.let(Image::makeFromPixmap)
+    val filter = if (wide) exact else sampling
+    val yShader = yImage.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, filter, null)
+    val uShader = uImage.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, filter, null)
+    val vShader = vImage?.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, filter, null)
+    var shader: org.jetbrains.skia.Shader? = null
+    try {
+        builder.child("luma", yShader)
+        if (wide) {
+            builder.child("chroma", uShader)
+            builder.uniform("lumaSize", w.toFloat(), h.toFloat())
+            builder.uniform("chromaSize", chromaWidth.toFloat(), chromaHeight.toFloat())
+        } else {
+            builder.child("cb", uShader)
+            builder.child("cr", vShader!!)
+        }
+        val range = l.range
+        builder.uniform("range", range[0], range[1], range[2], range[3])
+        if (hdr) {
+            val mode = when (colour.transfer) { VideoColour.PQ -> 1f; VideoColour.HLG -> 2f; else -> 3f }
+            builder.uniform("hdr", mode, colour.toneMapPeak, HDR_DESATURATION, HDR_DESATURATION_EXPONENT)
+        }
+        val matrix = l.matrix
+        builder.uniform("matrix", matrix[0], matrix[1], matrix[2], matrix[3])
+        shader = builder.makeShader(Matrix33(scale, 0f, left, 0f, scale, top, 0f, 0f, 1f))
+        paint.shader = shader
+        canvas.drawRect(Rect.makeXYWH(left, top, w * scale, h * scale), paint)
+    } finally {
+        paint.shader = null
+        shader?.close()
+        builder.close()
+        vShader?.close()
+        uShader.close()
+        yShader.close()
+        vImage?.close()
+        vPixmap?.close()
+        uImage.close()
+        uPixmap.close()
+        yImage.close()
+        yPixmap.close()
+    }
 }

@@ -74,6 +74,12 @@ interface PlayerEngine {
     /** Human-readable reason the last [takeSnapshot] call failed, or null when it succeeded. */
     fun lastSnapshotError(): String? = null
 
+    /**
+     * Hints whether playback controls/HUD are currently visible; engines may reduce polling
+     * cadence while hidden (for example from 5 Hz to 1 Hz during steady-state playback).
+     */
+    fun setHudVisible(visible: Boolean) {}
+
     /** What this engine can play on this device now; may take a moment on Android. */
     fun capabilities(): PlaybackCapabilities = PlaybackCapabilities()
 

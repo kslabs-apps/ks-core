@@ -75,6 +75,8 @@ public class PlayerStateHolder internal constructor(
     private var itemMarks: List<PlaybackMark> = emptyList()
     private var marksJob: Job? = null
     private var abRepeat: AbRepeat = AbRepeat()
+    private var hudVisible: Boolean = true
+    private var lastSentHudVisible: Boolean? = null
     private var logged: Any? = null
     /** Where playback was last, for Retry: a failed engine may report no position. */
     private var lastPosition = 0L
@@ -232,6 +234,11 @@ public class PlayerStateHolder internal constructor(
     }
 
     public fun onEvent(event: PlayerEvent) {
+        if (event is PlayerEvent.SetHudVisible) {
+            hudVisible = event.visible
+            updateEngineHudVisibility(engine.state.value.positionMs)
+            return
+        }
         debugLog?.takeUnless { event is PlayerEvent.UserInput }?.add("event ${event::class.simpleName}")
         if (event == PlayerEvent.Background || event == PlayerEvent.Close) {
             compare(false)
@@ -355,6 +362,7 @@ public class PlayerStateHolder internal constructor(
         if (!waiting && playback.isPlaying) {
             abLoopTarget(abRepeat, playback.positionMs)?.let { engine.seekTo(it) }
         }
+        updateEngineHudVisibility(playback.positionMs)
         reporter.update(
             item, playback.positionMs, playback.durationMs, playback.status == PlaybackStatus.Playing,
             active = !waiting && (playback.status == PlaybackStatus.Playing || playback.status == PlaybackStatus.Paused || playback.status == PlaybackStatus.Ended),
@@ -370,6 +378,14 @@ public class PlayerStateHolder internal constructor(
         )
         if (actions.isNotEmpty()) perform(actions)
         rearm()
+    }
+
+    private fun updateEngineHudVisibility(positionMs: Long) {
+        val effective = hudVisible || hasActiveBoundary(positionMs, abRepeat, itemMarks, logic.skippable)
+        if (effective != lastSentHudVisible) {
+            lastSentHudVisible = effective
+            engine.setHudVisible(effective)
+        }
     }
 
     private fun log(vararg what: Any?) {
@@ -394,3 +410,17 @@ private const val NO_WAKE = Long.MIN_VALUE
 /** A wake-up within this much of the one pending is the same one. */
 private const val WAKE_SLACK_MS = 2L
 private const val MAX_DELAY_MS = 60_000L
+private const val BOUNDARY_LOOKAHEAD_MS = 2_000L
+
+/** True when 5 Hz polling should stay active even if controls are hidden (A–B loop or nearby/active skip mark). */
+internal fun hasActiveBoundary(
+    positionMs: Long,
+    abRepeat: AbRepeat,
+    marks: List<PlaybackMark>,
+    skippable: PlaybackMark?,
+): Boolean {
+    if (abRepeat.active || skippable != null) return true
+    return marks.any { mark ->
+        mark.endMs >= mark.startMs && positionMs in (mark.startMs - BOUNDARY_LOOKAHEAD_MS)..mark.endMs
+    }
+}
