@@ -229,7 +229,7 @@ export function updateMigrationWarnings(root) {
 }
 
 /** The ks-utility modules an app may depend on (specs/plan-modules.md); utility-json is internal. */
-export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-lang", "utility-theme", "utility-sync", "utility-selftest"]);
+export const PUBLIC_MODULES = new Set(["utility", "utility-app-update", "utility-app-update-ui", "utility-applock-android", "utility-lang", "utility-theme", "utility-pictures", "utility-sync", "utility-selftest"]);
 
 function files(root) {
   const out = [];

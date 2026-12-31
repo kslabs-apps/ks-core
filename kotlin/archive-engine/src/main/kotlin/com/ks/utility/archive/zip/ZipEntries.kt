@@ -13,6 +13,7 @@ import java.io.EOFException
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.channels.FileChannel
 import java.nio.channels.SeekableByteChannel
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -59,6 +60,7 @@ internal object ZipEntries {
         baseOffset: Long,
         item: ParsedZipEntry,
         password: CharArray?,
+        positional: Boolean = false,
     ): EntryStream {
         if (item.entry.isEncrypted && password == null) {
             return EntryStream.Failed(ArchiveError.PasswordRequired(headerEncrypted = false, entryPath = item.entry.path))
@@ -80,7 +82,11 @@ internal object ZipEntries {
             return EntryStream.Failed(ArchiveError.CorruptArchive("Entry payload extends past end of ZIP file", item.entry.path))
         }
 
-        val rawBounded = BoundedChannelInputStream(channel, dataStart, compressedSize)
+        val rawBounded: InputStream = if (positional && channel is FileChannel) {
+            PositionalFileChannelInputStream(channel, dataStart, compressedSize)
+        } else {
+            BoundedChannelInputStream(channel, dataStart, compressedSize)
+        }
         var winZipStream: WinZipAesInputStream? = null
         val stream = try {
             val decrypted: InputStream = when (item.entry.encryptionMethod) {

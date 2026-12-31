@@ -98,6 +98,7 @@ internal object RarBackend {
                     totalEntriesHint = selectedCount,
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
+                    checkDiskSpace = true,
                 )
 
                 val volumeStrings = resolved.volumes.map { it.toString() }.toTypedArray()

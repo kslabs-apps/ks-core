@@ -1,13 +1,15 @@
 package com.ks.utility.archive
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 
 /** Path canonicalization, Windows filename sanitization, symlink escape guard, and bomb quotas. */
 object SecurityGuards {
@@ -225,7 +227,8 @@ object SecurityGuards {
         return null
     }
 
-    internal fun numberedAlternative(target: Path, sanitizeForWindows: Boolean): Path {
+    /** The first free "name (n).ext"; [isTaken] knows names that are given away but not written yet. */
+    internal fun numberedAlternative(target: Path, sanitizeForWindows: Boolean, isTaken: (Path) -> Boolean = { false }): Path {
         val parent = target.parent ?: Path.of(".")
         val fileName = target.fileName.toString()
         val (stem, ext) = splitExtension(fileName)
@@ -238,11 +241,24 @@ object SecurityGuards {
                 "$stem$suffix$ext"
             }
             val candidate = parent.resolve(candidateName)
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) && !isTaken(candidate)) {
                 return candidate
             }
         }
         throw IOException("No free filename left for $fileName")
+    }
+
+    /**
+     * The path as a disk that ignores case and Unicode form would compare it (the Mac's and Windows' own).
+     * Two paths with different keys are different files everywhere.
+     */
+    internal fun sameFileKey(path: Path): String =
+        Normalizer.normalize(path.toString(), Normalizer.Form.NFC).uppercase(Locale.ROOT).lowercase(Locale.ROOT)
+
+    internal fun usableDiskBytes(destination: Path): Long = try {
+        Files.getFileStore(destination).usableSpace
+    } catch (_: IOException) {
+        Long.MAX_VALUE
     }
 
     internal fun splitExtension(name: String): Pair<String, String> {
@@ -284,6 +300,8 @@ internal class QuotaTracker(
     private val security: SecurityOptions,
     private val cancellationToken: CancellationToken?,
     private val coroutineContext: CoroutineContext,
+    private val diskSpaceTarget: Path? = null,
+    private val expectedTotalBytes: Long = -1L,
 ) {
     var totalBytesWritten: Long = 0L
         private set
@@ -291,6 +309,103 @@ internal class QuotaTracker(
         private set
     val warnings = mutableListOf<ArchiveWarning>()
     private val ratioCheckedForCurrentEntry = mutableSetOf<String>()
+    private var preFlightChecked: Boolean = false
+    private var spaceConfirmed: Boolean = false
+    private var spaceCheckedOnce: Boolean = false
+    private var cachedAvailableBytes: Long = Long.MAX_VALUE
+    private var bytesSinceSpaceCheck: Long = 0L
+
+    private fun queryAvailableBytes(): Long {
+        val target = diskSpaceTarget ?: return Long.MAX_VALUE
+        val provided = security.freeSpaceProvider?.availableBytes(target) ?: SecurityGuards.usableDiskBytes(target)
+        return provided.coerceAtLeast(0L)
+    }
+
+    suspend fun checkPreFlightDiskSpace(): ArchiveError? {
+        if (preFlightChecked) return null
+        preFlightChecked = true
+        if (diskSpaceTarget == null || spaceConfirmed) return null
+        val available = queryAvailableBytes()
+        cachedAvailableBytes = available
+        spaceCheckedOnce = true
+        bytesSinceSpaceCheck = 0L
+        if (expectedTotalBytes > 0L && available < expectedTotalBytes) {
+            val proceed = security.insufficientSpaceHandler?.shouldContinue(
+                requiredBytes = expectedTotalBytes,
+                availableBytes = available,
+                entryPath = null,
+            ) == true
+            if (proceed) {
+                spaceConfirmed = true
+                return null
+            }
+            return ArchiveError.InsufficientDiskSpace(expectedTotalBytes, available, null)
+        }
+        return null
+    }
+
+    private suspend fun checkStreamingDiskSpace(entryPath: String, deltaBytes: Long): ArchiveError? {
+        if (diskSpaceTarget == null || spaceConfirmed) return null
+        val shouldQuery = !spaceCheckedOnce ||
+            bytesSinceSpaceCheck >= SPACE_RECHECK_INTERVAL_BYTES ||
+            (cachedAvailableBytes != Long.MAX_VALUE && deltaBytes > cachedAvailableBytes - bytesSinceSpaceCheck)
+        if (shouldQuery) {
+            cachedAvailableBytes = queryAvailableBytes()
+            spaceCheckedOnce = true
+            bytesSinceSpaceCheck = 0L
+        }
+        val remainingExpected = if (expectedTotalBytes > 0L) {
+            (expectedTotalBytes - totalBytesWritten).coerceAtLeast(deltaBytes)
+        } else {
+            deltaBytes
+        }
+        val needed = maxOf(deltaBytes, remainingExpected)
+        if (cachedAvailableBytes < needed) {
+            val proceed = security.insufficientSpaceHandler?.shouldContinue(
+                requiredBytes = needed,
+                availableBytes = cachedAvailableBytes,
+                entryPath = entryPath,
+            ) == true
+            if (proceed) {
+                spaceConfirmed = true
+                return null
+            }
+            return ArchiveError.InsufficientDiskSpace(needed, cachedAvailableBytes, entryPath)
+        }
+        bytesSinceSpaceCheck += deltaBytes
+        return null
+    }
+
+    private fun checkStreamingDiskSpaceBlocking(entryPath: String, deltaBytes: Long): ArchiveError? {
+        if (diskSpaceTarget == null || spaceConfirmed) return null
+        val shouldQuery = !spaceCheckedOnce ||
+            bytesSinceSpaceCheck >= SPACE_RECHECK_INTERVAL_BYTES ||
+            (cachedAvailableBytes != Long.MAX_VALUE && deltaBytes > cachedAvailableBytes - bytesSinceSpaceCheck)
+        if (shouldQuery) {
+            cachedAvailableBytes = queryAvailableBytes()
+            spaceCheckedOnce = true
+            bytesSinceSpaceCheck = 0L
+        }
+        val remainingExpected = if (expectedTotalBytes > 0L) {
+            (expectedTotalBytes - totalBytesWritten).coerceAtLeast(deltaBytes)
+        } else {
+            deltaBytes
+        }
+        val needed = maxOf(deltaBytes, remainingExpected)
+        if (cachedAvailableBytes < needed) {
+            val handler = security.insufficientSpaceHandler
+            val proceed = handler != null && runBlocking {
+                handler.shouldContinue(needed, cachedAvailableBytes, entryPath)
+            }
+            if (proceed) {
+                spaceConfirmed = true
+                return null
+            }
+            return ArchiveError.InsufficientDiskSpace(needed, cachedAvailableBytes, entryPath)
+        }
+        bytesSinceSpaceCheck += deltaBytes
+        return null
+    }
 
     fun checkCancelled(): ArchiveError? {
         if (cancellationToken?.isCancelled == true) return ArchiveError.Cancelled
@@ -325,6 +440,7 @@ internal class QuotaTracker(
         if (totalBytesWritten > security.maxTotalBytes - deltaBytes) {
             return ArchiveError.QuotaExceeded(totalBytesWritten + deltaBytes, security.maxTotalBytes, entry.path)
         }
+        checkStreamingDiskSpace(entry.path, deltaBytes)?.let { return it }
         totalBytesWritten += deltaBytes
 
         if (entryCompressedSize > 0L &&
@@ -367,6 +483,7 @@ internal class QuotaTracker(
         if (totalBytesWritten > security.maxTotalBytes - deltaBytes) {
             return ArchiveError.QuotaExceeded(totalBytesWritten + deltaBytes, security.maxTotalBytes, entry.path)
         }
+        checkStreamingDiskSpaceBlocking(entry.path, deltaBytes)?.let { return it }
         totalBytesWritten += deltaBytes
 
         if (entryCompressedSize > 0L &&
@@ -394,5 +511,9 @@ internal class QuotaTracker(
             }
         }
         return null
+    }
+
+    companion object {
+        private const val SPACE_RECHECK_INTERVAL_BYTES: Long = 16L * 1024 * 1024
     }
 }

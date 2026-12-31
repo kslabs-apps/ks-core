@@ -33,6 +33,7 @@ export const MODULE_POLICY = {
   "utility-app-update-ui": { ks: ["utility-app-update"], pure: false }, // the one helper that opens connections (D67)
   "utility-lang": { ks: ["utility-json"], pure: true },
   "utility-theme": { ks: [], pure: true },
+  "utility-pictures": { ks: [], pure: true }, // desktop and server only (ImageIO)
   "utility-selftest": { ks: [], pure: true }, // dev-only: no wrapper takes it (specs/self-test-kotlin.md)
   utility: { ks: ["utility-app-update", "utility-lang", "utility-theme"], pure: true },
   "media-core": { ks: [], pure: true },
