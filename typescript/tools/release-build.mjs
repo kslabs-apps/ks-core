@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
 import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
-import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
+import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDistForTree, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
 import { parseSums } from "./release-verify.mjs";
 import { isSafeRemoteBuildDir, unlinkLink } from "./remove-build-folder.mjs";
@@ -1141,7 +1141,7 @@ function rehearsed(problems) {
 
 const NEEDS = {
   plan: ["version"], build: ["version"], rehearse: ["version"], checksums: ["files", "meta"], "record-status": ["commit", "files", "meta"],
-  "check-pre-tag": ["commit", "platforms"], "upload-draft": ["tag", "title", "notes", "files", "meta"], "verify-draft": ["tag", "files"],
+  "check-pre-tag": ["commit", "platforms"], "upload-draft": ["tag", "title", "notes", "files", "meta"], "verify-draft": ["tag", "files"], "verify-dist": ["dist"],
   "check-workflows": ["run"], "desktop-apps": [], "fetch-draft": ["repo", "tag", "files", "meta"], "attach-signature": ["repo", "meta"], "publish-draft": ["repo", "tag", "sha", "meta"], worker: ["root"], windows: ["root"], preflight: [], "warm-cache": [],
 };
 
@@ -1220,6 +1220,12 @@ async function main(argv) {
     if (!res.ok) { console.error(`ERROR: ${res.reason}`); return 1; }
     console.log(`release-build check-pre-tag: OK (${res.sha}: ${res.description})`);
     return 0;
+  }
+  if (cmd === "verify-dist") {
+    const res = verifyDistForTree({ distDir: o.dist, metaDir: o.meta || "", repoDir, commit: o.commit || "HEAD", variant: o.variant || "" });
+    for (const p of res.problems) console.error(`ERROR: ${p}`);
+    if (res.ok) console.log(`release-build verify-dist: OK (tree=${res.tree} variant=${res.variant} files-sha256=${res.filesSha256})`);
+    return res.ok ? 0 : 1;
   }
   if (cmd === "verify-draft") {
     const res = verifyDraftDir({ requiredNames: expectedPrimaryFiles(config, o.tag, o.platform || "all"), filesDir: o.files, expectedFilesSha256: o["expected-files-sha256"] || "", repo, sha: o.sha || "", repoDir });

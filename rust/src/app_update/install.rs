@@ -257,9 +257,72 @@ pub fn open_with(file: &Path, app_name: &str, exe: Option<&Path>, pid: u32) -> i
     Ok(Opened::Mac)
 }
 
+/// Windows' own `msiexec.exe`, by its full path when `SystemRoot` is known (never searched in PATH or CWD).
+pub fn system_msiexec() -> String {
+    match std::env::var("SystemRoot") {
+        Ok(root) if !root.is_empty() => format!("{root}\\System32\\msiexec.exe"),
+        _ => "C:\\Windows\\System32\\msiexec.exe".into(),
+    }
+}
+
+/// Steps to open a companion app's installer (e.g. Agni Forge downloaded by Karya Code) without
+/// quitting or relaunching the host app.
+pub fn companion_plan(file: &Path, downloader_app_name: &str, os: &str) -> io::Result<Vec<Vec<String>>> {
+    let path = file.to_string_lossy().into_owned();
+    match os {
+        "windows" if has_extension(file, "msi") => Ok(vec![vec![system_msiexec(), "/i".into(), path]]),
+        "windows" if has_extension(file, "exe") => Ok(vec![vec![path]]),
+        "windows" => Err(invalid(format!("not a Windows installer: {path}"))),
+        "macos" if has_extension(file, "dmg") => Ok(vec![
+            vec!["xattr".into(), "-w".into(), "com.apple.quarantine".into(), quarantine_value(downloader_app_name), path.clone()],
+            vec!["/usr/bin/open".into(), path],
+        ]),
+        "macos" => Err(invalid(format!("not a disk image: {path}"))),
+        other => Err(invalid(format!("companion installers are opened only on macOS and Windows, not {other}"))),
+    }
+}
+
+/// Opens a companion app's installer visibly without quitting or relaunching the calling app.
+/// On macOS, writes `com.apple.quarantine` (best effort) and opens via `/usr/bin/open`.
+/// On Windows, marks `Zone.Identifier` (zone 3, best effort) and starts `%SystemRoot%\System32\msiexec.exe /i`
+/// (or the `.exe` directly) without searching `PATH` or CWD.
+pub fn open_companion_installer(file: &Path, downloader_app_name: &str) -> io::Result<Opened> {
+    let os = std::env::consts::OS;
+    let steps = companion_plan(file, downloader_app_name, os)?;
+    if os == "windows" {
+        mark_from_internet(file);
+        spawn_detached(&steps[0])?;
+        return Ok(Opened::Windows);
+    }
+    let q = &steps[0];
+    let _ = Command::new(&q[0]).args(&q[1..]).status();
+    let o = &steps[1];
+    let status = Command::new(&o[0]).args(&o[1..]).status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("open exited with {status}")));
+    }
+    Ok(Opened::Mac)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn companion_installer_uses_system_paths_and_never_relaunches_host() {
+        let mac = companion_plan(Path::new("/tmp/agni.dmg"), "Karya Code", "macos").unwrap();
+        assert_eq!(mac[0], ["xattr", "-w", "com.apple.quarantine", "0081;00000000;Karya Code;", "/tmp/agni.dmg"]);
+        assert_eq!(mac[1], ["/usr/bin/open", "/tmp/agni.dmg"]);
+        let win_msi = companion_plan(Path::new(r"C:\Temp\agni.msi"), "Karya Code", "windows").unwrap();
+        assert_eq!(win_msi.len(), 1);
+        assert!(win_msi[0][0].ends_with(r"\System32\msiexec.exe"), "got {}", win_msi[0][0]);
+        assert_eq!(&win_msi[0][1..], ["/i", r"C:\Temp\agni.msi"]);
+        let win_exe = companion_plan(Path::new(r"C:\Temp\setup.exe"), "Karya Code", "windows").unwrap();
+        assert_eq!(win_exe, [[r"C:\Temp\setup.exe"]]);
+        assert!(companion_plan(Path::new("a.zip"), "Karya Code", "windows").is_err());
+        assert!(companion_plan(Path::new("a.msi"), "Karya Code", "macos").is_err());
+        assert!(companion_plan(Path::new("a.dmg"), "Karya Code", "linux").is_err());
+    }
 
     #[test]
     fn mac_quarantines_then_opens_the_disk_image() {

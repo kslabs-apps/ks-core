@@ -128,21 +128,21 @@ jobs:
               git -C ks-utility checkout -q "refs/tags/$KS_TAG"
               ;;
             tauri)
-              files=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -l 'ks-utility' || true)
-              [ -n "$files" ] || { echo "::error::no package.json or Cargo.toml names ks-utility"; exit 1; }
+              files=$(git ls-files '*package.json' '*Cargo.toml' | xargs grep -lE 'ks-(core|utility)' || true)
+              [ -n "$files" ] || { echo "::error::no package.json or Cargo.toml names ks-core or ks-utility"; exit 1; }
               # A commit of ks-utility's main, pinned between two tags, becomes the tag that holds it;
               # one ahead of the newest tag stays.
-              for sha in $(grep -hoE 'ks-utility(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' $files | grep -oE '[0-9a-f]{7,40}$' | sort -u || true); do
+              for sha in $(grep -hoE 'ks-(core|utility)(\.git#|[^#]*rev *= *")[0-9a-f]{7,40}' $files | grep -oE '[0-9a-f]{7,40}$' | sort -u || true); do
                 if ! git -C "$RUNNER_TEMP/ks-utility-tools" merge-base --is-ancestor "$sha" "refs/tags/$KS_TAG^{commit}"; then
-                  echo "::notice::ks-utility is pinned at ${sha:0:7}, which $KS_TAG does not hold; not moved."
+                  echo "::notice::ks-core is pinned at ${sha:0:7}, which $KS_TAG does not hold; not moved."
                   echo "changed=false" >> "$GITHUB_OUTPUT"
                   exit 0
                 fi
               done
               for f in $files; do
                 sed -E -i.bak \
-                  -e "s#(ks-utility\.git\#)(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})#\1$KS_TAG#g" \
-                  -e "/ks-utility/ s#(tag|rev)( *= *\")(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})\"#tag\2$KS_TAG\"#" \
+                  -e "s#(ks-(core|utility)\.git\#)(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})#\1$KS_TAG#g" \
+                  -e "/ks-(core|utility)/ s#(tag|rev)( *= *\")(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{7,40})\"#tag\2$KS_TAG\"#" \
                   "$f" && rm -f "$f.bak"
               done
               ;;
@@ -199,12 +199,12 @@ jobs:
         id: tauri-locks
         if: steps.move.outputs.changed == 'true' && inputs.kind == 'tauri'
         run: |
-          for f in $(git ls-files '*package.json' | xargs grep -l 'ks-utility' || true); do
+          for f in $(git ls-files '*package.json' | xargs grep -lE 'ks-(core|utility)' || true); do
             (cd "$(dirname "$f")" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
           done
           ws_list=""
           repo_root="$(pwd -P)"
-          for f in $(git ls-files '*Cargo.toml' | xargs grep -l 'ks-utility' || true); do
+          for f in $(git ls-files '*Cargo.toml' | xargs grep -lE 'ks-(core|utility)' || true); do
             (cd "$(dirname "$f")" && cargo update -p ks-utility)
             ws="$(cargo metadata --format-version 1 --no-deps --manifest-path "$f" | jq -r '.workspace_root')"
             ws="${ws#"$repo_root"/}"

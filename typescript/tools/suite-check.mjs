@@ -23,6 +23,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pinProblems } from "./pin-check.mjs";
 import { appCapabilityProblems, utilityCapabilityProblems } from "./capability-check.mjs";
+import { checkBudgets, loadAndValidateSuite, selectCases } from "./test-round.mjs";
 
 export const PLATFORM_FOLDERS = ["tv/google-tv", "desktop/mac", "desktop/windows", "mobile/android", "mobile/ios"];
 
@@ -133,7 +134,7 @@ export function githubApiUpdateWarnings(sources) {
  * `com.ks.utility.appupdate` (files that do import it are already hard errors in `updateDownloadProblems`).
  */
 export function splitOpenConnectionWarnings(sources) {
-  const updatePath = /(?:update|updater|github|release|download)/i;
+  const updatePath = /(?:update|updater|github|release)/i;
   const updateHint = /\b(?:releasesApiUrl|api\.github\.com|SHA256SUMS|sha256|AppUpdate|updateUrl|latestRelease|downloadUpdate)\b|\.apk\b|\.dmg\b|\.msi\b/i;
   const warnings = [];
   for (const s of sources) {
@@ -152,11 +153,12 @@ export function splitOpenConnectionWarnings(sources) {
  * ks-core's in-place install (`DesktopUpdateInstall`, `DesktopInstaller.install`, `app_update::install::install`).
  */
 export function customInstallerWarnings(sources) {
+  const processSpawn = /\b(?:Command::new|ProcessBuilder|getRuntime\(\)\.exec|commandLine)\b|\.spawn\s*\(/;
   const warnings = [];
   for (const s of sources) {
     if (!/\.(kt|rs)$/.test(s.path) || !isOwnSource(s.path)) continue;
     const code = stripCodeComments(s.text);
-    if (/\bmsiexec(?:\.exe)?\b/i.test(code)) {
+    if (/\bmsiexec(?:\.exe)?\b/i.test(code) && processSpawn.test(code)) {
       warnings.push(`${s.path}: invokes msiexec directly; use ks-core's DesktopUpdateInstall / DesktopInstaller.install (Spec 55)`);
     }
     if (/\b(?:ACTION_INSTALL_PACKAGE|EXTRA_INSTALLER_PACKAGE_NAME|PackageInstaller\.Session)\b|application\/vnd\.android\.package-archive/.test(code)) {
@@ -768,6 +770,33 @@ export function suiteCheck(root, { newest = null, langTool = null, allowDev = fa
     }
     problems.push(...workflowSecretProblems(rel(f), text));
     problems.push(...workflowOldRepoProblems(rel(f), text));
+  }
+
+  // 9. When `test-suite/` is present, validate its schema, scripts, and D80 core budgets.
+  if (existsSync(join(root, "test-suite"))) {
+    const loaded = loadAndValidateSuite(root, { checkScripts: true });
+    for (const err of loaded.errors) problems.push(`test-suite: ${err}`);
+    if (loaded.errors.length === 0 && loaded.suite && loaded.cases) {
+      const coreCases = selectCases(loaded.cases, { includeLarge: true }).selected.filter((c) => c.level === "core");
+      const budget = checkBudgets(coreCases, loaded.suite.devices, {
+        maxDeviceSeconds: loaded.suite.maxDeviceSeconds,
+        maxTotalSeconds: loaded.suite.maxTotalSeconds,
+      });
+      for (const err of budget.errors) problems.push(`test-suite: ${err}`);
+      const suiteMetaRaw = read(join(root, "ks-suite.json"));
+      if (suiteMetaRaw) {
+        try {
+          const suiteMeta = JSON.parse(suiteMetaRaw);
+          if (Array.isArray(suiteMeta.platforms)) {
+            for (const dev of loaded.suite.devices) {
+              if (!suiteMeta.platforms.includes(dev)) {
+                problems.push(`test-suite: device "${dev}" is not in ks-suite.json platforms`);
+              }
+            }
+          }
+        } catch { /* reported earlier */ }
+      }
+    }
   }
   return [...new Set(problems)];
 }

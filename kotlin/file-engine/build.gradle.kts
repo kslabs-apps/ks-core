@@ -77,6 +77,7 @@ tasks.test {
 // The macOS PDF helper (native/pdf/ks_pdf_mac.c): a small program against the OS's own
 // CoreGraphics and ImageIO, built with the Mac's clang on Apple silicon hosts only (suite rule)
 // and bundled as natives/macos-arm64/ks_pdf_mac. Other hosts bundle nothing; Windows needs no build.
+@CacheableTask
 abstract class CompilePdfHelperTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
