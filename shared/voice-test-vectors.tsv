@@ -1,0 +1,105 @@
+# Shared parity test vectors for Rust (ks_utility::voice) and Kotlin (com.ks.utility.voice).
+# Format: KIND<TAB>INPUT<TAB>EXPECTED
+# KIND = digits | amount | date | learnt | prompt
+# amount EXPECTED = NONE or <paise>:<currency_or_NONE>
+# date   EXPECTED = NONE or <day_offset>:<ambiguous_true_or_false>
+# learnt EXPECTED = DROP or <normalized_word>
+# prompt EXPECTED = filtered script-safe prompt text (max 128 chars)
+
+digits	४५०	450
+digits	₹१,२५०.५०	₹1,250.50
+digits	०१२३४५६७८९	0123456789
+digits	plain 123	plain 123
+
+amount	चालीस	4000:NONE
+amount	पचास	5000:NONE
+amount	डेढ़ सौ	15000:NONE
+amount	डेढ सौ	15000:NONE
+amount	ढाई हज़ार	250000:NONE
+amount	ढाई हजार	250000:NONE
+amount	सवा दो सौ	22500:NONE
+amount	सवा सौ	12500:NONE
+amount	पौने तीन हज़ार	275000:NONE
+amount	पौने सौ	7500:NONE
+amount	साढ़े चार हज़ार	450000:NONE
+amount	साढ़े पांच	550:NONE
+amount	आधा सौ	5000:NONE
+amount	दो हज़ार पांच सौ	250000:NONE
+amount	एक लाख पच्चीस हज़ार	12500000:NONE
+amount	पैंतालीस रुपये	4500:INR
+amount	निन्यानवे	9900:NONE
+amount	शून्य	0:NONE
+amount	450rs	45000:INR
+amount	Rs. 450	45000:INR
+amount	₹1,250.50	125050:INR
+amount	₹१,२५०.५०	125050:INR
+amount	1,25,000	12500000:NONE
+amount	INR 500	50000:INR
+amount	500 rupees	50000:INR
+amount	$12.50	1250:USD
+amount	€20	2000:EUR
+amount	£15.75	1575:GBP
+amount	fifty five	5500:NONE
+amount	two thousand five hundred	250000:NONE
+amount	one hundred and twenty	12000:NONE
+amount	one lakh twenty five thousand	12500000:NONE
+amount	chai chaalis rupaye	4000:INR
+amount	dhai hazaar	250000:NONE
+amount	dedh sau	15000:NONE
+amount	sawa do sau	22500:NONE
+amount	paune teen hazar	275000:NONE
+amount	चाय 40 नकद	4000:NONE
+amount	auto ₹1,250.50 paid	125050:INR
+amount	2.5k	250000:NONE
+amount	2k	200000:NONE
+amount	3.5 लाख	35000000:NONE
+amount	40.5	4050:NONE
+amount	40.556	4056:NONE
+amount	no amount here	NONE
+amount		NONE
+
+date	आज	0:false
+date	aaj	0:false
+date	today	0:false
+date	paid today for lunch	0:false
+date	कल	-1:true
+date	kal	-1:true
+date	बीता कल	-1:false
+date	बीते कल	-1:false
+date	आने वाला कल	1:false
+date	yesterday	-1:false
+date	tomorrow	1:false
+date	परसों	-2:true
+date	parso	-2:true
+date	बीता परसों	-2:false
+date	आने वाला परसों	2:false
+date	day before yesterday	-2:false
+date	day after tomorrow	2:false
+date	random text	NONE
+
+learnt	  Chai!  	chai
+learnt	किराना	किराना
+learnt	  ऑटो-रिक्शा,  	ऑटो-रिक्शा
+learnt	sk-proj-1234567890abcdef	DROP
+learnt	ghp_1234567890abcdef1234	DROP
+learnt	AKIAIOSFODNN7EXAMPLE	DROP
+learnt	AIzaSyA12345678901234567890	DROP
+learnt	xoxb-123456-abcdef	DROP
+learnt	eyJhbGciOiJIUzI1NiJ9.abc.def	DROP
+learnt	Bearer abcdef1234567890	DROP
+learnt	4111222233334444	DROP
+learnt	4111-2222-3333-4444	DROP
+learnt	9876543210	DROP
+learnt	user@example.com	DROP
+learnt	https://example.com?token=secret	DROP
+learnt	otp 123456	DROP
+learnt	pin 4321	DROP
+learnt	password=hunter2	DROP
+learnt	secret:myval	DROP
+learnt	token=abc	DROP
+learnt	-----BEGIN PRIVATE KEY-----	DROP
+learnt	   	DROP
+
+prompt	  चाय   ₹40  आज  	चाय ₹40 आज
+prompt	paid $12.50 & €20 £10	paid $12.50 & €20 £10
+prompt	auto 80 कल	auto 80 कल

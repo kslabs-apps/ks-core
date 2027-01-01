@@ -1,0 +1,6 @@
+command: /usr/bin/security | -i
+input: add-generic-password -a ACCOUNT -s com.example.sample -l com.example.sample -w "AQQHCg0QExYZHB8iJSgrLjE0Nzo9QENGSUxPUlVYW14="
+command: /usr/bin/security | find-generic-password | -a | ACCOUNT | -s | com.example.sample | -w
+input: none
+command: /usr/bin/security | delete-generic-password | -a | ACCOUNT | -s | com.example.sample
+input: none

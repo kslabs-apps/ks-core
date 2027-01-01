@@ -11,7 +11,7 @@ const run = (...files: string[]) => {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim().split("\n");
 };
-const all = "kotlin=utility-json utility-app-update utility-lang utility-theme utility-pictures utility-selftest utility-sync utility";
+const all = "kotlin=utility-json utility-app-update utility-lang utility-theme utility-pictures utility-selftest utility-sync utility-voice utility";
 // utility-theme needs no JSON reader: the graph (kotlin/utility-theme/build.gradle.kts) says so.
 const json = "kotlin=utility-json utility-app-update utility-lang utility";
 
@@ -38,6 +38,8 @@ test("media-core and file-engine-android run their own workflows, not the root b
   assert.deepEqual(run("kotlin/media-core/src/test/resources/probe-results/a.mkv.json"), ["kotlin=", "rust=true", "typescript=false"]);
   assert.deepEqual(run("kotlin/file-engine-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run("kotlin/utility-applock-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
+  assert.deepEqual(run("kotlin/utility-crypto/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
+  assert.deepEqual(run("kotlin/utility-voice-android/src/main/kotlin/A.kt"), ["kotlin=", "rust=false", "typescript=false"]);
   assert.deepEqual(run("kotlin/archive-engine/src/A.kt", "kotlin/playback-ui/src/B.kt"), ["kotlin=", "rust=false", "typescript=false"]);
 });
 
@@ -68,7 +70,7 @@ test("the standalone builds' workflows watch every module they need, found in th
   const edges = edgesAt(root);
   const graph = graphOf(edges, KINDS);
   const watched = new Map<string, Set<string>>(); // module -> modules its workflow watches
-  const workflows = readdirSync(join(root, ".github/workflows")).filter((f) => ["app-update-ui", "applock-android", "archive-engine", "file-engine", "media-core", "playback-engine", "playback-ui"].includes(f.replace(/\.yml$/, "")));
+  const workflows = readdirSync(join(root, ".github/workflows")).filter((f) => ["app-update-ui", "applock-android", "archive-engine", "build-logic", "file-engine", "media-core", "playback-engine", "playback-ui", "utility-crypto", "voice-android"].includes(f.replace(/\.yml$/, "")));
   for (const w of workflows) {
     const text = readFileSync(join(root, ".github/workflows", w), "utf8");
     const paths = [...(/on:\s*push:[\s\S]*?paths: \[([^\]]*)\]/.exec(text)?.[1] ?? "").matchAll(/"kotlin\/([\w.-]+)\/\*\*"/g)].map((m) => m[1]);

@@ -31,4 +31,4 @@ dependencyResolutionManagement {
 // "com.ks:utility-pictures" is not in it either: it needs ImageIO, which Android does not have.
 rootProject.name = "ks-utility-kotlin"
 
-include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-pictures", ":utility-selftest", ":utility-sync", ":utility")
+include(":utility-json", ":utility-app-update", ":utility-lang", ":utility-theme", ":utility-pictures", ":utility-selftest", ":utility-sync", ":utility-voice", ":utility")

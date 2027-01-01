@@ -1,0 +1,111 @@
+public final class com/ks/utility/voice/Currency : java/lang/Enum {
+	public static final field EUR Lcom/ks/utility/voice/Currency;
+	public static final field GBP Lcom/ks/utility/voice/Currency;
+	public static final field INR Lcom/ks/utility/voice/Currency;
+	public static final field USD Lcom/ks/utility/voice/Currency;
+	public final fun getCode ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/voice/Currency;
+	public static fun values ()[Lcom/ks/utility/voice/Currency;
+}
+
+public final class com/ks/utility/voice/RelativeDateHint {
+	public fun <init> (IZ)V
+	public final fun component1 ()I
+	public final fun component2 ()Z
+	public final fun copy (IZ)Lcom/ks/utility/voice/RelativeDateHint;
+	public static synthetic fun copy$default (Lcom/ks/utility/voice/RelativeDateHint;IZILjava/lang/Object;)Lcom/ks/utility/voice/RelativeDateHint;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmbiguous ()Z
+	public final fun getDayOffset ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/voice/SpeechSegment {
+	public fun <init> (IID)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()D
+	public final fun copy (IID)Lcom/ks/utility/voice/SpeechSegment;
+	public static synthetic fun copy$default (Lcom/ks/utility/voice/SpeechSegment;IIDILjava/lang/Object;)Lcom/ks/utility/voice/SpeechSegment;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndSample ()I
+	public final fun getPeakRms ()D
+	public final fun getStartSample ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/voice/SpokenAmount {
+	public fun <init> (JLcom/ks/utility/voice/Currency;)V
+	public final fun component1 ()J
+	public final fun component2 ()Lcom/ks/utility/voice/Currency;
+	public final fun copy (JLcom/ks/utility/voice/Currency;)Lcom/ks/utility/voice/SpokenAmount;
+	public static synthetic fun copy$default (Lcom/ks/utility/voice/SpokenAmount;JLcom/ks/utility/voice/Currency;ILjava/lang/Object;)Lcom/ks/utility/voice/SpokenAmount;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCurrency ()Lcom/ks/utility/voice/Currency;
+	public final fun getPaise ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/voice/SpokenNumberNormalizer {
+	public static final field INSTANCE Lcom/ks/utility/voice/SpokenNumberNormalizer;
+	public final fun normalizeDigits (Ljava/lang/String;)Ljava/lang/String;
+	public final fun parseAmount (Ljava/lang/String;)Lcom/ks/utility/voice/SpokenAmount;
+	public final fun parseAmountPaise (Ljava/lang/String;)Ljava/lang/Long;
+	public final fun parseRelativeDateHint (Ljava/lang/String;)Lcom/ks/utility/voice/RelativeDateHint;
+}
+
+public final class com/ks/utility/voice/VadConfig {
+	public fun <init> ()V
+	public fun <init> (IIDII)V
+	public synthetic fun <init> (IIDIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()D
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (IIDII)Lcom/ks/utility/voice/VadConfig;
+	public static synthetic fun copy$default (Lcom/ks/utility/voice/VadConfig;IIDIIILjava/lang/Object;)Lcom/ks/utility/voice/VadConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrameMs ()I
+	public final fun getMinSilenceMs ()I
+	public final fun getMinSpeechMs ()I
+	public final fun getRmsThreshold ()D
+	public final fun getSampleRateHz ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/ks/utility/voice/VoiceDomainAdapter {
+	public fun getVocabularyHints ()Ljava/util/List;
+	public fun postProcess (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/voice/VoiceDomainAdapter$DefaultImpls {
+	public static fun getVocabularyHints (Lcom/ks/utility/voice/VoiceDomainAdapter;)Ljava/util/List;
+	public static fun postProcess (Lcom/ks/utility/voice/VoiceDomainAdapter;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/voice/VoiceNormalizer {
+	public static final field INSTANCE Lcom/ks/utility/voice/VoiceNormalizer;
+	public final fun cutSpeechSegments ([SLcom/ks/utility/voice/VadConfig;)Ljava/util/List;
+	public static synthetic fun cutSpeechSegments$default (Lcom/ks/utility/voice/VoiceNormalizer;[SLcom/ks/utility/voice/VadConfig;ILjava/lang/Object;)Ljava/util/List;
+	public final fun filterScriptSafePrompt (Ljava/lang/String;I)Ljava/lang/String;
+	public static synthetic fun filterScriptSafePrompt$default (Lcom/ks/utility/voice/VoiceNormalizer;Ljava/lang/String;IILjava/lang/Object;)Ljava/lang/String;
+	public final fun frameRms ([SII)D
+	public static synthetic fun frameRms$default (Lcom/ks/utility/voice/VoiceNormalizer;[SIIILjava/lang/Object;)D
+	public final fun normalizeDigits (Ljava/lang/String;)Ljava/lang/String;
+	public final fun normalizeLearntWord (Ljava/lang/String;)Ljava/lang/String;
+	public final fun normalizeLearntWords (Ljava/lang/Iterable;I)Ljava/util/List;
+	public static synthetic fun normalizeLearntWords$default (Lcom/ks/utility/voice/VoiceNormalizer;Ljava/lang/Iterable;IILjava/lang/Object;)Ljava/util/List;
+	public final fun parseRelativeDateHint (Ljava/lang/String;)Lcom/ks/utility/voice/RelativeDateHint;
+	public final fun parseSpokenAmount (Ljava/lang/String;)Lcom/ks/utility/voice/SpokenAmount;
+	public final fun parseSpokenAmountPaise (Ljava/lang/String;)Ljava/lang/Long;
+	public final fun zeroizePcm ([B)V
+	public final fun zeroizePcm ([F)V
+	public final fun zeroizePcm ([S)V
+}
+

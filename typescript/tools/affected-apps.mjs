@@ -104,10 +104,12 @@ export const MODULE_APPS = {
   "file-engine": FILE_APPS,
   "file-engine-android": FILE_APPS,
   "utility-applock-android": APPLOCK_APPS,
+  "utility-crypto": APPLOCK_APPS,
+  "utility-voice-android": APPLOCK_APPS,
 };
 
 /** Workflows whose file is not named after the standalone module they build. */
-const WORKFLOW_MODULES = { "applock-android": "utility-applock-android", "app-update-ui": "utility-app-update-ui" };
+const WORKFLOW_MODULES = { "applock-android": "utility-applock-android", "app-update-ui": "utility-app-update-ui", "voice-android": "utility-voice-android" };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 

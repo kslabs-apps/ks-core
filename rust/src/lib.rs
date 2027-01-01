@@ -16,6 +16,7 @@
 //! - [`sha256`]: SHA-256, to check a download against its published checksum.
 //! - [`lang`]: the shared `common.*` texts in English and Hindi.
 //! - [`theme`]: the System, Light and Dark choice (mode only).
+//! - [`voice`]: bilingual EN/HI/Hinglish spoken number/currency normalizer, date hints, PCM zeroizer, and secret-redacted learnt-words normalizer.
 //! - `selftest` (feature `ks-selftest`, DEV builds only): the suite's self-test helpers (sandbox folder, result line).
 //! - `media` (feature `media`): probe a media file, merge video and audio, TS to MP4 (clean room).
 
@@ -47,3 +48,4 @@ pub mod sha256;
 pub mod theme;
 #[cfg(feature = "http")]
 pub mod token_bucket;
+pub mod voice;

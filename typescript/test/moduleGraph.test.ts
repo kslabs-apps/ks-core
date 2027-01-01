@@ -78,8 +78,10 @@ test("the real graph: what each build ships, and what only its tests need", () =
   assert.deepEqual([...shipped.get("playback-ui")], ["playback-engine"]);
   assert.deepEqual([...shipped.get("playback-engine")], ["media-core"], "the sample host's use of utility is not shipped");
   assert.deepEqual([...closure("file-engine-android", shipped)].sort(), ["archive-engine", "file-engine"]);
-  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-app-update-ui", "utility-applock-android"]);
+  assert.deepEqual([...edges.standalone].sort(), ["archive-engine", "build-logic", "file-engine", "file-engine-android", "media-core", "playback-engine", "playback-ui", "utility-app-update-ui", "utility-applock-android", "utility-crypto", "utility-voice-android"]);
   assert.deepEqual([...shipped.get("utility-applock-android")], [], "the app lock stands alone");
+  assert.deepEqual([...shipped.get("utility-crypto")], [], "utility-crypto stands alone");
+  assert.deepEqual([...shipped.get("utility-voice-android")], ["utility-voice"], "utility-voice-android builds on utility-voice");
 });
 
 // issue: KU-051

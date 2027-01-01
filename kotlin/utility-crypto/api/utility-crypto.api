@@ -1,0 +1,210 @@
+public final class com/ks/utility/applock/Kdf {
+	public static final field INSTANCE Lcom/ks/utility/applock/Kdf;
+	public static final field ITERATIONS I
+	public static final field KEY_BYTES I
+	public static final field MAX_ITERATIONS I
+	public static final field MIN_ITERATIONS I
+	public static final field SALT_BYTES I
+	public final fun derive ([C[BIILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun derive$default (Lcom/ks/utility/applock/Kdf;[C[BIILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun newSalt ()[B
+}
+
+public final class com/ks/utility/applock/KdfKt {
+	public static final fun wipe ([B)V
+	public static final fun wipe ([C)V
+}
+
+public final class com/ks/utility/applock/SecretVerifier {
+	public static final field INSTANCE Lcom/ks/utility/applock/SecretVerifier;
+	public final fun create ([CILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun create$default (Lcom/ks/utility/applock/SecretVerifier;[CILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun verify ([C[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/applock/Secrets {
+	public static final field INSTANCE Lcom/ks/utility/applock/Secrets;
+	public static final field MAX_PIN I
+	public static final field MIN_PATTERN_DOTS I
+	public static final field MIN_PIN I
+	public final fun addPatternDot (Ljava/util/List;I)V
+	public final fun isPattern ([C)Z
+	public final fun isPin ([C)Z
+	public final fun patternChars (Ljava/util/List;)[C
+}
+
+public final class com/ks/utility/applock/VerifierUnreadableException : java/lang/Exception {
+	public fun <init> ()V
+}
+
+public final class com/ks/utility/crypto/AesGcmRecordCipher : com/ks/utility/crypto/RecordCipher {
+	public fun <init> ([B)V
+	public fun open (Ljava/lang/String;[B)[B
+	public fun seal (Ljava/lang/String;[B)[B
+}
+
+public final class com/ks/utility/crypto/AtomicFilesKt {
+	public static final fun createAtomically (Ljava/nio/file/Path;[B)V
+	public static final fun isMissing (Ljava/nio/file/Path;)Z
+	public static final fun writeAtomically (Ljava/nio/file/Path;[B)V
+}
+
+public final class com/ks/utility/crypto/DesktopLock {
+	public static final field Companion Lcom/ks/utility/crypto/DesktopLock$Companion;
+	public static final field FREE_TRIES I
+	public static final field MIN_PASSWORD I
+	public fun <init> (Ljava/nio/file/Path;Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineDispatcher;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun accepts (Lcom/ks/utility/crypto/SecretKind;[C)Z
+	public final fun create (Lcom/ks/utility/crypto/SecretKind;[CLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getKind ()Lcom/ks/utility/crypto/SecretKind;
+	public final fun isKeyLost ()Z
+	public final fun isSetUp ()Z
+	public final fun unlock ([CLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class com/ks/utility/crypto/DesktopLock$Companion {
+	public final fun delayAfter (I)J
+}
+
+public final class com/ks/utility/crypto/KeyMissingException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class com/ks/utility/crypto/RecordCipher {
+	public abstract fun open (Ljava/lang/String;[B)[B
+	public abstract fun seal (Ljava/lang/String;[B)[B
+}
+
+public final class com/ks/utility/crypto/RecordDatabase : java/lang/AutoCloseable {
+	public fun <init> (Ljava/nio/file/Path;Lcom/ks/utility/crypto/RecordCipher;)V
+	public final fun all ()Ljava/util/Map;
+	public fun close ()V
+	public final fun delete (Ljava/lang/String;Ljava/lang/String;J)Z
+	public static synthetic fun delete$default (Lcom/ks/utility/crypto/RecordDatabase;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Z
+	public final fun put (Ljava/lang/String;Ljava/lang/String;[BJ)Z
+	public static synthetic fun put$default (Lcom/ks/utility/crypto/RecordDatabase;Ljava/lang/String;Ljava/lang/String;[BJILjava/lang/Object;)Z
+}
+
+public final class com/ks/utility/crypto/Seal {
+	public static final field INSTANCE Lcom/ks/utility/crypto/Seal;
+	public static final field OVERHEAD_BYTES I
+	public final fun open ([BLjava/lang/String;[B)[B
+	public final fun seal ([BLjava/lang/String;[B)[B
+}
+
+public final class com/ks/utility/crypto/SecretKind : java/lang/Enum {
+	public static final field PASSWORD Lcom/ks/utility/crypto/SecretKind;
+	public static final field PATTERN Lcom/ks/utility/crypto/SecretKind;
+	public static final field PIN Lcom/ks/utility/crypto/SecretKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/ks/utility/crypto/SecretKind;
+	public static fun values ()[Lcom/ks/utility/crypto/SecretKind;
+}
+
+public abstract interface class com/ks/utility/crypto/Unlock {
+}
+
+public final class com/ks/utility/crypto/Unlock$Open : com/ks/utility/crypto/Unlock {
+	public fun <init> ([B)V
+	public final fun getDataKey ()[B
+}
+
+public final class com/ks/utility/crypto/Unlock$Unavailable : com/ks/utility/crypto/Unlock {
+	public static final field INSTANCE Lcom/ks/utility/crypto/Unlock$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/crypto/Unlock$Wait : com/ks/utility/crypto/Unlock {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lcom/ks/utility/crypto/Unlock$Wait;
+	public static synthetic fun copy$default (Lcom/ks/utility/crypto/Unlock$Wait;JILjava/lang/Object;)Lcom/ks/utility/crypto/Unlock$Wait;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWaitMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/crypto/Unlock$Wrong : com/ks/utility/crypto/Unlock {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lcom/ks/utility/crypto/Unlock$Wrong;
+	public static synthetic fun copy$default (Lcom/ks/utility/crypto/Unlock$Wrong;JILjava/lang/Object;)Lcom/ks/utility/crypto/Unlock$Wrong;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWaitMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/DeviceMasterKey {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/DeviceMasterKey;
+	public final fun createNew (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)Ljavax/crypto/SecretKey;
+	public final fun destroy (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)V
+	public final fun loadOrCreate (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)Ljavax/crypto/SecretKey;
+	public final fun openExisting (Lcom/ks/utility/file/crypto/OsSecretStore;Ljava/nio/file/Path;)Ljavax/crypto/SecretKey;
+}
+
+public final class com/ks/utility/file/crypto/DpapiSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public fun <init> ()V
+	public fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public abstract interface class com/ks/utility/file/crypto/KeyWrapper {
+	public abstract fun unwrap ([B)[B
+	public abstract fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/KeychainSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcom/ks/utility/file/crypto/SecretToolRunner;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/MasterKeyWrapper : com/ks/utility/file/crypto/KeyWrapper {
+	public fun <init> (Ljavax/crypto/SecretKey;[B)V
+	public synthetic fun <init> (Ljavax/crypto/SecretKey;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun unwrap ([B)[B
+	public fun wrap ([B)[B
+}
+
+public final class com/ks/utility/file/crypto/NoSecretStore : com/ks/utility/file/crypto/OsSecretStore {
+	public static final field INSTANCE Lcom/ks/utility/file/crypto/NoSecretStore;
+	public fun forget (Ljava/lang/String;)V
+	public fun protect ([B)Ljava/lang/String;
+	public fun reveal (Ljava/lang/String;)[B
+}
+
+public abstract interface class com/ks/utility/file/crypto/OsSecretStore {
+	public static final field Companion Lcom/ks/utility/file/crypto/OsSecretStore$Companion;
+	public abstract fun forget (Ljava/lang/String;)V
+	public abstract fun protect ([B)Ljava/lang/String;
+	public abstract fun reveal (Ljava/lang/String;)[B
+}
+
+public final class com/ks/utility/file/crypto/OsSecretStore$Companion {
+	public final fun system (Ljava/lang/String;Ljava/lang/String;)Lcom/ks/utility/file/crypto/OsSecretStore;
+	public static synthetic fun system$default (Lcom/ks/utility/file/crypto/OsSecretStore$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/ks/utility/file/crypto/OsSecretStore;
+}
+
+public final class com/ks/utility/file/crypto/SecretStoreException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class com/ks/utility/file/crypto/SecretToolRunner {
+	public static final field Companion Lcom/ks/utility/file/crypto/SecretToolRunner$Companion;
+	public abstract fun run (Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class com/ks/utility/file/crypto/SecretToolRunner$Companion {
+	public final fun getSystem ()Lcom/ks/utility/file/crypto/SecretToolRunner;
+}
+

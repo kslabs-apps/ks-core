@@ -1,0 +1,16 @@
+# Versions for ks-utility:utility-crypto. Kotlin and coroutines stay in step with file-engine and
+# utility-applock-android, which take this module.
+[versions]
+kotlin = "2.4.21"
+coroutines = "1.11.0"
+sqliteJdbc = "3.55.0.0"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+
+# Tests only.
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
