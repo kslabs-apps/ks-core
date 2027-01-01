@@ -1588,6 +1588,19 @@ jobs:
         with:
           name: ${{ needs.version.outputs.prefix }}ks-tools
           path: ${{ runner.temp }}/ks-utility-tools
+      # Mac apps using kotlin/desktop/mac-runtime.gradle.kts pack Temurin 25 (arm64) as their
+      # bundled runtime, while Gradle and ProGuard stay on Java 17 below.
+      - name: Set up Temurin 25 (arm64)
+        id: temurin25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          architecture: arm64
+      - name: Export KS_TEMURIN_25_HOME
+        env:
+          TEMURIN_25_HOME: ${{ steps.temurin25.outputs.path }}
+        run: echo "KS_TEMURIN_25_HOME=$TEMURIN_25_HOME" >> "$GITHUB_ENV"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

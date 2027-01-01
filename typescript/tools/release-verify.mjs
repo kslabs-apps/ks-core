@@ -922,9 +922,18 @@ export async function command(name, o) {
     problems.push(...publishedProblems(asPublished(), latest, o.tag, releases()));
   } else if (name === "published") {
     // GitHub's lists can lag a few seconds behind the change.
+    const plain = /^v\d/.test(o.tag);
     for (let tries = 0; ; tries++) {
       const release = api(`repos/${o.repo}/releases/tags/${o.tag}`);
-      const found = publishedProblems(release, api(`repos/${o.repo}/releases/latest`), o.tag, releases());
+      const allReleases = releases();
+      let latest = null;
+      try {
+        latest = api(`repos/${o.repo}/releases/latest`);
+      } catch (e) {
+        const is404 = /HTTP 404|\bNot Found\b/i.test(`${e.stderr ?? ""}\n${e.message ?? ""}`);
+        if (!(is404 && !plain && !hasOtherReleaseKinds(o.tag, allReleases))) throw e;
+      }
+      const found = publishedProblems(release, latest, o.tag, allReleases);
       if (o.assets) {
         // What everybody gets for this tag is the verified release, with the verified files and our signature.
         const { id } = json(meta("release.json"));
@@ -978,8 +987,8 @@ export function publishedProblems(release, latest, tag, allReleases) {
   if (release.draft) problems.push(`${tag} is still a draft`);
   if (release.prerelease) problems.push(`${tag} is marked as a pre-release`);
   const plain = /^v\d/.test(tag);
-  if (plain && latest.tag_name !== tag) problems.push(`the latest release is ${latest.tag_name}, not ${tag}`);
-  if (!plain && latest.tag_name === tag && hasOtherReleaseKinds(tag, allReleases)) problems.push(`${tag} is one platform's release, but is marked latest`);
+  if (plain && latest?.tag_name !== tag) problems.push(`the latest release is ${latest?.tag_name ?? "none"}, not ${tag}`);
+  if (!plain && latest?.tag_name === tag && hasOtherReleaseKinds(tag, allReleases)) problems.push(`${tag} is one platform's release, but is marked latest`);
   return problems;
 }
 

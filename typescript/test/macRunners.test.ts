@@ -84,6 +84,10 @@ test("a Kotlin release uses one Mac job, which builds the dmg and then verifies 
   for (const s of steps.slice(order[2], order[4] + 1)) assert.match(s, /KS_MODE: \$\{\{ needs\.version\.outputs\.prod != 'true' && '--report' \|\| '' \}\}/);
   assert.doesNotMatch(mac, /: write\b|continue-on-error/);
   assert.match(all.get("draft")!, /needs\.mac\.result == 'success'/, "a failed check drafts nothing");
+  const temurin25At = at(/id: temurin25[\s\S]*actions\/setup-java@[0-9a-f]{40}[\s\S]*distribution: temurin[\s\S]*java-version: "25"[\s\S]*architecture: arm64/);
+  const exportAt = at(/KS_TEMURIN_25_HOME=/);
+  const java17At = at(/actions\/setup-java@[0-9a-f]{40}[\s\S]*distribution: temurin[\s\S]*java-version: "17"/);
+  assert.ok(temurin25At > 0 && temurin25At < exportAt && exportAt < java17At && java17At < order[0], "mac job sets up Temurin 25 (arm64), exports KS_TEMURIN_25_HOME, then sets Java 17 before Build the dmg");
 });
 
 test("a Kotlin release uses one Windows job, which builds the msi and then verifies it", () => {
