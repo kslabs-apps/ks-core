@@ -22,11 +22,19 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
     }
 
     override fun download(url: String, to: File, progress: (Long, Long) -> Unit) {
-        downloadOnce(url, to, allowResume = to.isFile && to.length() > 0L, progress)
+        download(url, to, MAX_INSTALLER_BYTES, progress)
     }
 
-    private fun downloadOnce(url: String, to: File, allowResume: Boolean, progress: (Long, Long) -> Unit) {
-        val existing = if (allowResume) to.length() else 0L
+    internal fun download(url: String, to: File, maxBytes: Long, progress: (Long, Long) -> Unit) {
+        downloadOnce(url, to, allowResume = to.isFile && to.length() > 0L, maxBytes = maxBytes, progress = progress)
+    }
+
+    private fun downloadOnce(url: String, to: File, allowResume: Boolean, maxBytes: Long, progress: (Long, Long) -> Unit) {
+        var existing = if (allowResume) to.length() else 0L
+        if (existing > maxBytes) {
+            to.delete()
+            existing = 0L
+        }
         val headers = if (existing > 0L) mapOf("Range" to "bytes=$existing-") else emptyMap()
         val restart = request(url, headers) { c ->
             val status = c.responseCode
@@ -35,20 +43,32 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
                 existing > 0L && status == 206 -> {
                     val range = parseContentRange(c.getHeaderField("Content-Range"))
                     val contentLength = c.getHeaderField("Content-Length")?.trim()?.toLongOrNull()
+                    if (range?.total != null && range.total > maxBytes) {
+                        to.delete()
+                        throw IOException("The download is too large (${range.total} bytes, limit $maxBytes)")
+                    }
+                    if (contentLength != null && (contentLength > maxBytes || existing > maxBytes - contentLength)) {
+                        to.delete()
+                        throw IOException("The download is too large (limit $maxBytes bytes)")
+                    }
                     val lengthMatches = contentLength == null || (range?.total != null && existing + contentLength == range.total)
                     if (range == null || range.start != existing || range.total == null || range.end != range.total - 1 || !lengthMatches) {
                         true
                     } else {
                         c.inputStream.use { input ->
-                            streamToFile(input, to, append = true, startOffset = existing, total = range.total, progress = progress)
+                            streamToFile(input, to, append = true, startOffset = existing, total = range.total, maxBytes = maxBytes, progress = progress)
                         }
                         false
                     }
                 }
                 status == 200 -> {
                     val all = c.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                    if (all > maxBytes) {
+                        if (existing > 0L) to.delete()
+                        throw IOException("The download is too large ($all bytes, limit $maxBytes)")
+                    }
                     c.inputStream.use { input ->
-                        streamToFile(input, to, append = false, startOffset = 0L, total = all, progress = progress)
+                        streamToFile(input, to, append = false, startOffset = 0L, total = all, maxBytes = maxBytes, progress = progress)
                     }
                     false
                 }
@@ -57,7 +77,7 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
         }
         if (restart) {
             to.delete()
-            downloadOnce(url, to, allowResume = false, progress = progress)
+            downloadOnce(url, to, allowResume = false, maxBytes = maxBytes, progress = progress)
         }
     }
 
@@ -67,20 +87,30 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
         append: Boolean,
         startOffset: Long,
         total: Long,
+        maxBytes: Long,
         progress: (Long, Long) -> Unit,
     ) {
-        FileOutputStream(to, append).use { output ->
-            val buffer = ByteArray(64 * 1024)
-            var done = startOffset
-            if (startOffset > 0L) progress(done, total)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                output.write(buffer, 0, n)
-                done += n
-                progress(done, total)
+        var oversized = false
+        try {
+            FileOutputStream(to, append).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var done = startOffset
+                if (startOffset > 0L) progress(done, total)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (n > maxBytes - done) {
+                        oversized = true
+                        throw IOException("The download is too large (limit $maxBytes bytes)")
+                    }
+                    output.write(buffer, 0, n)
+                    done += n
+                    progress(done, total)
+                }
+                if (total >= 0 && done != total) throw IOException("The download stopped early")
             }
-            if (total >= 0 && done != total) throw IOException("The download stopped early")
+        } finally {
+            if (oversized) to.delete()
         }
     }
 
@@ -122,6 +152,8 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
 
     internal companion object {
         const val MAX_HOPS = 5
+        /** Hard cap on installer downloads (500 MiB), matching Karya Code's `MAX_INSTALLER_BYTES`. */
+        const val MAX_INSTALLER_BYTES = 500L shl 20
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
         private val CONTENT_RANGE = Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""", RegexOption.IGNORE_CASE)
 
@@ -137,4 +169,6 @@ public class HttpsUpdates internal constructor(private val connect: (URI) -> Htt
             return ContentRange(start, end, total)
         }
     }
+
+    internal fun maxInstallerBytes(): Long = MAX_INSTALLER_BYTES
 }

@@ -7,6 +7,7 @@ import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 class HttpsUpdatesTest {
     private class Answer(val code: Int, val body: String = "", val headers: Map<String, String> = emptyMap())
@@ -65,5 +66,57 @@ class HttpsUpdatesTest {
         assertEquals(null, HttpsUpdates.parseContentRange("bytes 10-5/100"))
         assertEquals(null, HttpsUpdates.parseContentRange("bytes 0-100/100"))
         assertEquals(null, HttpsUpdates.parseContentRange("bytes */100"))
+    }
+
+    @Test fun aDownloadExceedingMaxSizeIsRefusedByContentLengthAndByStreamingCap() {
+        val overHeader = (client(emptyMap()).maxInstallerBytes() + 1L).toString()
+        val to = File.createTempFile("ks-update-limit", ".dmg").apply { delete() }
+        assertFailsWith<IOException> {
+            client(mapOf("https://a.test/big" to Answer(200, "small", mapOf("Content-Length" to overHeader)))).download("https://a.test/big", to) { _, _ -> }
+        }
+        assertFalse(to.exists(), "oversized Content-Length must fail before writing")
+
+        // Streaming cap: no Content-Length, body exceeds maxBytes (8).
+        val streamFile = File.createTempFile("ks-update-stream", ".dmg").apply { delete() }
+        assertFailsWith<IOException> {
+            client(mapOf("https://a.test/stream" to Answer(200, "123456789"))).download("https://a.test/stream", streamFile, maxBytes = 8L) { _, _ -> }
+        }
+        assertFalse(streamFile.exists(), "partial oversized file must be deleted")
+
+        // Resumed 206 download exceeding maxBytes by Content-Range total deletes partial file.
+        val resumeHeaderFile = File.createTempFile("ks-update-resume-hdr", ".dmg").apply { writeText("1234") }
+        assertFailsWith<IOException> {
+            client(
+                mapOf(
+                    "https://a.test/resume-hdr" to Answer(
+                        206,
+                        "56789",
+                        mapOf("Content-Range" to "bytes 4-8/9", "Content-Length" to "5"),
+                    ),
+                ),
+            ).download("https://a.test/resume-hdr", resumeHeaderFile, maxBytes = 8L) { _, _ -> }
+        }
+        assertFalse(resumeHeaderFile.exists(), "oversized resumed Content-Range must delete partial file")
+
+        // Resumed 206 download whose streamed bytes exceed maxBytes deletes partial file.
+        val resumeStreamFile = File.createTempFile("ks-update-resume-stream", ".dmg").apply { writeText("1234") }
+        assertFailsWith<IOException> {
+            client(
+                mapOf(
+                    "https://a.test/resume-stream" to Answer(
+                        206,
+                        "56789",
+                        mapOf("Content-Range" to "bytes 4-7/8"),
+                    ),
+                ),
+            ).download("https://a.test/resume-stream", resumeStreamFile, maxBytes = 8L) { _, _ -> }
+        }
+        assertFalse(resumeStreamFile.exists(), "oversized resumed stream must delete partial file")
+
+        // Exact limit succeeds.
+        val exactFile = File.createTempFile("ks-update-exact", ".dmg").apply { delete() }
+        client(mapOf("https://a.test/exact" to Answer(200, "12345678"))).download("https://a.test/exact", exactFile, maxBytes = 8L) { _, _ -> }
+        assertEquals("12345678", exactFile.readText())
+        exactFile.delete()
     }
 }
