@@ -10,11 +10,44 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SCHEMA_VERSION = 1;
 const MAX_UNTRACKED_COPY_BYTES = 1024 * 1024; // 1 MiB per untracked file
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function assertSafeId(id) {
+  if (typeof id !== "string" || !SAFE_ID.test(id) || id.includes("..") || id.includes("/") || id.includes("\\")) {
+    throw new Error(`invalid checkpoint id: ${JSON.stringify(id)}`);
+  }
+  return id;
+}
+
+function resolveContained(baseDir, candidate, label, { allowSame = false } = {}) {
+  if (typeof candidate !== "string" || candidate.length === 0 || candidate.includes("\0")) {
+    throw new Error(`invalid ${label}: ${JSON.stringify(candidate)}`);
+  }
+  const absBase = resolve(baseDir);
+  const absTarget = resolve(absBase, candidate);
+  const rel = relative(absBase, absTarget);
+  const escaped = rel.startsWith("..") || isAbsolute(rel) || (!allowSame && rel === "");
+  if (escaped) {
+    throw new Error(`${label} escapes allowed directory: ${candidate}`);
+  }
+  return absTarget;
+}
+
+function assertSafeRelativeEntry(rel, label) {
+  if (typeof rel !== "string" || rel.length === 0 || rel.includes("\0") || isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
+    throw new Error(`invalid relative ${label}: ${JSON.stringify(rel)}`);
+  }
+  const normalized = rel.replaceAll("\\", "/");
+  if (normalized.split("/").some((part) => part === "..")) {
+    throw new Error(`${label} must not contain parent traversal: ${rel}`);
+  }
+  return normalized;
+}
 
 function sha256(buf) {
   return createHash("sha256").update(buf).digest("hex");
@@ -57,14 +90,18 @@ function collectSeedMeta(root, seedPaths) {
     });
   };
   for (const seed of seedPaths) {
-    const abs = resolve(root, seed);
+    const abs = resolveContained(absRootOrFallback(root), seed, "seed", { allowSame: true });
     if (!existsSync(abs)) {
-      entries.push({ path: relative(root, abs).replaceAll("\\", "/"), missing: true });
+      entries.push({ path: relative(absRootOrFallback(root), abs).replaceAll("\\", "/"), missing: true });
       continue;
     }
     walk(abs);
   }
   return entries;
+}
+
+function absRootOrFallback(root) {
+  return resolve(root);
 }
 
 function writeTracked(dir, relPath, content, manifestFiles) {
@@ -84,8 +121,8 @@ export function saveCheckpoint({
 } = {}) {
   const absRoot = resolve(root);
   const absStore = resolve(store);
-  const id = makeId(label);
-  const snapDir = join(absStore, id);
+  const id = assertSafeId(makeId(label));
+  const snapDir = resolveContained(absStore, id, "checkpoint id");
   mkdirSync(snapDir, { recursive: true });
 
   const files = {};
@@ -101,13 +138,14 @@ export function saveCheckpoint({
       .filter(Boolean);
     const copiedUntracked = [];
     for (const rel of untracked) {
-      const full = join(absRoot, rel);
+      const safeRel = assertSafeRelativeEntry(rel, "untracked");
+      const full = resolveContained(absRoot, safeRel, "untracked");
       if (!existsSync(full)) continue;
       const st = statSync(full);
       if (st.isFile() && st.size <= MAX_UNTRACKED_COPY_BYTES) {
-        const destRel = join("untracked", rel).replaceAll("\\", "/");
+        const destRel = join("untracked", safeRel).replaceAll("\\", "/");
         writeTracked(snapDir, destRel, readFileSync(full), files);
-        copiedUntracked.push(rel.replaceAll("\\", "/"));
+        copiedUntracked.push(safeRel);
       }
     }
     writeTracked(
@@ -121,7 +159,7 @@ export function saveCheckpoint({
   }
 
   let hasBoard = false;
-  const absBoard = resolve(absRoot, boardPath);
+  const absBoard = resolveContained(absRoot, boardPath, "boardPath");
   if (existsSync(absBoard)) {
     hasBoard = true;
     writeTracked(snapDir, "status-board.json", readFileSync(absBoard), files);
@@ -159,13 +197,22 @@ export function listCheckpoints(store) {
 }
 
 export function verifyCheckpoint(id, store) {
-  const snapDir = join(resolve(store), id);
+  assertSafeId(id);
+  const absStore = resolve(store);
+  const snapDir = resolveContained(absStore, id, "checkpoint id");
   const mPath = join(snapDir, "manifest.json");
   if (!existsSync(mPath)) throw new Error(`checkpoint "${id}" not found in ${store}`);
   const manifest = JSON.parse(readFileSync(mPath, "utf8"));
   const problems = [];
   for (const [rel, meta] of Object.entries(manifest.files ?? {})) {
-    const full = join(snapDir, rel);
+    let full;
+    try {
+      const safeRel = assertSafeRelativeEntry(rel, "manifest file");
+      full = resolveContained(snapDir, safeRel, "manifest file");
+    } catch (e) {
+      problems.push(e.message);
+      continue;
+    }
     if (!existsSync(full)) {
       problems.push(`missing file: ${rel}`);
       continue;
@@ -188,6 +235,7 @@ export function restoreCheckpoint(
     applyGit = false,
   } = {},
 ) {
+  assertSafeId(id);
   const absRoot = resolve(root);
   const check = verifyCheckpoint(id, store);
   if (!check.ok) {
@@ -197,7 +245,7 @@ export function restoreCheckpoint(
   const { manifest, snapDir } = check;
 
   if (manifest.hasBoard) {
-    const dest = resolve(absRoot, boardPath);
+    const dest = resolveContained(absRoot, boardPath, "boardPath");
     actions.push(`restore status-board -> ${dest}`);
     if (!dryRun) {
       mkdirSync(dirname(dest), { recursive: true });
@@ -218,11 +266,13 @@ export function restoreCheckpoint(
       if (!dryRun) git(absRoot, ["apply", "--index", "--whitespace=nowarn", join(snapDir, "staged.patch")]);
     }
     for (const rel of state.copiedUntracked ?? []) {
-      actions.push(`restore untracked ${rel}`);
+      const safeRel = assertSafeRelativeEntry(rel, "untracked");
+      const src = resolveContained(join(snapDir, "untracked"), safeRel, "untracked source");
+      const dest = resolveContained(absRoot, safeRel, "untracked destination");
+      actions.push(`restore untracked ${safeRel}`);
       if (!dryRun) {
-        const dest = join(absRoot, rel);
         mkdirSync(dirname(dest), { recursive: true });
-        copyFileSync(join(snapDir, "untracked", rel), dest);
+        copyFileSync(src, dest);
       }
     }
   }
@@ -230,17 +280,18 @@ export function restoreCheckpoint(
   const seedMeta = JSON.parse(readFileSync(join(snapDir, "seed-meta.json"), "utf8"));
   const seedDiffs = [];
   for (const entry of seedMeta.entries ?? []) {
-    const full = join(absRoot, entry.path);
+    const safePath = assertSafeRelativeEntry(entry.path, "seed");
+    const full = resolveContained(absRoot, safePath, "seed");
     if (entry.missing) {
-      if (existsSync(full)) seedDiffs.push(`unexpected seed file present: ${entry.path}`);
+      if (existsSync(full)) seedDiffs.push(`unexpected seed file present: ${safePath}`);
       continue;
     }
     if (!existsSync(full)) {
-      seedDiffs.push(`missing seed file: ${entry.path}`);
+      seedDiffs.push(`missing seed file: ${safePath}`);
       continue;
     }
     const actual = sha256(readFileSync(full));
-    if (actual !== entry.sha256) seedDiffs.push(`seed hash drift: ${entry.path}`);
+    if (actual !== entry.sha256) seedDiffs.push(`seed hash drift: ${safePath}`);
   }
 
   return { id, dryRun, actions, seedDiffs, manifest };

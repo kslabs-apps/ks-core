@@ -57,3 +57,39 @@ test("saveCheckpoint, listCheckpoints, verifyCheckpoint, and restoreCheckpoint r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("checkpoint rejects path traversal in id, manifest entries, seed, and boardPath", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ks-ckpt-sec-"));
+  const store = join(dir, ".ks-checkpoints");
+  const outside = join(dir, "..", "escape-check.json");
+  try {
+    initTempRepo(dir);
+    writeFileSync(join(dir, "status-board.json"), JSON.stringify({ phase: "ok" }) + "\n");
+
+    // Bad id values rejected by verify and restore.
+    for (const badId of ["../escape", "a/b", "a\\b", "..", "id\nctrl", ""]) {
+      assert.throws(() => verifyCheckpoint(badId, store), `verify id ${JSON.stringify(badId)}`);
+      assert.throws(() => restoreCheckpoint(badId, { root: dir, store }), `restore id ${JSON.stringify(badId)}`);
+    }
+
+    // Escaping seed / boardPath rejected by save.
+    assert.throws(() => saveCheckpoint({ root: dir, store, seedPaths: ["../outside.db"] }));
+    assert.throws(() => saveCheckpoint({ root: dir, store, boardPath: outside }));
+
+    const saved = saveCheckpoint({ root: dir, store, label: "safe" });
+    // Escaping boardPath rejected by restore.
+    assert.throws(() => restoreCheckpoint(saved.id, { root: dir, store, boardPath: "../escape.json" }));
+
+    // Tampered manifest rel entry rejected by verify and restore.
+    const manifestPath = join(store, saved.id, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    manifest.files["../../outside.txt"] = { bytes: 0, sha256: "deadbeef" };
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    const check = verifyCheckpoint(saved.id, store);
+    assert.equal(check.ok, false);
+    assert.ok(check.problems.some((p) => p.includes("parent traversal")));
+    assert.throws(() => restoreCheckpoint(saved.id, { root: dir, store }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
