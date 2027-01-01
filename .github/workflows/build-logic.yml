@@ -1,0 +1,52 @@
+name: Build logic
+
+# Tests kotlin/build-logic (com.ks.utility.compose convention plugin).
+on:
+  push:
+    branches: [main]
+    paths: ["kotlin/build-logic/**", ".github/workflows/build-logic.yml"]
+  pull_request:
+    paths: ["kotlin/build-logic/**", ".github/workflows/build-logic.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-logic-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/build-logic
+
+jobs:
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: build-logic.yml
+
+  test:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
+    name: Convention plugin tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
+      - name: Check convention plugin
+        run: ../playback-engine/gradlew -p . check

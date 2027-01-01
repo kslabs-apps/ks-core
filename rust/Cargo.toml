@@ -28,6 +28,9 @@ media = []
 # path forms. Standard library only: the feature adds no dependency. Never in a production build:
 # an app turns it on only from its own DEV feature (`ks-selftest = ["ks-utility/ks-selftest"]`).
 ks-selftest = []
+# Convenience feature bundles (Spec 90) so desktop apps enable the standard KS feature set in one line.
+preset-desktop-gpui = ["app-update", "http", "signed-update", "curl-transport"]
+preset-tauri = ["app-update", "http", "signed-update", "curl-transport"]
 
 [[test]]
 name = "app_update_platforms"
