@@ -1,0 +1,2 @@
+# Frozen samples: the same bytes on every system, also on a Windows checkout.
+src/test/resources/samples/** -text

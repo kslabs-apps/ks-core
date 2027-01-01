@@ -1,0 +1,68 @@
+name: Encryption parts
+
+# Builds and tests kotlin/utility-crypto (specs/encryption-standard.md): pure Kotlin/JVM with no native
+# code, on Linux and Windows. The tests open the frozen samples of every stored format; when one fails,
+# data on somebody's computer would no longer open. On Windows one test also uses the real DPAPI, which
+# keeps nothing. No macOS job: the real Keychain is tried by hand (KS_REAL_SECRET_STORE=1).
+on:
+  push:
+    branches: [main]
+    paths: ["kotlin/utility-crypto/**", ".github/workflows/utility-crypto.yml"]
+  pull_request:
+    paths: ["kotlin/utility-crypto/**", ".github/workflows/utility-crypto.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: utility-crypto-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: kotlin/utility-crypto
+
+jobs:
+  # Only on a push: true when the pull request's run passed on this tree. Any other answer, or none, and the jobs run.
+  passed:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tree-passed.yml
+    with:
+      workflow: utility-crypto.yml
+
+  test:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.passed != 'true' }}
+    name: ${{ matrix.name }}, API and unit tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (x64)
+            os: ubuntu-24.04
+          - name: Windows (x64)
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # job.status: setup-gradle's post step evaluates this again, so a failed job saves
+          # no Gradle home (KU-070).
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || job.status != 'success' }}
+      - name: Public API unchanged, frozen samples, unit tests and JAR
+        env:
+          KS_REAL_SECRET_STORE: ${{ runner.os == 'Windows' && '1' || '' }}
+        run: ./gradlew checkKotlinAbi test assemble

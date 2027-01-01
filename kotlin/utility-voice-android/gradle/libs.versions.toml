@@ -1,0 +1,18 @@
+# Versions for ks-utility:utility-voice-android. Kept in step with utility-applock-android.
+[versions]
+agp = "9.5.2"
+kotlin = "2.4.21"
+androidCompileSdk = "37"
+androidMinSdk = "26"
+coroutines = "1.11.0"
+
+[libraries]
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+
+# Tests only.
+kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

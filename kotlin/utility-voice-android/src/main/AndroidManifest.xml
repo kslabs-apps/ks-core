@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Offline-only on-device voice module (Spec 94 §§4-5).
+        Intentionally declares NO android.permission.INTERNET and NO ACCESS_NETWORK_STATE.
+        RECORD_AUDIO is requested strictly on-demand when the user taps the microphone action.
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+</manifest>
