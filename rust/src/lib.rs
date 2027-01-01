@@ -2,6 +2,7 @@
 //!
 //! Standard library only; no `unsafe` but in `sha256/chip.rs` (the chip's SHA-256 commands). Each module is self-contained:
 //! - [`http_date`]: HTTP-date and `Retry-After` parsing (RFC 9110).
+//! - [`journal`]: privacy-first local issue ledger (`fault-journal.jsonl` and `user-notes.jsonl`, D113/D114, Spec 96).
 //! - [`backoff`]: exponential backoff with full jitter, and its jitter-only random source.
 //! - [`content_range`]: `Content-Range` parsing (RFC 9110).
 //! - [`content_disposition`]: the file name in `Content-Disposition` (RFC 6266/8187), and
@@ -34,6 +35,7 @@ pub mod content_range;
 pub mod file_name;
 #[cfg(feature = "http")]
 pub mod http_date;
+pub mod journal;
 pub mod lang;
 #[cfg(feature = "media")]
 pub mod media;
