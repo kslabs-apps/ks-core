@@ -4,6 +4,11 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.44.3] - 2027-01-02
+
+### Fixed
+- **Spec 105 — Read-only ledger loads & bounded `user-notes.jsonl.corrupt` sidecar (`utility-journal`, `ks_utility::journal`):** kept `load*` strictly read-only (zero disk writes on load), dropped `fault-journal.jsonl.corrupt` to enforce D113 zero-free-text & 5 MiB cap, and moved symlink-checked, `MAX_BYTES` (5 MiB)-capped `user-notes.jsonl.corrupt` preservation exclusively into `saveUserNotes` / `UserNotesJournal::save` immediately before atomic replace.
+
 ## [0.44.2] - 2027-01-02
 
 ### Fixed
