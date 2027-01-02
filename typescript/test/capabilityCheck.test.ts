@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
 import { appCapabilityProblems, CAPABILITIES, catalogueAliases, MODULE_POLICY, targetOf, utilityCapabilityProblems } from "../tools/capability-check.mjs";
 // @ts-ignore: a plain JavaScript module
-import { suiteCheck, PLATFORM_FOLDERS } from "../tools/suite-check.mjs";
+import { suiteCheck, PLATFORM_FOLDERS, PUBLIC_MODULES } from "../tools/suite-check.mjs";
 import { execFileSync } from "node:child_process";
 
 const langTool = join(dirname(fileURLToPath(import.meta.url)), "../tools/lang.mjs");
@@ -80,6 +80,9 @@ test("an app: a catalogue alias, a direct coordinate and the target are read", (
   assert.equal(targetOf("shared/client/build.gradle.kts"), "shared");
   assert.equal(targetOf("build.gradle.kts"), "root");
   assert.ok(MODULE_POLICY["file-engine"]);
+  assert.deepEqual(MODULE_POLICY["utility-journal"], { ks: ["utility-json"], pure: true });
+  assert.ok(PUBLIC_MODULES.has("utility-journal"));
+  assert.deepEqual(app({ "app/build.gradle.kts": 'dependencies { implementation("com.ks:utility-journal") }' }), []);
 });
 
 // issue: KU-052

@@ -4,6 +4,11 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.44.1] - 2027-01-02
+
+### Fixed
+- **Module registration (`utility-journal`):** registered `utility-journal` in `suite-check.mjs` `PUBLIC_MODULES`, `capability-check.mjs` `MODULE_POLICY` (`{ ks: ["utility-json"], pure: true }`), and `ciChanges.test.ts` expectations so apps pinning `utility-journal` pass `ks-suite-check`.
+
 ## [0.44.0] - 2027-01-02
 
 ### Added
