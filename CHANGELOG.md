@@ -4,6 +4,11 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.44.2] - 2027-01-02
+
+### Fixed
+- **Spec 103 A6 — Atomic ledger writes & corrupt line preservation (`utility-journal`):** `LedgerStore.writeAtomic` now writes via `FileChannel` with a full-write loop and `force(true)` before moving, falls back from `ATOMIC_MOVE` only on `AtomicMoveNotSupportedException`, always deletes temp files in `finally`, and propagates `IOException` on write failure. `loadFaultJournal` and `loadUserNotes` now preserve non-empty malformed lines in symlink-checked append-only `*.corrupt` sidecars before returning valid entries.
+
 ## [0.44.1] - 2027-01-02
 
 ### Fixed
