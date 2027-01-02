@@ -4,6 +4,20 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.44.5] - 2027-01-02
+
+### Fixed
+- **Byte-wise UTF-8 journal reading & `.corrupt` dedup (`utility-journal`, `ks_utility::journal`, `KU-090`/`KU-091`):** switched line splitting to byte-wise scanning with strict UTF-8 line decoding, preserving raw invalid-UTF-8 lines verbatim in `user-notes.jsonl.corrupt` on save while keeping `load*` read-only and `fault-journal.jsonl` free of `.corrupt` (`D113`). Deduplicated corrupt sidecar lines on retry and surfaced `SaveNotesResult` plus a warning log when the 5 MiB cap is reached (additive `utility-journal.api` update).
+- **Exact-SHA green CI reuse on prod Android/TV tags (`.github/workflows/kotlin-app-release.yml`, `KU-092`):** reused exact-`$GITHUB_SHA` green CI on PROD Android/TV tags (`D1`) while keeping the docs-only fallback DEV-only and cache-disabled untouched (`D45`).
+- **Upfront Keychain check via `security -i` stdin (`typescript/tools/mac-keychain.mjs`, `release-build.mjs`, `KU-093`):** moved macOS Keychain verification upfront using hidden TTY input piped via `security -i` stdin (zero `-p` argv), immediate re-lock, ephemeral zeroed `Buffer` passed via stdin pipe to the worker, and a detached `Glass.aiff` + System Events alert (skipped under `NODE_TEST_CONTEXT`) (`D2`).
+- **`suite-check.mjs` test marker discovery (`typescript/tools/suite-check.mjs`, `KU-094`):** extended `TEST_FILE` regex to recognize `.test.mjs` and `tests?.rs` (`D3`).
+- **Guarded Skia chip strip, ad-hoc re-seal/verify & `whenReady` native-access (`kotlin/desktop/mac-runtime.gradle.kts`, `KU-095`/`KU-096`):** ported guarded `stripOtherChipSkia` failing the build if any wrong-arch `libskiko-macos-*.dylib` remains, wired `create${type}Distributable finalizedBy(strip)` and `mustRunAfter(strip)` on `create${type}Distributable*`, `*PackagedNatives*`, and `*SelfTestCheck*`, checked `codesign -dv` so non-ad-hoc cert signatures are never overwritten while re-signing ad-hoc/unsigned bundles and verifying `codesign --verify --deep --strict`, and added deduplicated `--enable-native-access=ALL-UNNAMED` inside `gradle.taskGraph.whenReady` so Compose Desktop 1.12.2 `afterEvaluate` overwrites do not drop it (`S1`/`R2`).
+
+## [0.44.4] - 2027-01-02
+
+### Fixed
+- **OS origin-mark propagation across all archive extraction backends (`archive-engine`, `KU-089` / `B8`, #80):** added `OriginMarkPropagator` and wired `ArchiveEngine`, `ExtractionSession`, `SecurityGuards`, `SevenZBackend`, `SingleFileBackend`, `TarBackend`, `RarBackend`, and `ZipReader` to propagate OS origin marks across all extraction backends.
+
 ## [0.44.3] - 2027-01-02
 
 ### Fixed
