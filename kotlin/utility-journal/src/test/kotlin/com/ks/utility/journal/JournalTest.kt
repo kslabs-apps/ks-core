@@ -1,8 +1,10 @@
 package com.ks.utility.journal
 
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -188,6 +190,85 @@ class JournalTest {
             val loadedNotes = LedgerStore.loadUserNotes(dir)
             assertEquals(1, loadedNotes.openNotes().size)
             assertEquals("n-1", loadedNotes.openNotes()[0].id)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ledgerStore_midWriteFailureLeavesExistingFileIntactAndThrows() {
+        val dir = Files.createTempDirectory("utility-journal-atomic-fail-")
+        try {
+            val target = dir.resolve(LedgerConstants.USER_NOTES_FILE)
+            val original = """{"id":"n-orig","ts":$now,"kind":"bug","status":"open","app":"karya-code","version":"1.0","platform":"macos","screen_id":"home","text":"Keep me"}""" + "\n"
+            LedgerStore.writeAtomic(dir, LedgerConstants.USER_NOTES_FILE, original)
+
+            assertFailsWith<IOException> {
+                LedgerStore.writeAtomic(dir, LedgerConstants.USER_NOTES_FILE, "partial-new-content") { tmp, _ ->
+                    Files.writeString(tmp, "partial")
+                    throw IOException("simulated disk full mid-write")
+                }
+            }
+
+            assertEquals(original, Files.readString(target, Charsets.UTF_8))
+            val leftoverTmps = Files.list(dir).use { stream ->
+                stream.filter { it.fileName.toString().endsWith(".tmp") }.toList()
+            }
+            assertTrue(leftoverTmps.isEmpty(), "Expected temp files to be cleaned up, found: $leftoverTmps")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ledgerStore_preservesMalformedLinesInCorruptSidecarsAcrossLoadAndSave() {
+        val dir = Files.createTempDirectory("utility-journal-corrupt-")
+        try {
+            val validFaultLine = """{"ts":$now,"code":"DB_LOCK_RETRY","count":2}"""
+            val corruptFaultLine = """{"ts":$now,"code":"UNKNOWN_EVENT","count":1}"""
+            Files.writeString(
+                dir.resolve(LedgerConstants.FAULT_JOURNAL_FILE),
+                "$validFaultLine\n\n$corruptFaultLine\nnot-json-fault\n",
+                Charsets.UTF_8,
+            )
+
+            val loadedFault = LedgerStore.loadFaultJournal(dir, now)
+            assertEquals(listOf(FaultEntry(now, EventCode.DbLockRetry, 2, null)), loadedFault.entries)
+            LedgerStore.saveFaultJournal(dir, loadedFault)
+
+            val faultSidecar = dir.resolve("${LedgerConstants.FAULT_JOURNAL_FILE}.corrupt")
+            assertTrue(Files.isRegularFile(faultSidecar))
+            assertEquals(
+                listOf(corruptFaultLine, "not-json-fault"),
+                Files.readAllLines(faultSidecar, Charsets.UTF_8),
+            )
+            assertEquals(
+                listOf(validFaultLine),
+                Files.readAllLines(dir.resolve(LedgerConstants.FAULT_JOURNAL_FILE), Charsets.UTF_8),
+            )
+
+            val validNoteLine = """{"id":"n-ok","ts":$now,"kind":"idea","status":"open","app":"dhan-khata","version":"2.5.0","platform":"android","screen_id":"home","text":"Valid note"}"""
+            val corruptNoteLine = """{"id":"n-bad","ts":$now,"kind":"unknown","status":"open","app":"a","version":"1","platform":"p","screen_id":"s","text":"x"}"""
+            Files.writeString(
+                dir.resolve(LedgerConstants.USER_NOTES_FILE),
+                "$validNoteLine\nnot-json-note\n$corruptNoteLine\n",
+                Charsets.UTF_8,
+            )
+
+            val loadedNotes = LedgerStore.loadUserNotes(dir)
+            assertEquals(listOf("n-ok"), loadedNotes.notes.map { it.id })
+            LedgerStore.saveUserNotes(dir, loadedNotes)
+
+            val noteSidecar = dir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+            assertTrue(Files.isRegularFile(noteSidecar))
+            assertEquals(
+                listOf("not-json-note", corruptNoteLine),
+                Files.readAllLines(noteSidecar, Charsets.UTF_8),
+            )
+            assertEquals(
+                listOf(validNoteLine),
+                Files.readAllLines(dir.resolve(LedgerConstants.USER_NOTES_FILE), Charsets.UTF_8),
+            )
         } finally {
             dir.toFile().deleteRecursively()
         }

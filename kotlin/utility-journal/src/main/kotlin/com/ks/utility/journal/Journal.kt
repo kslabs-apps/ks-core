@@ -2,9 +2,13 @@ package com.ks.utility.journal
 
 import com.ks.utility.json.Json
 import com.ks.utility.json.KsUtilityInternal
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 
 /**
  * Shared constants for the Spec 96 §2 / D113 / D114 local zero-network ledger.
@@ -188,31 +192,46 @@ class FaultJournal(
             raw: String,
             nowSecs: Long,
             journalEnabled: Boolean = true,
-        ): FaultJournal {
+        ): FaultJournal = decodeWithRejected(raw, nowSecs, journalEnabled).first
+
+        @OptIn(KsUtilityInternal::class)
+        internal fun decodeWithRejected(
+            raw: String,
+            nowSecs: Long,
+            journalEnabled: Boolean = true,
+        ): Pair<FaultJournal, List<String>> {
             val parsed = ArrayList<FaultEntry>()
+            val rejected = ArrayList<String>()
             for (line in raw.lineSequence()) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) continue
-                val obj = Json.parse(trimmed) as? Map<*, *> ?: continue
-                if (!obj.keys.all { it is String && it in allowedKeys }) continue
-
-                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull() ?: continue
-                val codeRaw = obj["code"] as? String ?: continue
-                val code = EventCode.parse(codeRaw) ?: continue
-                val countNum = obj["count"] as? Json.JsonNumber ?: continue
-                val count = countNum.text.toIntOrNull()?.takeIf { it >= 1 } ?: continue
-
-                val bucket = when (val b = obj["bucket"]) {
-                    null, Unit -> null
-                    is String -> DurationBucket.parse(b) ?: continue
-                    else -> continue
+                val obj = Json.parse(trimmed) as? Map<*, *>
+                if (obj == null || !obj.keys.all { it is String && it in allowedKeys }) {
+                    rejected.add(trimmed)
+                    continue
                 }
+
+                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull()
+                val code = (obj["code"] as? String)?.let(EventCode::parse)
+                val count = (obj["count"] as? Json.JsonNumber)?.text?.toIntOrNull()?.takeIf { it >= 1 }
+                val bucketRaw = obj["bucket"]
+                val bucketValid = when (bucketRaw) {
+                    null, Unit -> true
+                    is String -> DurationBucket.parse(bucketRaw) != null
+                    else -> false
+                }
+                if (ts == null || code == null || count == null || !bucketValid) {
+                    rejected.add(trimmed)
+                    continue
+                }
+                val bucket = if (bucketRaw is String) DurationBucket.parse(bucketRaw) else null
 
                 parsed.add(FaultEntry(ts, code, count, bucket))
             }
-            return FaultJournal(journalEnabled = journalEnabled, entries = parsed).also {
+            val journal = FaultJournal(journalEnabled = journalEnabled, entries = parsed).also {
                 it.prune(nowSecs)
             }
+            return journal to rejected
         }
     }
 }
@@ -374,27 +393,52 @@ class UserNotesLedger(
 
     companion object {
         @OptIn(KsUtilityInternal::class)
-        fun decode(raw: String): UserNotesLedger {
+        fun decode(raw: String): UserNotesLedger = decodeWithRejected(raw).first
+
+        @OptIn(KsUtilityInternal::class)
+        internal fun decodeWithRejected(raw: String): Pair<UserNotesLedger, List<String>> {
             val parsed = ArrayList<UserNote>()
+            val rejected = ArrayList<String>()
             for (line in raw.lineSequence()) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) continue
-                val obj = Json.parse(trimmed) as? Map<*, *> ?: continue
-
-                val id = (obj["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull() ?: continue
-                val kind = (obj["kind"] as? String)?.let(NoteKind::parse) ?: continue
-                val status = (obj["status"] as? String)?.let(NoteStatus::parse) ?: continue
-                val app = obj["app"] as? String ?: continue
-                val version = obj["version"] as? String ?: continue
-                val platform = obj["platform"] as? String ?: continue
-                val screenId = obj["screen_id"] as? String ?: continue
-                val text = (obj["text"] as? String)?.let(::sanitizeNoteText)?.takeIf { it.isNotEmpty() } ?: continue
-                val harvestedAt = when (val h = obj["harvested_at"]) {
-                    null, Unit -> null
-                    is Json.JsonNumber -> h.text.toLongOrNull() ?: continue
-                    else -> continue
+                val obj = Json.parse(trimmed) as? Map<*, *>
+                if (obj == null) {
+                    rejected.add(trimmed)
+                    continue
                 }
+
+                val id = (obj["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull()
+                val kind = (obj["kind"] as? String)?.let(NoteKind::parse)
+                val status = (obj["status"] as? String)?.let(NoteStatus::parse)
+                val app = obj["app"] as? String
+                val version = obj["version"] as? String
+                val platform = obj["platform"] as? String
+                val screenId = obj["screen_id"] as? String
+                val text = (obj["text"] as? String)?.let(::sanitizeNoteText)?.takeIf { it.isNotEmpty() }
+                val harvestedRaw = obj["harvested_at"]
+                val harvestedValid = when (harvestedRaw) {
+                    null, Unit -> true
+                    is Json.JsonNumber -> harvestedRaw.text.toLongOrNull() != null
+                    else -> false
+                }
+                if (
+                    id == null ||
+                    ts == null ||
+                    kind == null ||
+                    status == null ||
+                    app == null ||
+                    version == null ||
+                    platform == null ||
+                    screenId == null ||
+                    text == null ||
+                    !harvestedValid
+                ) {
+                    rejected.add(trimmed)
+                    continue
+                }
+                val harvestedAt = (harvestedRaw as? Json.JsonNumber)?.text?.toLongOrNull()
 
                 parsed.add(
                     UserNote(
@@ -411,7 +455,7 @@ class UserNotesLedger(
                     )
                 )
             }
-            return UserNotesLedger(parsed)
+            return UserNotesLedger(parsed) to rejected
         }
     }
 }
@@ -430,7 +474,15 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return FaultJournal(journalEnabled = journalEnabled)
         }
-        return FaultJournal.decode(Files.readString(file, Charsets.UTF_8), nowSecs, journalEnabled)
+        val (journal, rejected) = FaultJournal.decodeWithRejected(
+            Files.readString(file, Charsets.UTF_8),
+            nowSecs,
+            journalEnabled,
+        )
+        if (rejected.isNotEmpty()) {
+            appendCorruptSidecar(ledgerDir, LedgerConstants.FAULT_JOURNAL_FILE, rejected)
+        }
+        return journal
     }
 
     fun saveFaultJournal(ledgerDir: Path, journal: FaultJournal) {
@@ -442,26 +494,55 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return UserNotesLedger()
         }
-        return UserNotesLedger.decode(Files.readString(file, Charsets.UTF_8))
+        val (ledger, rejected) = UserNotesLedger.decodeWithRejected(
+            Files.readString(file, Charsets.UTF_8),
+        )
+        if (rejected.isNotEmpty()) {
+            appendCorruptSidecar(ledgerDir, LedgerConstants.USER_NOTES_FILE, rejected)
+        }
+        return ledger
     }
 
     fun saveUserNotes(ledgerDir: Path, ledger: UserNotesLedger) {
         writeAtomic(ledgerDir, LedgerConstants.USER_NOTES_FILE, ledger.encode())
     }
 
-    private fun writeAtomic(ledgerDir: Path, fileName: String, content: String) {
+    private fun appendCorruptSidecar(ledgerDir: Path, fileName: String, lines: List<String>) {
+        require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
+        val sidecar = ledgerDir.resolve("$fileName.corrupt")
+        require(!Files.isSymbolicLink(sidecar)) { "$fileName.corrupt must not be a symlink" }
+        val bytes = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+        Files.write(sidecar, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+    }
+
+    internal fun writeAtomic(
+        ledgerDir: Path,
+        fileName: String,
+        content: String,
+        writer: (Path, ByteArray) -> Unit = ::writeFullyAndForce,
+    ) {
         require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
         Files.createDirectories(ledgerDir)
         val target = ledgerDir.resolve(fileName)
         require(!Files.isSymbolicLink(target)) { "$fileName must not be a symlink" }
         val tmp = Files.createTempFile(ledgerDir, "$fileName.", ".tmp")
         try {
-            Files.writeString(tmp, content, Charsets.UTF_8)
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: Exception) {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            writer(tmp, content.toByteArray(Charsets.UTF_8))
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
         } finally {
             Files.deleteIfExists(tmp)
+        }
+    }
+
+    private fun writeFullyAndForce(tmp: Path, bytes: ByteArray) {
+        FileChannel.open(tmp, StandardOpenOption.WRITE).use { channel ->
+            val buf = ByteBuffer.wrap(bytes)
+            while (buf.hasRemaining()) channel.write(buf)
+            channel.force(true)
         }
     }
 }
