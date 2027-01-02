@@ -4,6 +4,28 @@ All notable changes to KS Utility. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.44.0] - 2027-01-02
+
+### Added
+- **Spec 96 local issue ledger — Rust (`ks_utility::journal`, #74):** added append-only local issue journal (`D113`/`D114`) under `ks_utility::journal` with structured event/ledger support.
+- **Spec 96 local issue ledger — pure-Kotlin (`kotlin/utility-journal`, #75):** added pure-Kotlin `utility-journal` module implementing Spec 96 §2.
+
+## [0.43.0] - 2027-01-01
+
+### Added
+- **Voice modules (`utility-voice`, `utility-voice-android`, #73):** added bilingual voice module and offline `utility-voice-android` module.
+- **Crypto module (`utility-crypto`, #73):** ported `utility-crypto` into `ks-core`.
+- **Presets & shared CLI tools (#73):** added Cargo/Gradle presets and shared CLI tools.
+- **Pre-tag gate (`typescript/tools/ready-to-tag`, #69):** added `ready-to-tag` pre-tag gate with Cargo workspace inheritance, hybrid `release.yml` detection, optional 403/platform-only 404 handling, ad-hoc Apple fallback, and Temurin 25 (arm64) `KS_TEMURIN_25_HOME` macOS CI setup.
+
+### Fixed
+- **Open generation/deadline race (`playback-engine`, #72):** paired open generation and deadline in `PendingOpen` in `VlcPlayerEngine`.
+- **Update download size limit (`app-update-ui`, #71):** enforced 500 MiB download cap in `HttpsUpdates`.
+- **Checkpoint path containment (#73):** enforced path containment for `id`, `manifest`, `seed`, and `boardPath`.
+
+### Docs
+- **Slim `AGENTS.md` & `CLAUDE.md` shim (#70):** added slim `AGENTS.md` and 5-line `CLAUDE.md` shim.
+
 ## [0.42.0] - 2026-12-31
 
 ### Added
