@@ -367,17 +367,18 @@ test("the issue ledger passes when it is whole, and fails on each of its rules",
   fails(app([], marker("AB-001")), /no rows to read the prefix from/, "markers but no prefix");
   assert.ok(!app([], marker("AB-001"), "", '{"issue-prefix": "AB"}').some((p) => /prefix/.test(p)), "the configured prefix is enough");
 
-  // What counts as a test file: a test folder, *.test.ts, *_test.rs; not other files or build folders.
+  // issue: KU-094
+  // What counts as a test file: a test folder, *.test.{ts,js,mjs}, *_test.rs, or tests?.rs; not other files or build folders.
   const where = (path: string) => {
     const root = goodApp();
     write(root, "specs/issues.md", ledger([row()]));
     write(root, path, marker("AB-001"));
     return check(root).some((p) => /is fixed but no test carries/.test(p));
   };
-  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/src/androidHostTest/A.kt", "a/src/androidUnitTest/A.kt", "a/src/androidInstrumentedTest/A.kt", "a/src/iosTest/A.kt", "a/src/futureTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x_test.rs"]) {
+  for (const path of ["a/test/A.kt", "a/tests/a.rs", "a/src/androidTest/A.kt", "a/src/desktopTest/A.kt", "a/src/jvmTest/A.kt", "a/src/commonTest/A.kt", "a/src/androidHostTest/A.kt", "a/src/androidUnitTest/A.kt", "a/src/androidInstrumentedTest/A.kt", "a/src/iosTest/A.kt", "a/src/futureTest/A.kt", "a/x.test.ts", "a/x.test.js", "a/x.test.mjs", "a/x_test.rs", "crates/foo/src/tests.rs", "crates/foo/src/test.rs", "tests.rs", "test.rs"]) {
     assert.equal(where(path), false, `${path} is a test file`);
   }
-  for (const path of ["a/src/main/A.kt", "a/build/test/A.kt", "a/node_modules/test/A.kt", "ks-utility/test/A.kt", "a/x.ts"]) {
+  for (const path of ["a/src/main/A.kt", "a/build/test/A.kt", "a/node_modules/test/A.kt", "ks-utility/test/A.kt", "a/x.ts", "a/src/contest.rs"]) {
     assert.equal(where(path), true, `${path} is not a test file`);
   }
 });

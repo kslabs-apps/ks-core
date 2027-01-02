@@ -527,22 +527,24 @@ jobs:
           [ "${#args[@]}" = 0 ] || echo "::notice::Gradle properties: ${args[*]#-P}"
           # gradle-properties script: end
 
-      # A DEV build only: did the app's CI already pass for this commit (or the latest non-docs
-      # commit when only specs/**, **/*.md, or docs/** changed since)? Any doubt (no such run,
-      # still running, an unreadable answer) and the DEV build runs its tests itself.
+      # Did the app's CI already pass for this exact commit (or, for DEV builds only, the latest
+      # non-docs commit when only specs/**, **/*.md, or docs/** changed since)? Production tags
+      # reuse green CI strictly for exact $GITHUB_SHA. Any doubt (no such run, still running, an
+      # unreadable answer) and the build runs its tests itself.
       - name: CI of this commit
         id: ci
-        if: steps.variant.outputs.prod != 'true' && inputs.ci-workflow != '' && inputs.ci-tested != '' && inputs.gradle-properties == '' && !inputs.write-verification-metadata
+        if: inputs.ci-workflow != '' && inputs.ci-tested != '' && inputs.gradle-properties == '' && !inputs.write-verification-metadata
         env:
           GH_TOKEN: ${{ github.token }}
           CI: ${{ inputs.ci-workflow }}
           TESTED: ${{ inputs.ci-tested }}
+          PROD: ${{ steps.variant.outputs.prod }}
         run: |
           # ci-passed script: begin
           jq_filter='[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion == "success") | .html_url] | first // ""'
           runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI/runs?head_sha=$GITHUB_SHA&status=success&per_page=20" --jq "$jq_filter" || true)"
           checked_sha="$GITHUB_SHA"
-          if [[ "$runs" != https://* ]]; then
+          if [[ "$runs" != https://* ]] && [ "${PROD:-false}" != true ]; then
             head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
             code_sha="$(git log -1 --format=%H -- ':!specs/**' ':(glob,exclude)**/*.md' ':!docs/**' 2>/dev/null || true)"
             if [[ "$code_sha" =~ ^[0-9a-f]{40}$ ]] && [ -n "$head_sha" ] && [ "$code_sha" != "$head_sha" ]; then
@@ -582,7 +584,7 @@ jobs:
               [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "Tests for $TESTED: passed in [$CI]($runs) for ${checked_sha:0:7} (docs/specs only since)." >> "$GITHUB_STEP_SUMMARY"
             fi
           else
-            echo "::notice::no successful $CI run for this commit yet: this DEV build runs the tests."
+            echo "::notice::no successful $CI run for this commit yet: this build runs the tests."
           fi
           # ci-passed script: end
 

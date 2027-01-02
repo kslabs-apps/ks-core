@@ -304,4 +304,110 @@ class JournalTest {
             dir.toFile().deleteRecursively()
         }
     }
+
+    // issue: KU-090
+    @Test
+    fun ledgerStore_survivesInvalidUtf8ByteAndPreservesRawBadLineByteForByte() {
+        val dir = Files.createTempDirectory("utility-journal-utf8-")
+        try {
+            // Fault journal: 1 good line + 1 line holding 0xFF byte.
+            val validFault = """{"ts":$now,"code":"DB_LOCK_RETRY","count":1}""" + "\n"
+            val badFaultBytes = byteArrayOf(0x62, 0x61, 0x64, 0xFF.toByte(), 0x0A) // "bad\xff\n"
+            Files.write(
+                dir.resolve(LedgerConstants.FAULT_JOURNAL_FILE),
+                validFault.toByteArray(Charsets.UTF_8) + badFaultBytes,
+            )
+            val loadedFault = LedgerStore.loadFaultJournal(dir, now)
+            assertEquals(listOf(FaultEntry(now, EventCode.DbLockRetry, 1, null)), loadedFault.entries)
+            loadedFault.record(now, EventCode.OpInUse)
+            LedgerStore.saveFaultJournal(dir, loadedFault)
+            assertEquals(2, LedgerStore.loadFaultJournal(dir, now).entries.size)
+            assertTrue(
+                !Files.exists(dir.resolve("${LedgerConstants.FAULT_JOURNAL_FILE}.corrupt")),
+                "fault-journal must never create .corrupt (D113)",
+            )
+
+            // User notes: 1 good line + 1 line holding 0xFF byte.
+            val validNote = """{"id":"n-utf8-ok","ts":$now,"kind":"bug","status":"open","app":"karya-code","version":"1.0","platform":"macos","screen_id":"home","text":"Good note"}""" + "\n"
+            val badNoteLine = byteArrayOf(0x63, 0x6F, 0x72, 0x72, 0xFF.toByte(), 0x75, 0x70, 0x74, 0x0A) // "corr\xffupt\n"
+            Files.write(
+                dir.resolve(LedgerConstants.USER_NOTES_FILE),
+                validNote.toByteArray(Charsets.UTF_8) + badNoteLine,
+            )
+            val noteSidecar = dir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+
+            // Load must remain 100% read-only while still recovering the valid note.
+            val loadedNotes = LedgerStore.loadUserNotes(dir)
+            assertEquals(listOf("n-utf8-ok"), loadedNotes.notes.map { it.id })
+            assertTrue(!Files.exists(noteSidecar), "loadUserNotes must stay read-only")
+
+            // Adding a new note and saving preserves the raw invalid-UTF-8 bytes verbatim in .corrupt.
+            loadedNotes.add(now + 1, NoteKind.Idea, "New note", "karya-code", "1.0", "macos", "home", id = "n-utf8-2")
+            val result = LedgerStore.saveUserNotesWithStatus(dir, loadedNotes)
+            assertTrue(!result.corruptSidecarFull)
+            assertEquals(1, result.corruptLinesWritten)
+            assertEquals(0, result.corruptLinesDropped)
+            assertTrue(badNoteLine.contentEquals(Files.readAllBytes(noteSidecar)), "raw 0xFF bytes must be preserved verbatim")
+            assertEquals(listOf("n-utf8-ok", "n-utf8-2"), LedgerStore.loadUserNotes(dir).notes.map { it.id })
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    // issue: KU-091
+    @Test
+    fun ledgerStore_deduplicatesCorruptLinesOnFailingWriterRetryAndReportsFullSidecar() {
+        val dir = Files.createTempDirectory("utility-journal-k2-")
+        try {
+            val validNote = """{"id":"n-1","ts":$now,"kind":"bug","status":"open","app":"potli-zip","version":"1.4","platform":"macos","screen_id":"home","text":"Keep"}""" + "\n"
+            val badRaw = byteArrayOf(0x62, 0x61, 0x64, 0xFF.toByte(), 0x0A)
+            Files.write(
+                dir.resolve(LedgerConstants.USER_NOTES_FILE),
+                validNote.toByteArray(Charsets.UTF_8) + "not-json\n".toByteArray(Charsets.UTF_8) + badRaw,
+            )
+            val loaded = LedgerStore.loadUserNotes(dir)
+            val noteSidecar = dir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+
+            // Simulate main writer failing twice before succeeding on retry.
+            repeat(2) {
+                assertFailsWith<IOException> {
+                    LedgerStore.saveUserNotesWithWriter(dir, loaded) { _, _ ->
+                        throw IOException("simulated write failure")
+                    }
+                }
+            }
+            val expectedBytes = "not-json\n".toByteArray(Charsets.UTF_8) + badRaw
+            assertTrue(
+                expectedBytes.contentEquals(Files.readAllBytes(noteSidecar)),
+                "failing writer retried twice must store only one copy of each corrupt line",
+            )
+
+            // Final succeeding save still keeps exactly one copy.
+            val okResult = LedgerStore.saveUserNotesWithStatus(dir, loaded)
+            assertEquals(0, okResult.corruptLinesWritten)
+            assertEquals(0, okResult.corruptLinesDropped)
+            assertTrue(!okResult.corruptSidecarFull)
+            assertTrue(expectedBytes.contentEquals(Files.readAllBytes(noteSidecar)))
+
+            // Full 5 MiB sidecar reports corruptSidecarFull=true and emits a warning log.
+            val capDir = Files.createTempDirectory("utility-journal-k2-cap-")
+            try {
+                val capSidecar = capDir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+                Files.write(capSidecar, ByteArray(LedgerConstants.MAX_BYTES) { 'z'.code.toByte() })
+                val fullRes = LedgerStore.appendCorruptSidecarBytes(
+                    capDir,
+                    LedgerConstants.USER_NOTES_FILE,
+                    listOf("brand-new-corrupt-line".toByteArray(Charsets.UTF_8)),
+                )
+                assertTrue(fullRes.corruptSidecarFull)
+                assertEquals(0, fullRes.corruptLinesWritten)
+                assertEquals(1, fullRes.corruptLinesDropped)
+                assertEquals(LedgerConstants.MAX_BYTES.toLong(), Files.size(capSidecar))
+            } finally {
+                capDir.toFile().deleteRecursively()
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

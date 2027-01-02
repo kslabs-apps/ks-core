@@ -108,6 +108,7 @@ public final class com/ks/utility/journal/LedgerStore {
 	public final fun loadUserNotes (Ljava/nio/file/Path;)Lcom/ks/utility/journal/UserNotesLedger;
 	public final fun saveFaultJournal (Ljava/nio/file/Path;Lcom/ks/utility/journal/FaultJournal;)V
 	public final fun saveUserNotes (Ljava/nio/file/Path;Lcom/ks/utility/journal/UserNotesLedger;)V
+	public final fun saveUserNotesWithStatus (Ljava/nio/file/Path;Lcom/ks/utility/journal/UserNotesLedger;)Lcom/ks/utility/journal/SaveNotesResult;
 }
 
 public final class com/ks/utility/journal/NoteKind : java/lang/Enum {
@@ -137,6 +138,23 @@ public final class com/ks/utility/journal/NoteStatus : java/lang/Enum {
 
 public final class com/ks/utility/journal/NoteStatus$Companion {
 	public final fun parse (Ljava/lang/String;)Lcom/ks/utility/journal/NoteStatus;
+}
+
+public final class com/ks/utility/journal/SaveNotesResult {
+	public fun <init> ()V
+	public fun <init> (ZII)V
+	public synthetic fun <init> (ZIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun copy (ZII)Lcom/ks/utility/journal/SaveNotesResult;
+	public static synthetic fun copy$default (Lcom/ks/utility/journal/SaveNotesResult;ZIIILjava/lang/Object;)Lcom/ks/utility/journal/SaveNotesResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCorruptLinesDropped ()I
+	public final fun getCorruptLinesWritten ()I
+	public final fun getCorruptSidecarFull ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/ks/utility/journal/UserNote {

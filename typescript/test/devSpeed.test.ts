@@ -66,9 +66,12 @@ test("build and size jobs use shallow checkouts (and sparse-checkout in sizes)",
   }
 });
 
-test("tests are left out only in a DEV build, per build, when CI passed for the commit", () => {
-  assert.match(text, /id: ci\n\s+if: steps\.variant\.outputs\.prod != 'true' && inputs\.ci-workflow != '' && inputs\.ci-tested != ''/);
+// issue: KU-092
+test("exact-SHA green CI is reused for DEV and PROD builds; docs-only fallback stays DEV-only", () => {
+  assert.match(text, /id: ci\n\s+if: inputs\.ci-workflow != '' && inputs\.ci-tested != ''/);
+  assert.doesNotMatch(text, /id: ci\n\s+if:[^\n]*prod != 'true'/);
   assert.match(text, /head_sha=\$GITHUB_SHA&status=success/);
+  assert.match(text, /if \[\[ "\$runs" != https:\/\/\* \]\] && \[ "\$\{PROD:-false\}" != true \]; then/);
   for (const [job, times] of [["android", 2], ["mac", 2], ["windows", 2]] as const) {
     assert.equal(count(new RegExp(`!\\(needs\\.version\\.outputs\\.${job === "mac" ? "ci_passed_mac" : "ci_passed"} == 'true' && contains\\(inputs\\.ci-tested, '${job}'\\)\\)`, "g")), times, job);
   }
@@ -77,7 +80,7 @@ test("tests are left out only in a DEV build, per build, when CI passed for the 
 
 test("ci-passed accepts green CI on the previous non-docs commit when only docs/specs changed since", { skip: process.platform === "win32" }, () => {
   const ciScript = text.slice(text.indexOf("# ci-passed script: begin"), text.indexOf("# ci-passed script: end"));
-  const runCase = (setup: (dir: string, git: (...a: string[]) => string) => { greenSha?: string; ghFail?: boolean; jobs?: { conclusion: string; labels: string[] }[] }) => {
+  const runCase = (setup: (dir: string, git: (...a: string[]) => string) => { greenSha?: string; ghFail?: boolean; prod?: boolean; jobs?: { conclusion: string; labels: string[] }[] }) => {
     const dir = mkdtempSync(join(tmpdir(), "ks-cipass-"));
     const git = (...a: string[]) => {
       const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
@@ -85,7 +88,7 @@ test("ci-passed accepts green CI on the previous non-docs commit when only docs/
       return r.stdout.trim();
     };
     git("init", "-q");
-    const { greenSha, ghFail, jobs = [] } = setup(dir, git);
+    const { greenSha, ghFail, prod = false, jobs = [] } = setup(dir, git);
     writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs }));
     const gh = join(dir, "gh");
     writeFileSync(gh, `#!/bin/sh
@@ -111,18 +114,34 @@ esac
         GH_TOKEN: "t",
         CI: "ci.yml",
         TESTED: "android mac",
+        PROD: prod ? "true" : "false",
       },
     });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return { passed: /passed=true/.test(readFileSync(out, "utf8")), mac: /passed_mac=true/.test(readFileSync(out, "utf8")), out: r.stdout };
   };
 
-  // Direct hit on HEAD.
+  // Direct hit on HEAD (both DEV and PROD).
   assert.equal(runCase((d, git) => {
     writeFileSync(join(d, "a.kt"), "1");
     git("add", "-A"); git("commit", "-qm", "code");
     return { greenSha: git("rev-parse", "HEAD") };
   }).passed, true);
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    return { greenSha: git("rev-parse", "HEAD"), prod: true };
+  }).passed, true);
+
+  // PROD rejects docs-only fallback when green CI is only on an earlier commit.
+  assert.equal(runCase((d, git) => {
+    writeFileSync(join(d, "a.kt"), "1");
+    git("add", "-A"); git("commit", "-qm", "code");
+    const code = git("rev-parse", "HEAD");
+    writeFileSync(join(d, "README.md"), "doc");
+    git("add", "-A"); git("commit", "-qm", "doc");
+    return { greenSha: code, prod: true };
+  }).passed, false);
 
   // The macOS tests are left out only when a macOS job of that run passed (D62: routine CI uses no Mac).
   for (const [jobs, mac] of [

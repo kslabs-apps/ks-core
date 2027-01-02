@@ -81,4 +81,96 @@ if (System.getProperty("os.name").startsWith("Mac")) {
         @Suppress("UNCHECKED_CAST")
         (property("launcherJvmArgs") as ListProperty<String>).add("--enable-native-access=ALL-UNNAMED")
     }
+
+    // Skiko's runtime jar holds the Skia library for both Mac chips. Compose unpacks this chip's
+    // copy into Contents/app (skiko.library.path), leaving the other chip's dylib unused (~9 MB
+    // packed / ~22 MB unpacked). Strip the wrong-arch dylib before plugin-cache sealing, AppCDS,
+    // and packaging, and fail the build if any wrong-arch libskiko-macos-*.dylib remains.
+    // Guarded so apps that already register stripOtherChipSkia* do not double-register.
+    val verifyNoOtherChipSkia: (File) -> Unit = { appDirFile ->
+        val contents = appDirFile.listFiles { f -> f.name.endsWith(".app") }?.singleOrNull()
+            ?.let { File(it, "Contents/app") }
+        if (contents != null) {
+            val unpacked = contents.list()?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
+            if (unpacked.isNotEmpty()) {
+                val isUnusedDylib = { name: String ->
+                    val base = name.substringAfterLast('/')
+                    base.startsWith("libskiko-macos-") && base.endsWith(".dylib") && unpacked.none { base == it }
+                }
+                contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }.orEmpty().forEach { jar ->
+                    val remaining = java.util.zip.ZipFile(jar).use { zip ->
+                        zip.entries().asSequence().map { it.name }.filter(isUnusedDylib).toList()
+                    }
+                    if (remaining.isNotEmpty()) {
+                        throw GradleException("Wrong-architecture Skia library still present in ${jar.name} (expected only ${unpacked.joinToString()}): ${remaining.joinToString()}")
+                    }
+                }
+            }
+        }
+    }
+
+    for (type in listOf("", "Release")) {
+        val appDir = layout.buildDirectory.dir(if (type == "") "compose/binaries/main/app" else "compose/binaries/main-release/app")
+        val stripName = "stripOtherChipSkia$type"
+        val verifyCheck = verifyNoOtherChipSkia
+        val strip = if (tasks.names.contains(stripName)) {
+            tasks.named(stripName).also { existing ->
+                existing.configure {
+                    doLast {
+                        verifyCheck(appDir.get().asFile)
+                    }
+                }
+            }
+        } else {
+            tasks.register(stripName) {
+                val task = this
+                description = "Removes the other Mac chip's Skia library from the ${type.ifEmpty { "debug" }} app."
+                dependsOn("create${type}Distributable")
+                doLast {
+                    val appDirFile = appDir.get().asFile
+                    val contents = appDirFile.listFiles { f -> f.name.endsWith(".app") }?.singleOrNull()
+                        ?.let { File(it, "Contents/app") } ?: return@doLast
+                    val unpacked = contents.list()?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
+                    if (unpacked.isEmpty()) return@doLast
+                    val isUnusedEntry = { name: String ->
+                        val base = name.substringAfterLast('/')
+                        base.startsWith("libskiko-macos-") && unpacked.none { base.startsWith(it) }
+                    }
+                    contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }.orEmpty().forEach { jar ->
+                        val names = java.util.zip.ZipFile(jar).use { zip -> zip.entries().toList().map { it.name } }
+                        if (names.none(isUnusedEntry)) return@forEach
+                        val stripped = File(jar.path + ".tmp")
+                        try {
+                            java.util.zip.ZipFile(jar).use { zip ->
+                                java.util.zip.ZipOutputStream(stripped.outputStream()).use { out ->
+                                    zip.entries().asSequence().filterNot { isUnusedEntry(it.name) }.forEach { entry ->
+                                        out.putNextEntry(java.util.zip.ZipEntry(entry.name).apply { time = entry.time })
+                                        zip.getInputStream(entry).use { it.copyTo(out) }
+                                        out.closeEntry()
+                                    }
+                                }
+                            }
+                            val saved = jar.length() - stripped.length()
+                            check(stripped.renameTo(jar) || run { jar.delete(); stripped.renameTo(jar) }) { "could not replace $jar" }
+                            task.logger.lifecycle("Skia: removed the other chip's library from ${jar.name} (${saved / 1_048_576} MB)")
+                        } catch (e: Throwable) {
+                            stripped.delete()
+                            throw e
+                        }
+                    }
+                    verifyCheck(appDirFile)
+                }
+            }
+        }
+        tasks.matching { it.name == "vlcPluginCache$type" || it.name == "appCds$type" }.configureEach {
+            dependsOn(strip)
+        }
+        tasks.matching {
+            it.name.startsWith("package$type") &&
+                it.name != "package${type}UberJarForCurrentOS" &&
+                (type != "" || !it.name.startsWith("packageRelease"))
+        }.configureEach {
+            dependsOn(strip)
+        }
+    }
 }

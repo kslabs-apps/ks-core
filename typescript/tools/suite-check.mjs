@@ -431,7 +431,7 @@ export const ISSUE_STATUSES = ["open", "fixed", "manual", "upstream", "won't fix
 
 /** Folders whose files are tests: `test`, `tests`, and any source set named <something>Test (androidHostTest, desktopTest, commonTest, ...). */
 const isTestFolder = (name) => name === "test" || name === "tests" || /^[a-z][A-Za-z0-9]*Test$/.test(name);
-const TEST_FILE = /(\.test\.(ts|js)|_test\.rs)$/;
+const TEST_FILE = /(\.test\.(ts|js|mjs)|_test\.rs|(^|\/)tests?\.rs)$/;
 const ISSUE_ID = /^[A-Z]{2,3}-\d{3}$/;
 /** A marker on a line of its own: `// issue: JP-014` or `# issue: JP-014, JP-015`. */
 const MARKER = /^\s*(?:\/\/|#)\s*issue:\s*([A-Z]{2,3}-\d{3}(?:\s*,\s*[A-Z]{2,3}-\d{3})*)\s*$/;

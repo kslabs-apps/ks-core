@@ -325,9 +325,18 @@ impl FaultJournal {
     /// Strictly parses JSONL lines with only known keys and valid [`EventCode`] / [`DurationBucket`]
     /// values. Anything else is silently dropped, then pruned to 15 days and 5 MiB.
     pub fn decode_jsonl(raw: &str, now_secs: i64) -> Self {
+        Self::decode_jsonl_bytes(raw.as_bytes(), now_secs)
+    }
+
+    /// Splits bytes on `\n` and decodes each line with strict UTF-8, silently dropping invalid-UTF-8
+    /// or malformed lines so one damaged byte never blocks reading valid entries.
+    fn decode_jsonl_bytes(raw: &[u8], now_secs: i64) -> Self {
         let mut j = Self::default();
-        for line in raw.lines() {
-            let trimmed = line.trim();
+        for raw_line in split_raw_lines(raw) {
+            let Ok(text) = std::str::from_utf8(raw_line) else {
+                continue;
+            };
+            let trimmed = text.trim();
             if trimmed.is_empty() {
                 continue;
             }
@@ -342,8 +351,8 @@ impl FaultJournal {
     /// Loads `<dir>/fault-journal.jsonl`, returning an empty enabled journal if absent.
     pub fn load(dir: &Path, now_secs: i64) -> io::Result<Self> {
         let path = dir.join(FAULT_JOURNAL_FILE);
-        match fs::read_to_string(path) {
-            Ok(raw) => Ok(Self::decode_jsonl(&raw, now_secs)),
+        match fs::read(path) {
+            Ok(raw) => Ok(Self::decode_jsonl_bytes(&raw, now_secs)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(err) => Err(err),
         }
@@ -576,32 +585,59 @@ impl UserNotesJournal {
 
     /// Parses valid JSONL note lines; silently skips malformed lines without touching valid notes.
     pub fn decode_jsonl(raw: &str) -> Self {
+        Self::decode_jsonl_bytes(raw.as_bytes()).0
+    }
+
+    fn decode_jsonl_bytes(raw: &[u8]) -> (Self, Vec<Vec<u8>>) {
         let mut entries = Vec::new();
-        for line in raw.lines() {
-            let trimmed = line.trim();
+        let mut rejected = Vec::new();
+        for raw_line in split_raw_lines(raw) {
+            let Ok(text) = std::str::from_utf8(raw_line) else {
+                rejected.push(raw_line.to_vec());
+                continue;
+            };
+            let trimmed = text.trim();
             if trimmed.is_empty() {
                 continue;
             }
             if let Some(note) = UserNote::decode_line(trimmed) {
                 entries.push(note);
+            } else {
+                rejected.push(raw_line.to_vec());
             }
         }
-        Self { entries }
+        (Self { entries }, rejected)
     }
 
     /// Loads `<dir>/user-notes.jsonl`, returning an empty journal if absent.
+    /// Always read-only: never writes a `.corrupt` sidecar during load (`D113`).
     pub fn load(dir: &Path) -> io::Result<Self> {
         let path = dir.join(USER_NOTES_FILE);
-        match fs::read_to_string(path) {
-            Ok(raw) => Ok(Self::decode_jsonl(&raw)),
+        match fs::read(path) {
+            Ok(raw) => Ok(Self::decode_jsonl_bytes(&raw).0),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(err) => Err(err),
         }
     }
 
     /// Atomically writes `<dir>/user-notes.jsonl`, first preserving any unreadable non-empty lines
-    /// from the existing file into a symlink-checked, `MAX_BYTES`-capped `user-notes.jsonl.corrupt`.
+    /// (including invalid UTF-8 bytes verbatim) from the existing file into a symlink-checked,
+    /// deduplicated, `MAX_BYTES`-capped `user-notes.jsonl.corrupt`.
     pub fn save(&self, dir: &Path) -> io::Result<()> {
+        let _ = self.save_with_status(dir)?;
+        Ok(())
+    }
+
+    /// Same as [`Self::save`], returning [`SaveNotesResult`] so callers can surface when the
+    /// 5 MiB `user-notes.jsonl.corrupt` sidecar cap is reached.
+    pub fn save_with_status(&self, dir: &Path) -> io::Result<SaveNotesResult> {
+        self.save_with_writer(dir, write_atomic)
+    }
+
+    fn save_with_writer<F>(&self, dir: &Path, writer: F) -> io::Result<SaveNotesResult>
+    where
+        F: FnOnce(&Path, &[u8]) -> io::Result<()>,
+    {
         if let Ok(meta) = fs::symlink_metadata(dir)
             && meta.file_type().is_symlink()
         {
@@ -612,6 +648,7 @@ impl UserNotesJournal {
         }
         fs::create_dir_all(dir)?;
         let path = dir.join(USER_NOTES_FILE);
+        let mut status = SaveNotesResult::default();
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(io::Error::new(
@@ -620,48 +657,129 @@ impl UserNotesJournal {
                 ));
             }
             Ok(meta) if meta.file_type().is_file() => {
-                let raw = fs::read_to_string(&path)?;
-                let rejected: Vec<&str> = raw
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && UserNote::decode_line(l).is_none())
-                    .collect();
+                let raw = fs::read(&path)?;
+                let (_, rejected) = Self::decode_jsonl_bytes(&raw);
                 if !rejected.is_empty() {
-                    append_corrupt_sidecar(dir, USER_NOTES_FILE, &rejected)?;
+                    let slices: Vec<&[u8]> = rejected.iter().map(Vec::as_slice).collect();
+                    status = append_corrupt_sidecar_bytes(dir, USER_NOTES_FILE, &slices)?;
                 }
             }
             Ok(_) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
         }
-        write_atomic(&path, self.encode_jsonl().as_bytes())
+        writer(&path, self.encode_jsonl().as_bytes())?;
+        Ok(status)
     }
 }
 
-fn append_corrupt_sidecar(dir: &Path, file_name: &str, lines: &[&str]) -> io::Result<()> {
+/// Outcome details returned by [`UserNotesJournal::save_with_status`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveNotesResult {
+    pub corrupt_sidecar_full: bool,
+    pub corrupt_lines_written: usize,
+    pub corrupt_lines_dropped: usize,
+}
+
+fn split_raw_lines(raw: &[u8]) -> Vec<&[u8]> {
+    raw.split(|&b| b == b'\n')
+        .map(|line| line.trim_ascii())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+fn append_corrupt_sidecar(dir: &Path, file_name: &str, lines: &[&str]) -> io::Result<SaveNotesResult> {
+    let raw: Vec<&[u8]> = lines.iter().map(|s| s.as_bytes()).collect();
+    append_corrupt_sidecar_bytes(dir, file_name, &raw)
+}
+
+fn append_corrupt_sidecar_bytes(
+    dir: &Path,
+    file_name: &str,
+    lines: &[&[u8]],
+) -> io::Result<SaveNotesResult> {
+    use std::collections::HashSet;
+
     let sidecar = dir.join(format!("{file_name}.corrupt"));
-    let current_size = match fs::symlink_metadata(&sidecar) {
+    let (exists, current_size) = match fs::symlink_metadata(&sidecar) {
         Ok(meta) if meta.file_type().is_symlink() => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "corrupt sidecar must not be a symlink",
             ));
         }
-        Ok(meta) => usize::try_from(meta.len()).unwrap_or(usize::MAX),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+        Ok(meta) => (true, usize::try_from(meta.len()).unwrap_or(usize::MAX)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => (false, 0),
         Err(err) => return Err(err),
     };
+    let mut existing: HashSet<Vec<u8>> = HashSet::new();
+    if exists && current_size > 0 {
+        let existing_raw = fs::read(&sidecar)?;
+        for line in split_raw_lines(&existing_raw) {
+            existing.insert(line.to_vec());
+        }
+    }
+    let mut to_append: Vec<&[u8]> = Vec::new();
+    for &line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        if existing.insert(line.to_vec()) {
+            to_append.push(line);
+        }
+    }
+    if to_append.is_empty() {
+        return Ok(SaveNotesResult::default());
+    }
     let remaining = MAX_BYTES.saturating_sub(current_size);
     if remaining == 0 {
-        return Ok(());
+        eprintln!(
+            "ks-utility journal: {file_name}.corrupt reached {MAX_BYTES} byte cap; {} corrupt line(s) dropped",
+            to_append.len()
+        );
+        return Ok(SaveNotesResult {
+            corrupt_sidecar_full: true,
+            corrupt_lines_written: 0,
+            corrupt_lines_dropped: to_append.len(),
+        });
     }
-    let mut payload = lines.join("\n");
-    payload.push('\n');
-    let bytes = payload.as_bytes();
-    let to_write = &bytes[..bytes.len().min(remaining)];
+    let mut payload = Vec::new();
+    for line in &to_append {
+        payload.extend_from_slice(line);
+        payload.push(b'\n');
+    }
+    let cap_reached = payload.len() > remaining;
+    let to_write = &payload[..payload.len().min(remaining)];
     let mut file = OpenOptions::new().create(true).append(true).open(&sidecar)?;
     file.write_all(to_write)?;
-    Ok(())
+    if cap_reached {
+        let mut used = 0usize;
+        let mut complete = 0usize;
+        for line in &to_append {
+            let needed = line.len().saturating_add(1);
+            if used.saturating_add(needed) <= remaining {
+                used += needed;
+                complete += 1;
+            } else {
+                break;
+            }
+        }
+        let dropped = to_append.len() - complete;
+        eprintln!(
+            "ks-utility journal: {file_name}.corrupt reached {MAX_BYTES} byte cap; {dropped} corrupt line(s) dropped"
+        );
+        return Ok(SaveNotesResult {
+            corrupt_sidecar_full: true,
+            corrupt_lines_written: complete,
+            corrupt_lines_dropped: dropped,
+        });
+    }
+    Ok(SaveNotesResult {
+        corrupt_sidecar_full: false,
+        corrupt_lines_written: to_append.len(),
+        corrupt_lines_dropped: 0,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1145,7 +1263,110 @@ mod tests {
         let cap_dir = temp_dir("corrupt-cap");
         let cap_sidecar = cap_dir.join(format!("{USER_NOTES_FILE}.corrupt"));
         fs::write(&cap_sidecar, vec![b'x'; MAX_BYTES - 4]).unwrap();
-        append_corrupt_sidecar(&cap_dir, USER_NOTES_FILE, &["0123456789"]).unwrap();
+        let cap_status = append_corrupt_sidecar(&cap_dir, USER_NOTES_FILE, &["0123456789"]).unwrap();
+        assert!(cap_status.corrupt_sidecar_full);
+        assert_eq!(cap_status.corrupt_lines_dropped, 1);
+        assert_eq!(fs::metadata(&cap_sidecar).unwrap().len() as usize, MAX_BYTES);
+
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&cap_dir).unwrap();
+    }
+
+    // issue: KU-090
+    #[test]
+    fn fault_and_notes_survive_invalid_utf8_byte_and_preserve_raw_bad_line() {
+        let dir = temp_dir("invalid-utf8");
+        let now = 2_000_000_000i64;
+
+        // Fault journal: 1 good line + 1 line holding raw 0xFF byte.
+        let mut fault_bytes =
+            format!("{{\"ts\":{now},\"code\":\"DB_LOCK_RETRY\",\"count\":1}}\n").into_bytes();
+        fault_bytes.extend_from_slice(b"bad\xffline\n");
+        fs::write(dir.join(FAULT_JOURNAL_FILE), &fault_bytes).unwrap();
+
+        let mut fj = FaultJournal::load(&dir, now).unwrap();
+        assert_eq!(fj.entries.len(), 1);
+        assert_eq!(fj.entries[0].code, EventCode::DbLockRetry);
+        fj.record(now, EventCode::OpInUse);
+        fj.save(&dir).unwrap();
+        assert_eq!(FaultJournal::load(&dir, now).unwrap().entries.len(), 2);
+        assert!(!dir.join(format!("{FAULT_JOURNAL_FILE}.corrupt")).exists());
+
+        // User notes: 1 good line + 1 line holding raw 0xFF byte.
+        let mut note_bytes = format!(
+            "{{\"id\":\"n-ok\",\"ts\":{now},\"kind\":\"bug\",\"status\":\"open\",\"app\":\"kosh-explorer\",\"version\":\"0.1\",\"platform\":\"macos\",\"screen_id\":\"browser\",\"text\":\"Good\"}}\n"
+        )
+        .into_bytes();
+        let bad_raw = b"corr\xffupt\n";
+        note_bytes.extend_from_slice(bad_raw);
+        fs::write(dir.join(USER_NOTES_FILE), &note_bytes).unwrap();
+
+        let sidecar = dir.join(format!("{USER_NOTES_FILE}.corrupt"));
+        let mut notes = UserNotesJournal::load(&dir).unwrap();
+        assert_eq!(notes.entries.len(), 1);
+        assert_eq!(notes.entries[0].id, "n-ok");
+        assert!(!sidecar.exists(), "load must stay read-only");
+
+        let meta = NoteMeta {
+            app: "kosh-explorer".into(),
+            version: "0.1".into(),
+            platform: "macos".into(),
+            screen_id: "browser".into(),
+        };
+        notes.add(now + 1, NoteKind::Idea, &meta, "Saved after bad byte");
+        let status = notes.save_with_status(&dir).unwrap();
+        assert!(!status.corrupt_sidecar_full);
+        assert_eq!(status.corrupt_lines_written, 1);
+        assert_eq!(status.corrupt_lines_dropped, 0);
+        assert_eq!(fs::read(&sidecar).unwrap(), bad_raw);
+        assert_eq!(UserNotesJournal::load(&dir).unwrap().entries.len(), 2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // issue: KU-091
+    #[test]
+    fn user_notes_dedup_corrupt_on_retry_and_report_full_sidecar() {
+        let dir = temp_dir("k2-dedup-full");
+        let now = 2_000_000_000i64;
+        let valid_note = format!(
+            "{{\"id\":\"n-1\",\"ts\":{now},\"kind\":\"bug\",\"status\":\"open\",\"app\":\"karya-code\",\"version\":\"1.10\",\"platform\":\"macos\",\"screen_id\":\"editor\",\"text\":\"Keep\"}}\n"
+        );
+        let bad_raw = b"bad\xff\n";
+        let mut content = valid_note.into_bytes();
+        content.extend_from_slice(b"not-json\n");
+        content.extend_from_slice(bad_raw);
+        fs::write(dir.join(USER_NOTES_FILE), &content).unwrap();
+
+        let sidecar = dir.join(format!("{USER_NOTES_FILE}.corrupt"));
+        let notes = UserNotesJournal::load(&dir).unwrap();
+
+        // Main writer fails twice before succeeding: sidecar holds exactly 1 copy of each corrupt line.
+        for _ in 0..2 {
+            let err = notes.save_with_writer(&dir, |_, _| {
+                Err(io::Error::other("simulated write failure"))
+            });
+            assert!(err.is_err());
+        }
+        let mut expected = b"not-json\n".to_vec();
+        expected.extend_from_slice(bad_raw);
+        assert_eq!(fs::read(&sidecar).unwrap(), expected);
+
+        let ok_status = notes.save_with_status(&dir).unwrap();
+        assert!(!ok_status.corrupt_sidecar_full);
+        assert_eq!(ok_status.corrupt_lines_written, 0);
+        assert_eq!(ok_status.corrupt_lines_dropped, 0);
+        assert_eq!(fs::read(&sidecar).unwrap(), expected);
+
+        // Full 5 MiB sidecar reports corrupt_sidecar_full = true.
+        let cap_dir = temp_dir("k2-full");
+        let cap_sidecar = cap_dir.join(format!("{USER_NOTES_FILE}.corrupt"));
+        fs::write(&cap_sidecar, vec![b'z'; MAX_BYTES]).unwrap();
+        let full_status =
+            append_corrupt_sidecar(&cap_dir, USER_NOTES_FILE, &["new-corrupt-line"]).unwrap();
+        assert!(full_status.corrupt_sidecar_full);
+        assert_eq!(full_status.corrupt_lines_written, 0);
+        assert_eq!(full_status.corrupt_lines_dropped, 1);
         assert_eq!(fs::metadata(&cap_sidecar).unwrap().len() as usize, MAX_BYTES);
 
         fs::remove_dir_all(&dir).unwrap();
