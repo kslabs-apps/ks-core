@@ -13,6 +13,7 @@ import com.ks.utility.archive.EncryptionMethod
 import com.ks.utility.archive.ExtractOptions
 import com.ks.utility.archive.ExtractReport
 import com.ks.utility.archive.ExtractionSession
+import com.ks.utility.archive.OriginMarkCollector
 import com.ks.utility.archive.ProgressListener
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SmartExtractPlan
@@ -68,6 +69,7 @@ internal object SingleFileBackend {
         destination: Path,
         options: ExtractOptions,
         archiveNameHint: String,
+        originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
     ): ArchiveResult<ExtractReport> {
         val baseDest = try {
             DestinationHelper.prepareRealDirectory(destination)
@@ -109,6 +111,7 @@ internal object SingleFileBackend {
                     totalExpectedBytesHint = -1L,
                     coroutineContext = currentCoroutineContext(),
                     checkDiskSpace = true,
+                    originCollector = originCollector,
                 )
                 when (val outcome = session.prepareEntry(entry)) {
                     is ExtractionSession.PrepareOutcome.Abort -> ArchiveResult.Failure(outcome.error)

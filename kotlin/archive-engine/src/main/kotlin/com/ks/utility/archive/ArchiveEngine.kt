@@ -95,17 +95,22 @@ object ArchiveEngine {
         val detection = ArchiveDetector.detect(source)
             ?: return@withContext ArchiveResult.Failure(ArchiveError.UnsupportedFormat())
         val nameHint = nameHintFor(source)
-        when (detection.format) {
-            ArchiveFormat.ZIP -> ZipReader.extract(source, destination, options, nameHint)
-            ArchiveFormat.SEVEN_Z -> SevenZBackend.extract(source, destination, options, nameHint)
-            ArchiveFormat.TAR,
-            ArchiveFormat.TAR_GZ,
-            ArchiveFormat.TAR_BZ2,
-            ArchiveFormat.TAR_XZ -> TarBackend.extract(source, detection.format, destination, options, nameHint)
-            ArchiveFormat.GZIP,
-            ArchiveFormat.BZIP2,
-            ArchiveFormat.XZ -> SingleFileBackend.extract(source, detection.format, destination, options, nameHint)
-            ArchiveFormat.RAR -> RarBackend.extract(source, destination, options, nameHint)
+        val originCollector = OriginMarkCollector(OriginMarkPropagator.readOriginMark(source))
+        try {
+            when (detection.format) {
+                ArchiveFormat.ZIP -> ZipReader.extract(source, destination, options, nameHint, originCollector = originCollector)
+                ArchiveFormat.SEVEN_Z -> SevenZBackend.extract(source, destination, options, nameHint, originCollector = originCollector)
+                ArchiveFormat.TAR,
+                ArchiveFormat.TAR_GZ,
+                ArchiveFormat.TAR_BZ2,
+                ArchiveFormat.TAR_XZ -> TarBackend.extract(source, detection.format, destination, options, nameHint, originCollector = originCollector)
+                ArchiveFormat.GZIP,
+                ArchiveFormat.BZIP2,
+                ArchiveFormat.XZ -> SingleFileBackend.extract(source, detection.format, destination, options, nameHint, originCollector = originCollector)
+                ArchiveFormat.RAR -> RarBackend.extract(source, destination, options, nameHint, originCollector = originCollector)
+            }
+        } finally {
+            originCollector.applyAll()
         }
     }
 

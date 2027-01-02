@@ -13,6 +13,7 @@ import com.ks.utility.archive.EncryptionMethod
 import com.ks.utility.archive.ExtractOptions
 import com.ks.utility.archive.ExtractReport
 import com.ks.utility.archive.ExtractionSession
+import com.ks.utility.archive.OriginMarkCollector
 import com.ks.utility.archive.ProgressListener
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SmartExtractPlan
@@ -61,6 +62,7 @@ internal object RarBackend {
         destination: Path,
         options: ExtractOptions,
         archiveNameHint: String,
+        originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
     ): ArchiveResult<ExtractReport> {
         if (options.cancellationToken?.isCancelled == true) return ArchiveResult.Failure(ArchiveError.Cancelled)
         unavailableError()?.let { return ArchiveResult.Failure(it) }
@@ -80,7 +82,7 @@ internal object RarBackend {
                     null
                 }
                 val effectiveDest = if (smartPlan != null && smartPlan.usedSubfolder) {
-                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory)
+                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory, originCollector::recordDirectory)
                 } else {
                     baseDest
                 }
@@ -99,6 +101,7 @@ internal object RarBackend {
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
                     checkDiskSpace = true,
+                    originCollector = originCollector,
                 )
 
                 val volumeStrings = resolved.volumes.map { it.toString() }.toTypedArray()
