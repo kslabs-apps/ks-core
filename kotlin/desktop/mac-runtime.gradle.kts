@@ -26,15 +26,30 @@ if (System.getProperty("os.name").startsWith("Mac")) {
     }
 
     // Compose Desktop 1.12.2 overwrites `createRuntimeImage.javaHome` during task configuration
-    // (after both `configureEach` and `afterEvaluate`). Setting it in `taskGraph.whenReady`
-    // ensures our Temurin 25 provider wins before the task graph is finalized/cached.
+    // (after both `configureEach` and `afterEvaluate`) and overwrites
+    // `AbstractJPackageTask.launcherJvmArgs` from `compose.desktop.application.jvmArgs` during
+    // `afterEvaluate`. Setting them in `taskGraph.whenReady` ensures our Temurin 25 provider and
+    // `--enable-native-access=ALL-UNNAMED` win before the task graph is finalized/cached.
     val targetProjectPath = project.path
+    val nativeAccessFlag = "--enable-native-access=ALL-UNNAMED"
     gradle.taskGraph.whenReady {
         allTasks
             .filter { it.project.path == targetProjectPath && it.name == "createRuntimeImage" }
             .forEach { task ->
                 @Suppress("UNCHECKED_CAST")
                 (task.property("javaHome") as Property<String>).set(homeProvider)
+            }
+        allTasks
+            .filter {
+                it.project.path == targetProjectPath &&
+                    (it.name == "createDistributable" || it.name == "createReleaseDistributable")
+            }
+            .forEach { task ->
+                @Suppress("UNCHECKED_CAST")
+                val args = task.property("launcherJvmArgs") as ListProperty<String>
+                if (args.orNull?.contains(nativeAccessFlag) != true) {
+                    args.add(nativeAccessFlag)
+                }
             }
     }
 
@@ -79,32 +94,75 @@ if (System.getProperty("os.name").startsWith("Mac")) {
     // and a later Java refuses it.
     tasks.matching { it.name == "createDistributable" || it.name == "createReleaseDistributable" }.configureEach {
         @Suppress("UNCHECKED_CAST")
-        (property("launcherJvmArgs") as ListProperty<String>).add("--enable-native-access=ALL-UNNAMED")
+        (property("launcherJvmArgs") as ListProperty<String>).add(nativeAccessFlag)
     }
 
     // Skiko's runtime jar holds the Skia library for both Mac chips. Compose unpacks this chip's
     // copy into Contents/app (skiko.library.path), leaving the other chip's dylib unused (~9 MB
     // packed / ~22 MB unpacked). Strip the wrong-arch dylib before plugin-cache sealing, AppCDS,
-    // and packaging, and fail the build if any wrong-arch libskiko-macos-*.dylib remains.
+    // packaging, and own-build create*Distributable outputs; re-seal ad-hoc/unsigned .app bundles
+    // after stripping and verify `codesign --verify --deep --strict` for both DEV and Release.
     // Guarded so apps that already register stripOtherChipSkia* do not double-register.
-    val verifyNoOtherChipSkia: (File) -> Unit = { appDirFile ->
-        val contents = appDirFile.listFiles { f -> f.name.endsWith(".app") }?.singleOrNull()
-            ?.let { File(it, "Contents/app") }
-        if (contents != null) {
-            val unpacked = contents.list()?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
-            if (unpacked.isNotEmpty()) {
-                val isUnusedDylib = { name: String ->
-                    val base = name.substringAfterLast('/')
-                    base.startsWith("libskiko-macos-") && base.endsWith(".dylib") && unpacked.none { base == it }
-                }
-                contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }.orEmpty().forEach { jar ->
-                    val remaining = java.util.zip.ZipFile(jar).use { zip ->
-                        zip.entries().asSequence().map { it.name }.filter(isUnusedDylib).toList()
+    val verifyAndSealAppDir: (File, Set<File>, org.gradle.api.logging.Logger) -> Unit = { appDirFile, modifiedApps, log ->
+        fun runCmd(vararg cmd: String): Pair<Int, String> {
+            val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText()
+            return proc.waitFor() to out
+        }
+
+        val apps = appDirFile.listFiles { f -> f.isDirectory && f.name.endsWith(".app") }
+            ?.sortedBy { it.name }.orEmpty()
+        for (app in apps) {
+            val contents = File(app, "Contents/app")
+            if (contents.isDirectory) {
+                val unpacked = contents.list()
+                    ?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
+                if (unpacked.isNotEmpty()) {
+                    val isUnusedDylib = { name: String ->
+                        val base = name.substringAfterLast('/')
+                        base.startsWith("libskiko-macos-") && base.endsWith(".dylib") && unpacked.none { base == it }
                     }
-                    if (remaining.isNotEmpty()) {
-                        throw GradleException("Wrong-architecture Skia library still present in ${jar.name} (expected only ${unpacked.joinToString()}): ${remaining.joinToString()}")
-                    }
+                    contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }
+                        .orEmpty().forEach { jar ->
+                            val remaining = java.util.zip.ZipFile(jar).use { zip ->
+                                zip.entries().asSequence().map { it.name }.filter(isUnusedDylib).toList()
+                            }
+                            if (remaining.isNotEmpty()) {
+                                throw GradleException("Wrong-architecture Skia library still present in ${jar.name} (expected only ${unpacked.joinToString()}): ${remaining.joinToString()}")
+                            }
+                        }
                 }
+            }
+
+            val wasModified = app in modifiedApps
+            val (infoExit, infoOut) = runCmd("codesign", "-dv", app.path)
+            val isAdHocOrUnsigned =
+                (infoExit == 0 && infoOut.lineSequence().any { it.trim() == "Signature=adhoc" }) ||
+                    (infoExit != 0 && infoOut.contains("code object is not signed at all"))
+
+            val (initialVerifyExit, initialVerifyOut) = runCmd("codesign", "--verify", "--deep", "--strict", app.path)
+            val needsResign = wasModified || initialVerifyExit != 0
+            if (needsResign) {
+                if (!isAdHocOrUnsigned) {
+                    val reason = if (wasModified) {
+                        "after stripping Skia"
+                    } else {
+                        "codesign --verify --deep --strict failed:\n$initialVerifyOut"
+                    }
+                    throw GradleException("Refusing to overwrite non-ad-hoc signature on ${app.name} ($reason; codesign -dv exit=$infoExit):\n$infoOut")
+                }
+                val (signExit, signOut) = runCmd("codesign", "--force", "--deep", "--sign", "-", app.path)
+                if (signExit != 0) {
+                    throw GradleException("Ad-hoc re-sign failed for ${app.name}:\n$signOut")
+                }
+                log.lifecycle("Skia: re-sealed ad-hoc bundle ${app.name}")
+            }
+
+            val (finalVerifyExit, finalVerifyOut) =
+                if (needsResign) runCmd("codesign", "--verify", "--deep", "--strict", app.path)
+                else initialVerifyExit to initialVerifyOut
+            if (finalVerifyExit != 0) {
+                throw GradleException("codesign --verify --deep --strict failed for ${app.name}:\n$finalVerifyOut")
             }
         }
     }
@@ -112,12 +170,13 @@ if (System.getProperty("os.name").startsWith("Mac")) {
     for (type in listOf("", "Release")) {
         val appDir = layout.buildDirectory.dir(if (type == "") "compose/binaries/main/app" else "compose/binaries/main-release/app")
         val stripName = "stripOtherChipSkia$type"
-        val verifyCheck = verifyNoOtherChipSkia
+        val verifyCheck = verifyAndSealAppDir
         val strip = if (tasks.names.contains(stripName)) {
             tasks.named(stripName).also { existing ->
                 existing.configure {
+                    val task = this
                     doLast {
-                        verifyCheck(appDir.get().asFile)
+                        verifyCheck(appDir.get().asFile, emptySet(), task.logger)
                     }
                 }
             }
@@ -128,39 +187,70 @@ if (System.getProperty("os.name").startsWith("Mac")) {
                 dependsOn("create${type}Distributable")
                 doLast {
                     val appDirFile = appDir.get().asFile
-                    val contents = appDirFile.listFiles { f -> f.name.endsWith(".app") }?.singleOrNull()
-                        ?.let { File(it, "Contents/app") } ?: return@doLast
-                    val unpacked = contents.list()?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
-                    if (unpacked.isEmpty()) return@doLast
-                    val isUnusedEntry = { name: String ->
-                        val base = name.substringAfterLast('/')
-                        base.startsWith("libskiko-macos-") && unpacked.none { base.startsWith(it) }
-                    }
-                    contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }.orEmpty().forEach { jar ->
-                        val names = java.util.zip.ZipFile(jar).use { zip -> zip.entries().toList().map { it.name } }
-                        if (names.none(isUnusedEntry)) return@forEach
-                        val stripped = File(jar.path + ".tmp")
-                        try {
-                            java.util.zip.ZipFile(jar).use { zip ->
-                                java.util.zip.ZipOutputStream(stripped.outputStream()).use { out ->
-                                    zip.entries().asSequence().filterNot { isUnusedEntry(it.name) }.forEach { entry ->
-                                        out.putNextEntry(java.util.zip.ZipEntry(entry.name).apply { time = entry.time })
-                                        zip.getInputStream(entry).use { it.copyTo(out) }
-                                        out.closeEntry()
+                    val apps = appDirFile.listFiles { f -> f.isDirectory && f.name.endsWith(".app") }
+                        ?.sortedBy { it.name }.orEmpty()
+                    if (apps.isEmpty()) return@doLast
+                    val modifiedApps = mutableSetOf<File>()
+                    for (app in apps) {
+                        val contents = File(app, "Contents/app")
+                        if (!contents.isDirectory) continue
+                        val unpacked = contents.list()?.filter { it.startsWith("libskiko-macos-") && it.endsWith(".dylib") }.orEmpty()
+                        if (unpacked.isEmpty()) continue
+                        val isUnusedEntry = { name: String ->
+                            val base = name.substringAfterLast('/')
+                            base.startsWith("libskiko-macos-") && unpacked.none { base.startsWith(it) }
+                        }
+                        val jarsToStrip = contents.listFiles { f -> f.name.startsWith("skiko-awt-runtime-macos-") && f.extension == "jar" }
+                            .orEmpty().filter { jar ->
+                                java.util.zip.ZipFile(jar).use { zip -> zip.entries().asSequence().any { isUnusedEntry(it.name) } }
+                            }
+                        if (jarsToStrip.isEmpty()) continue
+
+                        val infoProc = ProcessBuilder("codesign", "-dv", app.path).redirectErrorStream(true).start()
+                        val infoOut = infoProc.inputStream.bufferedReader().readText()
+                        val infoExit = infoProc.waitFor()
+                        val isAdHocOrUnsigned =
+                            (infoExit == 0 && infoOut.lineSequence().any { it.trim() == "Signature=adhoc" }) ||
+                                (infoExit != 0 && infoOut.contains("code object is not signed at all"))
+                        if (!isAdHocOrUnsigned) {
+                            throw GradleException("Refusing to strip Skia inside non-ad-hoc signed bundle ${app.name} (codesign -dv exit=$infoExit):\n$infoOut")
+                        }
+
+                        jarsToStrip.forEach { jar ->
+                            val stripped = File(jar.path + ".tmp")
+                            try {
+                                java.util.zip.ZipFile(jar).use { zip ->
+                                    java.util.zip.ZipOutputStream(stripped.outputStream()).use { out ->
+                                        zip.entries().asSequence().filterNot { isUnusedEntry(it.name) }.forEach { entry ->
+                                            out.putNextEntry(java.util.zip.ZipEntry(entry.name).apply { time = entry.time })
+                                            zip.getInputStream(entry).use { it.copyTo(out) }
+                                            out.closeEntry()
+                                        }
                                     }
                                 }
+                                val saved = jar.length() - stripped.length()
+                                check(stripped.renameTo(jar) || run { jar.delete(); stripped.renameTo(jar) }) { "could not replace $jar" }
+                                modifiedApps += app
+                                task.logger.lifecycle("Skia: removed the other chip's library from ${jar.name} (${saved / 1_048_576} MB)")
+                            } catch (e: Throwable) {
+                                stripped.delete()
+                                throw e
                             }
-                            val saved = jar.length() - stripped.length()
-                            check(stripped.renameTo(jar) || run { jar.delete(); stripped.renameTo(jar) }) { "could not replace $jar" }
-                            task.logger.lifecycle("Skia: removed the other chip's library from ${jar.name} (${saved / 1_048_576} MB)")
-                        } catch (e: Throwable) {
-                            stripped.delete()
-                            throw e
                         }
                     }
-                    verifyCheck(appDirFile)
+                    verifyCheck(appDirFile, modifiedApps, task.logger)
                 }
             }
+        }
+        tasks.matching { it.name == "create${type}Distributable" }.configureEach {
+            finalizedBy(strip)
+        }
+        tasks.matching {
+            (it.name.startsWith("create${type}Distributable") && it.name != "create${type}Distributable") ||
+                it.name.contains("PackagedNatives") ||
+                it.name.contains("SelfTestCheck")
+        }.configureEach {
+            mustRunAfter(strip)
         }
         tasks.matching { it.name == "vlcPluginCache$type" || it.name == "appCds$type" }.configureEach {
             dependsOn(strip)
