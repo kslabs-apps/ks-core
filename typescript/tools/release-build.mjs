@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_KEEP, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, forgetCheckedLock, lockHash, ownCrates, pruneTargetCacheDirs, rememberCheckedLock, verifyCargoCrateCache, writeTargetCacheMarker } from "./cargo-cache.mjs";
 import { FFMPEG_CACHE_KEEP, populateFfmpegCacheDir, prepareReleaseFfmpegCache, pruneFfmpegCacheDirs } from "./ffmpeg-cache.mjs";
 import { GIT_OID_HEX_SRC } from "./git-oid.mjs";
-import { DEFAULT_KEYCHAIN, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
+import { DEFAULT_KEYCHAIN, captureAndVerifyKeychainPassword, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, withSigningKeychain } from "./mac-keychain.mjs";
 import { attachSignature, checkPreTagDeviceRound, checkReferencedWorkflows, fetchDraft, normalizeHex, publishDraft, recordReleaseFilesStatus, sha256File, uploadDraftRelease, verifyDistForTree, verifyDraftDir, verifyOwnBuildFiles, writeChecksums } from "./release-files.mjs";
 import { parseApps, parseRenamedFrom } from "./desktop-apps.mjs";
 import { parseSums } from "./release-verify.mjs";
@@ -621,7 +621,7 @@ export function targetCacheName(config, src, platform, variant, rustcVersion) {
  * and result.json beside it. `job`: { config, platform, variant, version, repo, cargoHome,
  * targetCacheRoot, warm, previous, keychain, refApp }.
  */
-export async function buildHere(root, job, { run = runStep, start = startStep, exec = execFileSync, sign = withSigningKeychain } = {}) {
+export async function buildHere(root, job, { run = runStep, start = startStep, exec = execFileSync, sign = withSigningKeychain, passwordBuffer = null } = {}) {
   const { config, platform, variant, version, warm = false } = job;
   const src = join(root, "src"), out = join(root, "out");
   const steps = {}, result = { targetCache: { enabled: false, hit: false, key: null }, ffmpegCache: { enabled: false, hit: false, key: null }, steps, sizes: {}, programs: {} };
@@ -761,15 +761,21 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     if (platform === "mac") {
       for (const { app, prefix, vals } of built) runAppSteps(app, "mac.bundle", prefix, vals);
       if (variant === "prod") {
-        step("mac.sign", () => sign(job.keychain, (keychain) => {
-          const identity = resolveKeychainSigningIdentity(keychain, { requireTrusted: true, exec });
-          for (const { app, prefix, vals } of built) {
-            const refApp = !isMultiApp(config) ? job.refApp : app.mac?.installed;
-            const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp, version, firstSigned: app.mac?.firstSigned, exec });
-            if (!match.ok) throw new Error(`${isMultiApp(config) ? `${app.name}: ` : ""}${match.problem}`);
-            runAppSteps(app, "mac.sign", prefix, vals, { identity: identity.sha1 });
+        step("mac.sign", () => {
+          try {
+            return sign(job.keychain, (keychain) => {
+              const identity = resolveKeychainSigningIdentity(keychain, { requireTrusted: true, exec });
+              for (const { app, prefix, vals } of built) {
+                const refApp = !isMultiApp(config) ? job.refApp : app.mac?.installed;
+                const match = verifyInstalledAppCert({ keychainCertSha256: identity.sha256, keychainSha1: identity.sha1, refApp, version, firstSigned: app.mac?.firstSigned, exec });
+                if (!match.ok) throw new Error(`${isMultiApp(config) ? `${app.name}: ` : ""}${match.problem}`);
+                runAppSteps(app, "mac.sign", prefix, vals, { identity: identity.sha1 });
+              }
+            }, passwordBuffer ? { passwordBuffer } : undefined);
+          } finally {
+            if (passwordBuffer) passwordBuffer.fill(0);
           }
-        }));
+        });
       } else {
         for (const { app, prefix, vals } of built) runAppSteps(app, "mac.sign", prefix, vals, { identity: "-" });
       }
@@ -799,6 +805,7 @@ export async function buildHere(root, job, { run = runStep, start = startStep, e
     for (const name of parseSums(sumsText).keys()) result.sizes[name] = statSync(join(out, name)).size;
     return result;
   } finally {
+    if (passwordBuffer) passwordBuffer.fill(0);
     // The link goes before anything removes the folder around it: what is behind it stays.
     if (link) unlinkLink(link);
     result.seconds = since(began);
@@ -939,10 +946,27 @@ function fetchPrevious({ config, platform, version, repo, root }) {
   }
 }
 
+/** Reads an ephemeral secret buffer from stdin (zeroes intermediate chunks). */
+async function readStdinBuffer() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const combined = Buffer.concat(chunks);
+  for (const c of chunks) c.fill(0);
+  return combined;
+}
+
 /** One of the two halves as a program of its own; what it prints goes to `log`, or straight on. */
-function startHalf(command, root, log) {
+function startHalf(command, root, log, stdinBuffer = null) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [TOOL, command, "--root", root], { stdio: log ? ["ignore", "pipe", "pipe"] : "inherit" });
+    const stdinMode = stdinBuffer ? "pipe" : "ignore";
+    const stdio = log ? [stdinMode, "pipe", "pipe"] : [stdinMode, "inherit", "inherit"];
+    const child = spawn(process.execPath, [TOOL, command, "--root", root], { stdio });
+    if (stdinBuffer && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(stdinBuffer);
+    }
     if (log) {
       const file = createWriteStream(log);
       child.stdout.pipe(file, { end: false });
@@ -973,7 +997,8 @@ async function buildVariant(o, variant, work) {
     const job = { config, platform, variant, version, commit, repo, warm: o.warm, previous: variant === "prod" && !o.warm && fetchPrevious({ config, platform, version, repo, root }) };
     if (platform === "mac") {
       cpSync(o.src, join(root, "src"), { recursive: true, verbatimSymlinks: true });
-      Object.assign(job, { cargoHome: o.cargoHome, gradleHome: o.gradleHome || null, keychain: o.keychain, refApp: o.refApp });
+      const sendPw = variant === "prod" && Boolean(o.keychainPasswordBuf && o.keychainPasswordBuf.length > 0);
+      Object.assign(job, { cargoHome: o.cargoHome, gradleHome: o.gradleHome || null, keychain: o.keychain, refApp: o.refApp, ...(sendPw ? { hasKeychainPasswordStdin: true } : {}) });
       writeFileSync(join(root, "job.json"), JSON.stringify(job));
     } else {
       const stage = join(root, "stage");
@@ -989,10 +1014,11 @@ async function buildVariant(o, variant, work) {
     // The Mac asks for the password on this terminal; beside it the PC writes to a file.
     const log = platform === "windows" && platforms.length > 1 ? join(work, "windows.log") : null;
     if (log) console.log(`The Windows build writes to ${log}`);
-    halves.push({ platform, root, log });
+    const sendPw = platform === "mac" && variant === "prod" && o.keychainPasswordBuf?.length ? o.keychainPasswordBuf : null;
+    halves.push({ platform, root, log, sendPw });
   }
   // One that fails does not stop the other: both are reported together.
-  const codes = await Promise.all(halves.map((h) => startHalf(h.platform === "mac" ? "worker" : "windows", h.root, h.log)));
+  const codes = await Promise.all(halves.map((h) => startHalf(h.platform === "mac" ? "worker" : "windows", h.root, h.log, h.sendPw)));
   const results = {}, failed = [];
   halves.forEach((h, i) => {
     const file = join(h.root, "result.json");
@@ -1053,7 +1079,7 @@ async function build(o) {
  * with the real key), the previous release, the updater, the checksums, the update signature (a
  * throw-away key) and the checks after publishing. Builds and publishes nothing.
  */
-export function rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing = true }, { exec = execFileSync, sign = withSigningKeychain } = {}) {
+export function rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing = true }, { exec = execFileSync, sign = withSigningKeychain, passwordBuffer = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ks-rehearsal-"));
   const problems = [];
   const attempt = (name, fn) => {
@@ -1082,7 +1108,7 @@ export function rehearse({ config, repoDir, version, platforms, repo, keychain, 
           else exec("codesign", ["--force", "--sign", identity.sha1, appDir], { stdio: "inherit" });
           exec("codesign", ["--verify", "--deep", "--strict", appDir], { stdio: "inherit" });
         }
-      });
+      }, passwordBuffer ? { passwordBuffer } : undefined);
     });
     const files = join(dir, "files"), meta = join(dir, "meta");
     mkdirSync(files);
@@ -1163,7 +1189,12 @@ async function main(argv) {
     // On the PC the checked downloads came along; they replace nothing that Cargo.lock does not name.
     const came = join(root, "cargo-home");
     if (existsSync(came)) { forgetCheckedLock(job.cargoHome); cpSync(came, job.cargoHome, { recursive: true, force: true }); rmSync(came, { recursive: true, force: true }); }
-    await buildHere(root, job);
+    const passwordBuffer = job.hasKeychainPasswordStdin ? await readStdinBuffer() : null;
+    try {
+      await buildHere(root, job, { passwordBuffer });
+    } finally {
+      if (passwordBuffer) passwordBuffer.fill(0);
+    }
     return 0;
   }
   if (cmd === "checksums") { console.log(`files-sha256=${writeChecksums(o.files, o.meta).filesSha256}`); return 0; }
@@ -1255,23 +1286,34 @@ async function main(argv) {
   const keychain = o.keychain || DEFAULT_KEYCHAIN;
   const refApp = o["ref-app"] || config.mac?.installed;
   const signs = platforms.includes("mac") && (cmd === "rehearse" ? !o["no-signing"] : cmd === "build" && variants.includes("prod"));
-  if (signs) {
-    for (const targetApp of appsOnPlatform(config, "mac")) {
-      preflightMacSigningCert({ keychainName: keychain, refApp: !isMultiApp(config) ? refApp : targetApp.mac?.installed, version, firstSigned: targetApp.mac?.firstSigned });
+  let keychainPasswordBuf = null;
+  try {
+    if (signs) {
+      for (const targetApp of appsOnPlatform(config, "mac")) {
+        preflightMacSigningCert({ keychainName: keychain, refApp: !isMultiApp(config) ? refApp : targetApp.mac?.installed, version, firstSigned: targetApp.mac?.firstSigned });
+      }
+      if (process.stdin.isTTY) {
+        keychainPasswordBuf = await captureAndVerifyKeychainPassword(keychain);
+      }
     }
-  }
-  if (cmd === "rehearse") return rehearsed(rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] }));
-  if (cmd !== "preflight") {
-    const id = cacheIdOf(config);
-    const useGradleHome = config.gradle?.isolatedHome === true || typeof o["gradle-home"] === "string" || typeof o["win-gradle-home"] === "string";
-    await build({
-      config, repoDir, repo, version, commit: pf.commit, platforms, variants, warm: cmd === "warm-cache", work: o.work, winHost, keychain, refApp,
-      cargoHome: o["cargo-home"] || join(homedir(), "Library/Caches", `ks-release-cargo-home-${id}`),
-      winCargoHome: o["win-cargo-home"] || `C:/ks-release-cargo-home/${id}`,
-      gradleHome: useGradleHome ? (typeof o["gradle-home"] === "string" ? o["gradle-home"] : join(homedir(), "Library/Caches", `ks-release-gradle-home-${id}`)) : "",
-      winGradleHome: useGradleHome ? (typeof o["win-gradle-home"] === "string" ? o["win-gradle-home"] : `C:/ks-release-gradle-home/${id}`) : "",
-      winTargetCacheRoot: o["no-target-cache"] ? "" : o["win-target-cache"] || `C:/ks-release-target-cache/${id}`,
-    });
+    if (cmd === "rehearse") return rehearsed(rehearse({ config, repoDir, version, platforms, repo, keychain, refApp, signing: !o["no-signing"] }, { passwordBuffer: keychainPasswordBuf }));
+    if (cmd !== "preflight") {
+      const id = cacheIdOf(config);
+      const useGradleHome = config.gradle?.isolatedHome === true || typeof o["gradle-home"] === "string" || typeof o["win-gradle-home"] === "string";
+      await build({
+        config, repoDir, repo, version, commit: pf.commit, platforms, variants, warm: cmd === "warm-cache", work: o.work, winHost, keychain, refApp, keychainPasswordBuf,
+        cargoHome: o["cargo-home"] || join(homedir(), "Library/Caches", `ks-release-cargo-home-${id}`),
+        winCargoHome: o["win-cargo-home"] || `C:/ks-release-cargo-home/${id}`,
+        gradleHome: useGradleHome ? (typeof o["gradle-home"] === "string" ? o["gradle-home"] : join(homedir(), "Library/Caches", `ks-release-gradle-home-${id}`)) : "",
+        winGradleHome: useGradleHome ? (typeof o["win-gradle-home"] === "string" ? o["win-gradle-home"] : `C:/ks-release-gradle-home/${id}`) : "",
+        winTargetCacheRoot: o["no-target-cache"] ? "" : o["win-target-cache"] || `C:/ks-release-target-cache/${id}`,
+      });
+    }
+  } finally {
+    if (keychainPasswordBuf) {
+      keychainPasswordBuf.fill(0);
+      keychainPasswordBuf = null;
+    }
   }
   console.log(`release-build ${cmd}: OK (commit ${pf.commit})`);
   return 0;

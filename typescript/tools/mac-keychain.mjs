@@ -3,7 +3,7 @@
 // be the key the installed app was signed with. Used by release-build.mjs. macOS's own tools.
 // Never reads or prints a private key or a password.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,6 +11,269 @@ import { HEX_64, normalizeHex } from "./release-files.mjs";
 
 export const DEFAULT_KEYCHAIN = "ks-release";
 const SETUP = "run ks-core's typescript/tools/setup-release-keychain.sh first";
+const GLASS_SOUND = "/System/Library/Sounds/Glass.aiff";
+
+/**
+ * Triggers a non-blocking detached macOS chime (`Glass.aiff`) and frontmost
+ * `System Events` dialog (`giving up after 300`) before waiting on an interactive
+ * Keychain password prompt. Skipped outside macOS and under `NODE_TEST_CONTEXT`.
+ */
+export function notifyKeychainPrompt(keychainName = DEFAULT_KEYCHAIN, { spawnFn = spawn, env = process.env, platform = process.platform } = {}) {
+  if (platform !== "darwin" || env?.NODE_TEST_CONTEXT) return false;
+  const safeName = String(keychainName || DEFAULT_KEYCHAIN).replace(/[^A-Za-z0-9._ -]/g, "").slice(0, 64) || DEFAULT_KEYCHAIN;
+  const msg = `KS Labs release signing needs the password for keychain ${safeName} in the terminal.`;
+  try {
+    const sound = spawnFn("afplay", [GLASS_SOUND], { detached: true, stdio: "ignore" });
+    sound?.on?.("error", () => {});
+    sound?.unref?.();
+  } catch { /* best-effort alert */ }
+  try {
+    const dialog = spawnFn(
+      "osascript",
+      ["-e", `tell application "System Events" to display dialog "${msg}" with title "KS Labs Release" buttons {"OK"} default button "OK" giving up after 300`],
+      { detached: true, stdio: "ignore" },
+    );
+    dialog?.on?.("error", () => {});
+    dialog?.unref?.();
+  } catch { /* best-effort alert */ }
+  return true;
+}
+
+/** Rejects empty or control-character-bearing secret/path bytes before piping into `security -i`. */
+function assertNoControlBytes(buf, label) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) {
+    throw new Error(`${label} must be a non-empty Buffer`);
+  }
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i];
+    if (b < 0x20 || b === 0x7f) {
+      throw new Error(`${label} must not contain control characters or newlines`);
+    }
+  }
+}
+
+/** Quotes a UTF-8 Buffer for `security -i` stdin (`\` and `"` escaped). Caller must zero returned Buffer. */
+function quoteSecurityArgBuffer(rawBuf, label) {
+  assertNoControlBytes(rawBuf, label);
+  const out = [];
+  out.push(0x22); // "
+  for (let i = 0; i < rawBuf.length; i++) {
+    const b = rawBuf[i];
+    if (b === 0x5c || b === 0x22) out.push(0x5c); // escape \ or "
+    out.push(b);
+  }
+  out.push(0x22); // "
+  return Buffer.from(out);
+}
+
+/** Builds a `security -i` stdin command Buffer (never exposes `-p <password>` in argv). */
+function buildUnlockInteractiveInput(kcPath, passwordBuf, { relockImmediately = false } = {}) {
+  const pathRaw = Buffer.from(String(kcPath), "utf8");
+  const qPath = quoteSecurityArgBuffer(pathRaw, "keychain path");
+  const qPw = quoteSecurityArgBuffer(passwordBuf, "keychain password");
+  try {
+    const parts = [
+      Buffer.from("unlock-keychain -p ", "utf8"),
+      qPw,
+      Buffer.from(" ", "utf8"),
+      qPath,
+      Buffer.from("\n", "utf8"),
+    ];
+    if (relockImmediately) {
+      parts.push(Buffer.from("lock-keychain ", "utf8"), qPath, Buffer.from("\n", "utf8"));
+    }
+    return Buffer.concat(parts);
+  } finally {
+    pathRaw.fill(0);
+    qPath.fill(0);
+    qPw.fill(0);
+  }
+}
+
+/**
+ * Runs `security -i` strictly with stdin payload (`args` is always `["-i"]`, zero `-p` argv).
+ * Treats both non-zero exit status and `security:` lines on stderr as failure.
+ */
+export function runSecurityInteractive(inputBuf, { spawnSyncFn = spawnSync } = {}) {
+  const r = spawnSyncFn("security", ["-i"], {
+    input: inputBuf,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  if (r?.error) throw r.error;
+  const stderr = String(r?.stderr ?? "");
+  if (r?.status !== 0 || /^security:/m.test(stderr)) {
+    const detail = stderr.trim().split("\n")[0] || `exit ${r?.status ?? 1}`;
+    throw new Error(`security -i failed: ${detail}`);
+  }
+  return String(r?.stdout ?? "");
+}
+
+/**
+ * Unlocks `kcPath` via `security -i` stdin (and immediately re-locks when `relockImmediately` is true).
+ * Zeroes the temporary stdin buffer in `finally`. Never places `-p` or the password in argv.
+ */
+export function unlockKeychainViaInteractive(
+  kcPath,
+  passwordBuf,
+  { relockImmediately = false, exec = execFileSync, spawnInteractive = runSecurityInteractive } = {},
+) {
+  let inputBuf = null;
+  let relockErr = null;
+  let primaryErr = null;
+  try {
+    inputBuf = buildUnlockInteractiveInput(kcPath, passwordBuf, { relockImmediately });
+    spawnInteractive(inputBuf);
+  } catch (e) {
+    primaryErr = e;
+  } finally {
+    if (inputBuf) inputBuf.fill(0);
+    if (relockImmediately) {
+      try {
+        exec("security", ["lock-keychain", kcPath], { stdio: ["ignore", "pipe", "pipe"] });
+      } catch (e) {
+        relockErr = e;
+      }
+    }
+  }
+  if (primaryErr) throw primaryErr;
+  if (relockErr) throw relockErr;
+}
+
+/**
+ * Prompts hidden for a keychain password from an interactive TTY directly into an ephemeral Buffer.
+ * Rejects control characters and newlines; zeroes intermediate buffers on resize/abort.
+ */
+export function promptKeychainPasswordHidden(promptText, { stdin = process.stdin, stderr = process.stderr } = {}) {
+  if (!stdin?.isTTY) {
+    throw new Error("interactive TTY required for upfront keychain password prompt");
+  }
+  return new Promise((resolvePw, rejectPw) => {
+    let cap = 256;
+    let buf = Buffer.alloc(cap);
+    let len = 0;
+    const wasRaw = stdin.isRaw;
+    let settled = false;
+
+    const cleanup = () => {
+      stdin.removeListener("data", onData);
+      try { stdin.setRawMode?.(Boolean(wasRaw)); } catch { /* ignore */ }
+      stdin.pause?.();
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      buf.fill(0);
+      stderr.write?.("\n");
+      rejectPw(err);
+    };
+    const grow = (needed) => {
+      if (needed <= cap) return;
+      const nextCap = Math.max(cap * 2, needed);
+      const next = Buffer.alloc(nextCap);
+      buf.copy(next, 0, 0, len);
+      buf.fill(0);
+      buf = next;
+      cap = nextCap;
+    };
+    const onData = (chunk) => {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      try {
+        for (let i = 0; i < bytes.length; i++) {
+          const b = bytes[i];
+          if (b === 0x03) { // Ctrl-C
+            fail(new Error("keychain password prompt cancelled"));
+            return;
+          }
+          if (b === 0x0d || b === 0x0a) { // Enter
+            if (settled) return;
+            settled = true;
+            cleanup();
+            const secret = Buffer.alloc(len);
+            buf.copy(secret, 0, 0, len);
+            buf.fill(0);
+            stderr.write?.("\n");
+            resolvePw(secret);
+            return;
+          }
+          if (b === 0x7f || b === 0x08) { // Backspace
+            if (len > 0) buf[--len] = 0;
+            continue;
+          }
+          if (b === 0x15) { // Ctrl-U
+            buf.fill(0, 0, len);
+            len = 0;
+            continue;
+          }
+          if (b < 0x20) {
+            fail(new Error("keychain password must not contain control characters"));
+            return;
+          }
+          grow(len + 1);
+          buf[len++] = b;
+        }
+      } finally {
+        if (Buffer.isBuffer(chunk)) chunk.fill(0);
+      }
+    };
+
+    stderr.write?.(promptText);
+    stdin.setRawMode?.(true);
+    stdin.resume?.();
+    stdin.on("data", onData);
+  });
+}
+
+/**
+ * Prompts hidden upfront for the release keychain password and immediately verifies it via
+ * `security -i` stdin (`unlock-keychain` + immediate `lock-keychain`, zero `-p` in argv).
+ * Caller MUST zero the returned Buffer (`buf.fill(0)`) inside `finally` after signing.
+ */
+export async function captureAndVerifyKeychainPassword(
+  keychainName = DEFAULT_KEYCHAIN,
+  {
+    maxAttempts = 3,
+    prompt = (label) => promptKeychainPasswordHidden(label),
+    exec = execFileSync,
+    spawnInteractive = runSecurityInteractive,
+    alert = notifyKeychainPrompt,
+  } = {},
+) {
+  const kcPath = resolveKeychainPath(keychainName);
+  if (!existsSync(kcPath)) {
+    throw new Error(`release signing keychain not found: ${kcPath} (${SETUP})`);
+  }
+  const tries = Math.max(1, maxAttempts);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    alert?.(keychainName);
+    let pwBuf = null;
+    try {
+      const label = attempt === 1
+        ? `Enter password for macOS signing keychain "${keychainName}" (verified now, re-locked immediately): `
+        : `Retry (${attempt}/${tries}) password for macOS signing keychain "${keychainName}": `;
+      pwBuf = await prompt(label);
+      assertNoControlBytes(pwBuf, "keychain password");
+      unlockKeychainViaInteractive(kcPath, pwBuf, {
+        relockImmediately: true,
+        exec,
+        spawnInteractive,
+      });
+      console.log(`Mac signing keychain "${keychainName}" verified and re-locked before compile.`);
+      const verified = pwBuf;
+      pwBuf = null;
+      return verified;
+    } catch (e) {
+      if (pwBuf) pwBuf.fill(0);
+      lastErr = e;
+      if (attempt < tries) {
+        console.error(`Keychain verification failed (attempt ${attempt} of ${tries}); try again.`);
+      }
+    }
+  }
+  throw lastErr;
+}
 
 /**
  * Verifies the `ks-release` keychain signing certificate SHA-256 matches the
@@ -148,7 +411,18 @@ export function parseCodesigningIdentities(output) {
  * a typing mistake. Always restores the exact previous search list and locks the keychain in
  * `finally`, even when `fn` throws.
  */
-export function withSigningKeychain(keychainName, fn, { exec = execFileSync, unlock = null, maxUnlockAttempts = 3 } = {}) {
+export function withSigningKeychain(
+  keychainName,
+  fn,
+  {
+    exec = execFileSync,
+    unlock = null,
+    maxUnlockAttempts = 3,
+    passwordBuffer = null,
+    spawnInteractive = runSecurityInteractive,
+    alert = notifyKeychainPrompt,
+  } = {},
+) {
   const kcPath = resolveKeychainPath(keychainName);
   if (!existsSync(kcPath)) {
     throw new Error(`release signing keychain not found: ${kcPath} (${SETUP})`);
@@ -164,17 +438,34 @@ export function withSigningKeychain(keychainName, fn, { exec = execFileSync, unl
   });
   try {
     let lastErr = null;
-    const tries = Math.max(1, maxUnlockAttempts);
-    for (let attempt = 1; attempt <= tries; attempt++) {
+    if (passwordBuffer && Buffer.isBuffer(passwordBuffer) && passwordBuffer.length > 0 && !unlock) {
       try {
-        if (unlock) unlock(kcPath, attempt);
-        else exec("security", ["unlock-keychain", kcPath], { stdio: "inherit" });
-        lastErr = null;
-        break;
+        unlockKeychainViaInteractive(kcPath, passwordBuffer, {
+          relockImmediately: false,
+          exec,
+          spawnInteractive,
+        });
       } catch (e) {
         lastErr = e;
-        if (attempt < tries) {
-          console.error(`Keychain unlock failed (attempt ${attempt} of ${tries}); try again.`);
+        console.error("Pre-verified keychain password unlock failed; falling back to interactive prompt.");
+      }
+    }
+    if (!passwordBuffer || passwordBuffer.length === 0 || unlock || lastErr) {
+      const tries = Math.max(1, maxUnlockAttempts);
+      for (let attempt = 1; attempt <= tries; attempt++) {
+        try {
+          if (unlock) unlock(kcPath, attempt);
+          else {
+            alert?.(keychainName);
+            exec("security", ["unlock-keychain", kcPath], { stdio: "inherit" });
+          }
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt < tries) {
+            console.error(`Keychain unlock failed (attempt ${attempt} of ${tries}); try again.`);
+          }
         }
       }
     }

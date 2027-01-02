@@ -3,13 +3,17 @@ package com.ks.utility.journal
 import com.ks.utility.json.Json
 import com.ks.utility.json.KsUtilityInternal
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.channels.FileChannel
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.util.logging.Logger
 
 /**
  * Shared constants for the Spec 96 §2 / D113 / D114 local zero-network ledger.
@@ -193,11 +197,17 @@ class FaultJournal(
             raw: String,
             nowSecs: Long,
             journalEnabled: Boolean = true,
+        ): FaultJournal = decodeBytes(raw.toByteArray(Charsets.UTF_8), nowSecs, journalEnabled)
+
+        @OptIn(KsUtilityInternal::class)
+        internal fun decodeBytes(
+            rawBytes: ByteArray,
+            nowSecs: Long,
+            journalEnabled: Boolean = true,
         ): FaultJournal {
             val parsed = ArrayList<FaultEntry>()
-            for (line in raw.lineSequence()) {
-                val trimmed = line.trim()
-                if (trimmed.isEmpty()) continue
+            for (rawLine in splitRawLines(rawBytes)) {
+                val trimmed = decodeStrictUtf8(rawLine) ?: continue
                 val obj = Json.parse(trimmed) as? Map<*, *> ?: continue
                 if (!obj.keys.all { it is String && it in allowedKeys }) continue
 
@@ -377,18 +387,27 @@ class UserNotesLedger(
 
     companion object {
         @OptIn(KsUtilityInternal::class)
-        fun decode(raw: String): UserNotesLedger = decodeWithRejected(raw).first
+        fun decode(raw: String): UserNotesLedger = decodeBytesWithRejected(raw.toByteArray(Charsets.UTF_8)).first
 
         @OptIn(KsUtilityInternal::class)
         internal fun decodeWithRejected(raw: String): Pair<UserNotesLedger, List<String>> {
+            val (ledger, rejectedBytes) = decodeBytesWithRejected(raw.toByteArray(Charsets.UTF_8))
+            return ledger to rejectedBytes.map { it.toString(Charsets.UTF_8) }
+        }
+
+        @OptIn(KsUtilityInternal::class)
+        internal fun decodeBytesWithRejected(rawBytes: ByteArray): Pair<UserNotesLedger, List<ByteArray>> {
             val parsed = ArrayList<UserNote>()
-            val rejected = ArrayList<String>()
-            for (line in raw.lineSequence()) {
-                val trimmed = line.trim()
-                if (trimmed.isEmpty()) continue
+            val rejected = ArrayList<ByteArray>()
+            for (rawLine in splitRawLines(rawBytes)) {
+                val trimmed = decodeStrictUtf8(rawLine)
+                if (trimmed == null) {
+                    rejected.add(rawLine)
+                    continue
+                }
                 val obj = Json.parse(trimmed) as? Map<*, *>
                 if (obj == null) {
-                    rejected.add(trimmed)
+                    rejected.add(rawLine)
                     continue
                 }
 
@@ -419,7 +438,7 @@ class UserNotesLedger(
                     text == null ||
                     !harvestedValid
                 ) {
-                    rejected.add(trimmed)
+                    rejected.add(rawLine)
                     continue
                 }
                 val harvestedAt = (harvestedRaw as? Json.JsonNumber)?.text?.toLongOrNull()
@@ -445,10 +464,23 @@ class UserNotesLedger(
 }
 
 /**
+ * Outcome details returned by [LedgerStore.saveUserNotesWithStatus].
+ * Surfaces when the 5 MiB `user-notes.jsonl.corrupt` sidecar cap is reached so callers can notify
+ * without exposing note contents or paths.
+ */
+data class SaveNotesResult(
+    val corruptSidecarFull: Boolean = false,
+    val corruptLinesWritten: Int = 0,
+    val corruptLinesDropped: Int = 0,
+)
+
+/**
  * Pure-JDK atomic file helpers for `<appDataDir>/ledger/`.
  * Performs zero network I/O and rejects symlinks.
  */
 object LedgerStore {
+    private val logger: Logger = Logger.getLogger("com.ks.utility.journal.LedgerStore")
+
     fun loadFaultJournal(
         ledgerDir: Path,
         nowSecs: Long,
@@ -458,7 +490,7 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return FaultJournal(journalEnabled = journalEnabled)
         }
-        return FaultJournal.decode(Files.readString(file, Charsets.UTF_8), nowSecs, journalEnabled)
+        return FaultJournal.decodeBytes(Files.readAllBytes(file), nowSecs, journalEnabled)
     }
 
     fun saveFaultJournal(ledgerDir: Path, journal: FaultJournal) {
@@ -470,32 +502,105 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return UserNotesLedger()
         }
-        return UserNotesLedger.decode(Files.readString(file, Charsets.UTF_8))
+        return UserNotesLedger.decodeBytesWithRejected(Files.readAllBytes(file)).first
     }
 
     fun saveUserNotes(ledgerDir: Path, ledger: UserNotesLedger) {
+        saveUserNotesWithStatus(ledgerDir, ledger)
+    }
+
+    fun saveUserNotesWithStatus(ledgerDir: Path, ledger: UserNotesLedger): SaveNotesResult =
+        saveUserNotesWithWriter(ledgerDir, ledger, ::writeFullyAndForce)
+
+    internal fun saveUserNotesWithWriter(
+        ledgerDir: Path,
+        ledger: UserNotesLedger,
+        writer: (Path, ByteArray) -> Unit,
+    ): SaveNotesResult {
         require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
         val existing = ledgerDir.resolve(LedgerConstants.USER_NOTES_FILE)
         require(!Files.isSymbolicLink(existing)) { "${LedgerConstants.USER_NOTES_FILE} must not be a symlink" }
+        var status = SaveNotesResult()
         if (Files.isRegularFile(existing)) {
-            val rejected = UserNotesLedger.decodeWithRejected(Files.readString(existing, Charsets.UTF_8)).second
+            val rejected = UserNotesLedger.decodeBytesWithRejected(Files.readAllBytes(existing)).second
             if (rejected.isNotEmpty()) {
-                appendCorruptSidecar(ledgerDir, LedgerConstants.USER_NOTES_FILE, rejected)
+                status = appendCorruptSidecarBytes(ledgerDir, LedgerConstants.USER_NOTES_FILE, rejected)
             }
         }
-        writeAtomic(ledgerDir, LedgerConstants.USER_NOTES_FILE, ledger.encode())
+        writeAtomic(ledgerDir, LedgerConstants.USER_NOTES_FILE, ledger.encode(), writer)
+        return status
     }
 
     internal fun appendCorruptSidecar(ledgerDir: Path, fileName: String, lines: List<String>) {
+        appendCorruptSidecarBytes(ledgerDir, fileName, lines.map { it.toByteArray(Charsets.UTF_8) })
+    }
+
+    internal fun appendCorruptSidecarBytes(
+        ledgerDir: Path,
+        fileName: String,
+        lines: List<ByteArray>,
+    ): SaveNotesResult {
         require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
         val sidecar = ledgerDir.resolve("$fileName.corrupt")
         require(!Files.isSymbolicLink(sidecar)) { "$fileName.corrupt must not be a symlink" }
-        val currentSize = if (Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) Files.size(sidecar) else 0L
+        val exists = Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)
+        val currentSize = if (exists) Files.size(sidecar) else 0L
+        val existingSet = HashSet<RawByteKey>()
+        if (exists && currentSize > 0L) {
+            for (existingLine in splitRawLines(Files.readAllBytes(sidecar))) {
+                existingSet.add(RawByteKey(existingLine))
+            }
+        }
+        val toAppend = ArrayList<ByteArray>()
+        for (line in lines) {
+            if (line.isEmpty()) continue
+            val key = RawByteKey(line)
+            if (existingSet.add(key)) {
+                toAppend.add(line)
+            }
+        }
+        if (toAppend.isEmpty()) {
+            return SaveNotesResult()
+        }
         val remaining = (LedgerConstants.MAX_BYTES.toLong() - currentSize).coerceAtLeast(0L)
-        if (remaining == 0L) return
-        val bytes = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
-        val toWrite = if (bytes.size.toLong() <= remaining) bytes else bytes.copyOf(remaining.toInt())
+        if (remaining == 0L) {
+            logger.warning("$fileName.corrupt reached ${LedgerConstants.MAX_BYTES} byte cap; ${toAppend.size} corrupt line(s) dropped")
+            return SaveNotesResult(
+                corruptSidecarFull = true,
+                corruptLinesWritten = 0,
+                corruptLinesDropped = toAppend.size,
+            )
+        }
+        val payload = joinRawLines(toAppend)
+        val capReached = payload.size.toLong() > remaining
+        val toWrite = if (!capReached) payload else payload.copyOf(remaining.toInt())
         Files.write(sidecar, toWrite, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+
+        if (capReached) {
+            var used = 0L
+            var completeCount = 0
+            for (line in toAppend) {
+                val needed = line.size.toLong() + 1L
+                if (used + needed <= remaining) {
+                    used += needed
+                    completeCount++
+                } else {
+                    break
+                }
+            }
+            val droppedCount = toAppend.size - completeCount
+            logger.warning("$fileName.corrupt reached ${LedgerConstants.MAX_BYTES} byte cap; $droppedCount corrupt line(s) dropped")
+            return SaveNotesResult(
+                corruptSidecarFull = true,
+                corruptLinesWritten = completeCount,
+                corruptLinesDropped = droppedCount,
+            )
+        }
+        return SaveNotesResult(
+            corruptSidecarFull = false,
+            corruptLinesWritten = toAppend.size,
+            corruptLinesDropped = 0,
+        )
     }
 
     internal fun writeAtomic(
@@ -528,6 +633,54 @@ object LedgerStore {
             channel.force(true)
         }
     }
+}
+
+private class RawByteKey(val bytes: ByteArray) {
+    override fun equals(other: Any?): Boolean = other is RawByteKey && bytes.contentEquals(other.bytes)
+    override fun hashCode(): Int = bytes.contentHashCode()
+}
+
+private fun isAsciiTrimByte(b: Byte): Boolean = b == 0x20.toByte() || b == 0x09.toByte() || b == 0x0D.toByte()
+
+private fun splitRawLines(bytes: ByteArray): List<ByteArray> {
+    val result = ArrayList<ByteArray>()
+    var lineStart = 0
+    for (i in 0..bytes.size) {
+        if (i == bytes.size || bytes[i] == 0x0A.toByte()) {
+            var s = lineStart
+            var e = i
+            while (s < e && isAsciiTrimByte(bytes[s])) s++
+            while (e > s && isAsciiTrimByte(bytes[e - 1])) e--
+            if (e > s) {
+                result.add(bytes.copyOfRange(s, e))
+            }
+            lineStart = i + 1
+        }
+    }
+    return result
+}
+
+private fun joinRawLines(lines: List<ByteArray>): ByteArray {
+    var total = 0
+    for (line in lines) total += line.size + 1
+    val out = ByteArray(total)
+    var pos = 0
+    for (line in lines) {
+        line.copyInto(out, pos)
+        pos += line.size
+        out[pos++] = 0x0A.toByte()
+    }
+    return out
+}
+
+private fun decodeStrictUtf8(bytes: ByteArray): String? = try {
+    Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+} catch (_: CharacterCodingException) {
+    null
 }
 
 private fun safeSub(a: Long, b: Long): Long {

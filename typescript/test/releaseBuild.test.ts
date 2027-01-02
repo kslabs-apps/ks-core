@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore: a plain JavaScript module
 import { CHECKED_LOCK_MARKER, TARGET_CACHE_MARKER, assertDedicatedReleaseCargoHome, computeTargetCacheKey, lockHash, ownCrates, parseCargoLockChecksums, pruneTargetCacheDirs, verifyCargoCrateCache, writeTargetCacheMarker } from "../tools/cargo-cache.mjs";
 // @ts-ignore: a plain JavaScript module
-import { parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, verifyInstalledAppCert, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
+import { captureAndVerifyKeychainPassword, notifyKeychainPrompt, parseCodesigningIdentities, parseKeychainList, preflightMacSigningCert, resolveKeychainSigningIdentity, unlockKeychainViaInteractive, verifyInstalledAppCert, verifyMacCertMatch, withSigningKeychain } from "../tools/mac-keychain.mjs";
 // @ts-ignore: a plain JavaScript module
 import { MIN_FREE_DISK_BYTES, appsOf, assertDedicatedReleaseGradleHome, assertEmptyOrNewDir, buildHere, buildOnWindows, checkMacGradleToolchain, checkPowerStatus, configProblems, desktopAppsForVerify, expectedPrimaryFiles, extractCleanArchive, fetchedProblems, formatReleaseMetrics, isGradleApp, isMultiApp, isSafeRemoteBuildDir, loadConfig, rehearse, remoteHasCrates, remoteScript, removeOnWindows, runPreflight, runStep, startStep, stepsOf, targetCacheName } from "../tools/release-build.mjs";
 // @ts-ignore: a plain JavaScript module
@@ -347,6 +347,121 @@ test("the keychain is open only while signing, with three tries, and always lock
   assert.deepEqual(log.slice(-2), closed);
   assert.throws(() => withSigningKeychain(file, () => { throw new Error("codesign failed"); }, { exec: keys(log), unlock: () => {} }), /codesign failed/);
   assert.deepEqual(log.slice(-2), closed);
+});
+
+// issue: KU-093
+test("upfront keychain check uses security -i stdin only, re-locks immediately, alerts outside tests, and zeroes buffers", posix, async () => {
+  const file = join(temp(), "ks-release.keychain-db");
+  writeFileSync(file, "x");
+  const execLog: string[] = [];
+  const stdinPayloads: string[] = [];
+  let alerts = 0;
+
+  const secret = 'pa"ss\\word';
+  let capturedInputRef: Buffer | null = null;
+  const verifiedBuf = await captureAndVerifyKeychainPassword(file, {
+    exec: (cmd: string, args: string[]) => {
+      execLog.push([basename(cmd), ...args].join(" "));
+      assert.ok(!args.includes("-p"), "password must never be passed via -p argv");
+      assert.ok(!args.join(" ").includes(secret), "password must never appear in argv");
+      return "";
+    },
+    spawnInteractive: (buf: Buffer) => {
+      capturedInputRef = buf;
+      stdinPayloads.push(buf.toString("utf8"));
+      return "";
+    },
+    prompt: async () => Buffer.from(secret, "utf8"),
+    alert: () => { alerts++; },
+  });
+
+  assert.equal(alerts, 1);
+  assert.equal(stdinPayloads.length, 1);
+  assert.equal(
+    stdinPayloads[0],
+    `unlock-keychain -p "pa\\"ss\\\\word" "${file}"\nlock-keychain "${file}"\n`,
+  );
+  assert.ok(capturedInputRef!.every((b: number) => b === 0), "stdin buffer must be zeroed after verification");
+  assert.deepEqual(execLog, [`security lock-keychain ${file}`], "must also ensure keychain is locked in finally");
+  assert.equal(verifiedBuf.toString("utf8"), secret);
+  verifiedBuf.fill(0);
+
+  // Control characters / newlines rejected and buffer zeroed.
+  let badBuf: Buffer | null = null;
+  await assert.rejects(
+    captureAndVerifyKeychainPassword(file, {
+      maxAttempts: 1,
+      prompt: async () => { badBuf = Buffer.from("abc\ndef", "utf8"); return badBuf; },
+      spawnInteractive: () => { throw new Error("must not invoke security -i"); },
+      alert: () => {},
+    }),
+    /control characters/,
+  );
+  assert.ok(badBuf!.every((b: number) => b === 0), "rejected password buffer must be zeroed");
+
+  // Failure during interactive unlock zeroes temporary stdin buffer and still locks keychain.
+  const failExecLog: string[] = [];
+  let failInputRef: Buffer | null = null;
+  assert.throws(() => {
+    unlockKeychainViaInteractive(file, Buffer.from("wrong", "utf8"), {
+      relockImmediately: true,
+      exec: (cmd: string, args: string[]) => { failExecLog.push([basename(cmd), ...args].join(" ")); return ""; },
+      spawnInteractive: (buf: Buffer) => { failInputRef = buf; throw new Error("security -i failed"); },
+    });
+  }, /security -i failed/);
+  assert.ok(failInputRef!.every((b: number) => b === 0), "stdin buffer must be zeroed on failure");
+  assert.deepEqual(failExecLog, [`security lock-keychain ${file}`]);
+
+  // withSigningKeychain uses passwordBuffer via security -i stdin (no -p argv) and locks in finally.
+  const signExecLog: string[] = [];
+  const signInputs: string[] = [];
+  const pw = Buffer.from("s3cr3t", "utf8");
+  assert.equal(
+    withSigningKeychain(file, () => "signed", {
+      exec: (cmd: string, args: string[]) => {
+        assert.ok(!args.includes("-p"));
+        signExecLog.push([basename(cmd), ...args].join(" "));
+        return cmd === "security" && args[0] === "list-keychains" && !args.includes("-s") ? '    "/Users/a/login.keychain-db"\n' : "";
+      },
+      passwordBuffer: pw,
+      spawnInteractive: (buf: Buffer) => { signInputs.push(buf.toString("utf8")); return ""; },
+      alert: () => { throw new Error("should not alert when pre-verified password succeeds"); },
+    }),
+    "signed",
+  );
+  assert.equal(signInputs[0], `unlock-keychain -p "s3cr3t" "${file}"\n`);
+  assert.deepEqual(signExecLog.slice(-2), ["security list-keychains -d user -s /Users/a/login.keychain-db", `security lock-keychain ${file}`]);
+  pw.fill(0);
+
+  // buildHere zeroes passwordBuffer on both success and failure.
+  for (const shouldFail of [false, true]) {
+    const w = workFolder("prod", { platform: "mac", keychain: "k", refApp: "/Applications/Sample Code.app" });
+    const secretBuf = Buffer.from("ephemeral-pw", "utf8");
+    const sign = (_: string, fn: (path: string) => unknown, opts: any) => {
+      assert.equal(opts?.passwordBuffer, secretBuf);
+      if (shouldFail) throw new Error("sign boom");
+      return fn("/k");
+    };
+    const run = appSteps(w.root, []);
+    if (shouldFail) {
+      await assert.rejects(buildHere(w.root, w.job, { sign, exec: keys([]), run, passwordBuffer: secretBuf }), /sign boom/);
+    } else {
+      await buildHere(w.root, w.job, { sign, exec: keys([]), run, passwordBuffer: secretBuf });
+    }
+    assert.ok(secretBuf.every((b) => b === 0), `passwordBuffer must be zeroed (shouldFail=${shouldFail})`);
+  }
+
+  // notifyKeychainPrompt skips under NODE_TEST_CONTEXT and spawns detached afplay + osascript on macOS otherwise.
+  const spawned: string[] = [];
+  const fakeSpawn = (cmd: string, args: string[], opts: any) => {
+    spawned.push(`${cmd}:${opts.detached}:${opts.stdio}`);
+    assert.ok(args.length > 0);
+    return { on() {}, unref() {} };
+  };
+  assert.equal(notifyKeychainPrompt("ks-release", { spawnFn: fakeSpawn, env: { NODE_TEST_CONTEXT: "child" }, platform: "darwin" }), false);
+  assert.equal(spawned.length, 0);
+  assert.equal(notifyKeychainPrompt("ks-release", { spawnFn: fakeSpawn, env: {}, platform: "darwin" }), true);
+  assert.deepEqual(spawned, ["afplay:true:ignore", "osascript:true:ignore"]);
 });
 
 test("one certificate listed twice is one, two are refused, and it must be the installed app's", posix, () => {
