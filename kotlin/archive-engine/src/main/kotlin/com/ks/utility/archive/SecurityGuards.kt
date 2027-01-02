@@ -201,7 +201,11 @@ object SecurityGuards {
         return null
     }
 
-    internal fun createDirectoriesSafely(destinationReal: Path, segments: List<String>): UnsafeEntryReason? {
+    internal fun createDirectoriesSafely(
+        destinationReal: Path,
+        segments: List<String>,
+        onDirectoryCreated: ((Path) -> Unit)? = null,
+    ): UnsafeEntryReason? {
         var current = destinationReal
         for (segment in segments) {
             current = current.resolve(segment)
@@ -222,6 +226,7 @@ object SecurityGuards {
                 if (!real.startsWith(destinationReal)) {
                     return UnsafeEntryReason.SYMLINK_ESCAPE
                 }
+                onDirectoryCreated?.invoke(current)
             }
         }
         return null

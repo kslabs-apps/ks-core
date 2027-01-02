@@ -12,6 +12,7 @@ import com.ks.utility.archive.ExtractOptions
 import com.ks.utility.archive.ExtractProgress
 import com.ks.utility.archive.ExtractReport
 import com.ks.utility.archive.ExtractionSession
+import com.ks.utility.archive.OriginMarkCollector
 import com.ks.utility.archive.ProgressListener
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SmartExtractPlan
@@ -76,6 +77,7 @@ internal object ZipReader {
         options: ExtractOptions,
         archiveNameHint: String,
         maxWorkers: Int = ZipWriter.DEFAULT_MAX_WORKERS,
+        originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
     ): ArchiveResult<ExtractReport> {
         return try {
             ZipSpec.openChannel(source).use { channel ->
@@ -88,7 +90,7 @@ internal object ZipReader {
                     null
                 }
                 val effectiveDest = if (smartPlan != null && smartPlan.usedSubfolder) {
-                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory)
+                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory, originCollector::recordDirectory)
                 } else {
                     baseDest
                 }
@@ -104,6 +106,7 @@ internal object ZipReader {
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
                     checkDiskSpace = true,
+                    originCollector = originCollector,
                 )
 
                 val workers = minOf(Runtime.getRuntime().availableProcessors().coerceAtLeast(1), maxWorkers.coerceAtLeast(1))
@@ -245,6 +248,7 @@ internal object ZipReader {
                             }
                             Files.move(tempFile, targetPath, StandardCopyOption.REPLACE_EXISTING)
                             promoted = true
+                            session.recordOriginFile(targetPath)
                             if (options.preserveModificationTime) {
                                 entry.lastModifiedEpochMs?.let { mtime ->
                                     runCatching { Files.setLastModifiedTime(targetPath, FileTime.fromMillis(mtime)) }

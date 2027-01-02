@@ -19,6 +19,7 @@ import com.ks.utility.archive.ExtractOptions
 import com.ks.utility.archive.ExtractProgress
 import com.ks.utility.archive.ExtractReport
 import com.ks.utility.archive.ExtractionSession
+import com.ks.utility.archive.OriginMarkCollector
 import com.ks.utility.archive.ProgressListener
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SmartExtractPlan
@@ -86,6 +87,7 @@ internal object TarBackend {
         destination: Path,
         options: ExtractOptions,
         archiveNameHint: String,
+        originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
     ): ArchiveResult<ExtractReport> {
         val preListing = if (options.smartExtract || options.progressListener != null) {
             when (val r = list(source, format, options.cancellationToken, options.security.maxMemoryKb)) {
@@ -108,7 +110,7 @@ internal object TarBackend {
             null
         }
         val effectiveDest = if (smartPlan != null && smartPlan.usedSubfolder) {
-            DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory)
+            DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory, originCollector::recordDirectory)
         } else {
             baseDest
         }
@@ -130,6 +132,7 @@ internal object TarBackend {
                     totalExpectedBytesHint = expectedBytesHint,
                     coroutineContext = currentCoroutineContext(),
                     checkDiskSpace = true,
+                    originCollector = originCollector,
                 )
                 while (true) {
                     val raw = tar.nextEntry ?: break

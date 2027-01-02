@@ -19,6 +19,7 @@ internal class ExtractionSession(
     private val totalExpectedBytesHint: Long,
     coroutineContext: CoroutineContext,
     checkDiskSpace: Boolean = false,
+    private val originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
 ) {
     val quota = QuotaTracker(
         security = options.security,
@@ -94,7 +95,7 @@ internal class ExtractionSession(
         }
 
         if (entry.isDirectory) {
-            val dirViolation = SecurityGuards.createDirectoriesSafely(destinationReal, resolved.segments)
+            val dirViolation = SecurityGuards.createDirectoriesSafely(destinationReal, resolved.segments, originCollector::recordDirectory)
             if (dirViolation != null) {
                 return PrepareOutcome.Abort(ArchiveError.SecurityViolation(entry.path, dirViolation))
             }
@@ -106,7 +107,7 @@ internal class ExtractionSession(
 
         val parentSegments = resolved.segments.dropLast(1)
         if (parentSegments.isNotEmpty()) {
-            val parentViolation = SecurityGuards.createDirectoriesSafely(destinationReal, parentSegments)
+            val parentViolation = SecurityGuards.createDirectoriesSafely(destinationReal, parentSegments, originCollector::recordDirectory)
             if (parentViolation != null) {
                 return PrepareOutcome.Abort(ArchiveError.SecurityViolation(entry.path, parentViolation))
             }
@@ -211,6 +212,7 @@ internal class ExtractionSession(
             }
             Files.move(tempFile, targetPath, StandardCopyOption.REPLACE_EXISTING)
             promoted = true
+            originCollector.recordFile(targetPath)
             if (options.preserveModificationTime) {
                 entry.lastModifiedEpochMs?.let { mtime ->
                     runCatching { Files.setLastModifiedTime(targetPath, FileTime.fromMillis(mtime)) }
@@ -260,9 +262,14 @@ internal class ExtractionSession(
     }
 
     fun markExtractedFile(targetPath: Path, entryPath: String) {
+        originCollector.recordFile(targetPath)
         extractedFiles.add(targetPath)
         entriesProcessed++
         emitProgress(entryPath)
+    }
+
+    fun recordOriginFile(targetPath: Path) {
+        originCollector.recordFile(targetPath)
     }
 
     fun markFileTested(entryPath: String) {
@@ -299,10 +306,23 @@ internal class ExtractionSession(
 }
 
 internal object DestinationHelper {
-    fun prepareRealDirectory(destination: Path): Path {
+    fun prepareRealDirectory(destination: Path, onCreated: ((Path) -> Unit)? = null): Path {
         val abs = destination.toAbsolutePath().normalize()
         if (!Files.exists(abs, LinkOption.NOFOLLOW_LINKS)) {
-            Files.createDirectories(abs)
+            if (onCreated != null) {
+                val created = ArrayList<Path>()
+                var cursor: Path? = abs
+                while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                    created.add(cursor)
+                    cursor = cursor.parent
+                }
+                Files.createDirectories(abs)
+                for (path in created.asReversed()) {
+                    onCreated(path)
+                }
+            } else {
+                Files.createDirectories(abs)
+            }
         } else if (Files.isSymbolicLink(abs)) {
             throw IOException("Destination directory cannot be a symlink: $abs")
         } else if (!Files.isDirectory(abs)) {

@@ -19,6 +19,7 @@ import com.ks.utility.archive.ExtractOptions
 import com.ks.utility.archive.ExtractProgress
 import com.ks.utility.archive.ExtractReport
 import com.ks.utility.archive.ExtractionSession
+import com.ks.utility.archive.OriginMarkCollector
 import com.ks.utility.archive.ProgressListener
 import com.ks.utility.archive.SecurityOptions
 import com.ks.utility.archive.SmartExtractPlan
@@ -101,6 +102,7 @@ internal object SevenZBackend {
         destination: Path,
         options: ExtractOptions,
         archiveNameHint: String,
+        originCollector: OriginMarkCollector = OriginMarkCollector.NONE,
     ): ArchiveResult<ExtractReport> {
         return try {
             openSevenZ(source, options.password, options.security.maxMemoryKb).use { sevenZ ->
@@ -112,7 +114,7 @@ internal object SevenZBackend {
                     null
                 }
                 val effectiveDest = if (smartPlan != null && smartPlan.usedSubfolder) {
-                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory)
+                    DestinationHelper.prepareRealDirectory(smartPlan.targetDirectory, originCollector::recordDirectory)
                 } else {
                     baseDest
                 }
@@ -131,6 +133,7 @@ internal object SevenZBackend {
                     totalExpectedBytesHint = totalExpected,
                     coroutineContext = currentCoroutineContext(),
                     checkDiskSpace = true,
+                    originCollector = originCollector,
                 )
 
                 while (true) {
