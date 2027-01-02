@@ -221,7 +221,7 @@ class JournalTest {
     }
 
     @Test
-    fun ledgerStore_preservesMalformedLinesInCorruptSidecarsAcrossLoadAndSave() {
+    fun ledgerStore_loadIsReadOnlyAndSavePreservesUserNoteCorruptLinesOnceWithCap() {
         val dir = Files.createTempDirectory("utility-journal-corrupt-")
         try {
             val validFaultLine = """{"ts":$now,"code":"DB_LOCK_RETRY","count":2}"""
@@ -232,16 +232,12 @@ class JournalTest {
                 Charsets.UTF_8,
             )
 
+            // Fault journal is D113 telemetry: read-only loads and saves never create a .corrupt sidecar.
             val loadedFault = LedgerStore.loadFaultJournal(dir, now)
             assertEquals(listOf(FaultEntry(now, EventCode.DbLockRetry, 2, null)), loadedFault.entries)
             LedgerStore.saveFaultJournal(dir, loadedFault)
-
             val faultSidecar = dir.resolve("${LedgerConstants.FAULT_JOURNAL_FILE}.corrupt")
-            assertTrue(Files.isRegularFile(faultSidecar))
-            assertEquals(
-                listOf(corruptFaultLine, "not-json-fault"),
-                Files.readAllLines(faultSidecar, Charsets.UTF_8),
-            )
+            assertTrue(!Files.exists(faultSidecar), "fault-journal must never create a .corrupt sidecar (D113)")
             assertEquals(
                 listOf(validFaultLine),
                 Files.readAllLines(dir.resolve(LedgerConstants.FAULT_JOURNAL_FILE), Charsets.UTF_8),
@@ -255,11 +251,17 @@ class JournalTest {
                 Charsets.UTF_8,
             )
 
-            val loadedNotes = LedgerStore.loadUserNotes(dir)
-            assertEquals(listOf("n-ok"), loadedNotes.notes.map { it.id })
-            LedgerStore.saveUserNotes(dir, loadedNotes)
-
+            // Calling loadUserNotes repeatedly must be 100% read-only (zero .corrupt sidecar).
             val noteSidecar = dir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+            var loadedNotes = LedgerStore.loadUserNotes(dir)
+            repeat(5) {
+                loadedNotes = LedgerStore.loadUserNotes(dir)
+                assertEquals(listOf("n-ok"), loadedNotes.notes.map { it.id })
+                assertTrue(!Files.exists(noteSidecar), "loadUserNotes must never create .corrupt on read")
+            }
+
+            // First save flushes corrupt lines once; second save does not duplicate them.
+            LedgerStore.saveUserNotes(dir, loadedNotes)
             assertTrue(Files.isRegularFile(noteSidecar))
             assertEquals(
                 listOf("not-json-note", corruptNoteLine),
@@ -269,6 +271,35 @@ class JournalTest {
                 listOf(validNoteLine),
                 Files.readAllLines(dir.resolve(LedgerConstants.USER_NOTES_FILE), Charsets.UTF_8),
             )
+            LedgerStore.saveUserNotes(dir, loadedNotes)
+            assertEquals(
+                listOf("not-json-note", corruptNoteLine),
+                Files.readAllLines(noteSidecar, Charsets.UTF_8),
+            )
+
+            // Sidecar enforces MAX_BYTES (5 MiB) cap.
+            val capDir = Files.createTempDirectory("utility-journal-corrupt-cap-")
+            try {
+                val capSidecar = capDir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt")
+                Files.write(capSidecar, ByteArray(LedgerConstants.MAX_BYTES - 10) { 'x'.code.toByte() })
+                LedgerStore.appendCorruptSidecar(capDir, LedgerConstants.USER_NOTES_FILE, listOf("0123456789abcdef"))
+                assertEquals(LedgerConstants.MAX_BYTES.toLong(), Files.size(capSidecar))
+            } finally {
+                capDir.toFile().deleteRecursively()
+            }
+
+            // Sidecar rejects symlinks.
+            val symDir = Files.createTempDirectory("utility-journal-corrupt-sym-")
+            try {
+                val target = symDir.resolve("outside.txt")
+                Files.writeString(target, "keep")
+                Files.createSymbolicLink(symDir.resolve("${LedgerConstants.USER_NOTES_FILE}.corrupt"), target)
+                assertFailsWith<IllegalArgumentException> {
+                    LedgerStore.appendCorruptSidecar(symDir, LedgerConstants.USER_NOTES_FILE, listOf("bad"))
+                }
+            } finally {
+                symDir.toFile().deleteRecursively()
+            }
         } finally {
             dir.toFile().deleteRecursively()
         }

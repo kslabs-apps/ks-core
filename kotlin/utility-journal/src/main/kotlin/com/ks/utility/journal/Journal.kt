@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -192,46 +193,29 @@ class FaultJournal(
             raw: String,
             nowSecs: Long,
             journalEnabled: Boolean = true,
-        ): FaultJournal = decodeWithRejected(raw, nowSecs, journalEnabled).first
-
-        @OptIn(KsUtilityInternal::class)
-        internal fun decodeWithRejected(
-            raw: String,
-            nowSecs: Long,
-            journalEnabled: Boolean = true,
-        ): Pair<FaultJournal, List<String>> {
+        ): FaultJournal {
             val parsed = ArrayList<FaultEntry>()
-            val rejected = ArrayList<String>()
             for (line in raw.lineSequence()) {
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) continue
-                val obj = Json.parse(trimmed) as? Map<*, *>
-                if (obj == null || !obj.keys.all { it is String && it in allowedKeys }) {
-                    rejected.add(trimmed)
-                    continue
-                }
+                val obj = Json.parse(trimmed) as? Map<*, *> ?: continue
+                if (!obj.keys.all { it is String && it in allowedKeys }) continue
 
-                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull()
-                val code = (obj["code"] as? String)?.let(EventCode::parse)
-                val count = (obj["count"] as? Json.JsonNumber)?.text?.toIntOrNull()?.takeIf { it >= 1 }
+                val ts = (obj["ts"] as? Json.JsonNumber)?.text?.toLongOrNull() ?: continue
+                val code = (obj["code"] as? String)?.let(EventCode::parse) ?: continue
+                val count = (obj["count"] as? Json.JsonNumber)?.text?.toIntOrNull()?.takeIf { it >= 1 } ?: continue
                 val bucketRaw = obj["bucket"]
-                val bucketValid = when (bucketRaw) {
-                    null, Unit -> true
-                    is String -> DurationBucket.parse(bucketRaw) != null
-                    else -> false
+                val bucket = when (bucketRaw) {
+                    null, Unit -> null
+                    is String -> DurationBucket.parse(bucketRaw) ?: continue
+                    else -> continue
                 }
-                if (ts == null || code == null || count == null || !bucketValid) {
-                    rejected.add(trimmed)
-                    continue
-                }
-                val bucket = if (bucketRaw is String) DurationBucket.parse(bucketRaw) else null
 
                 parsed.add(FaultEntry(ts, code, count, bucket))
             }
-            val journal = FaultJournal(journalEnabled = journalEnabled, entries = parsed).also {
+            return FaultJournal(journalEnabled = journalEnabled, entries = parsed).also {
                 it.prune(nowSecs)
             }
-            return journal to rejected
         }
     }
 }
@@ -474,15 +458,7 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return FaultJournal(journalEnabled = journalEnabled)
         }
-        val (journal, rejected) = FaultJournal.decodeWithRejected(
-            Files.readString(file, Charsets.UTF_8),
-            nowSecs,
-            journalEnabled,
-        )
-        if (rejected.isNotEmpty()) {
-            appendCorruptSidecar(ledgerDir, LedgerConstants.FAULT_JOURNAL_FILE, rejected)
-        }
-        return journal
+        return FaultJournal.decode(Files.readString(file, Charsets.UTF_8), nowSecs, journalEnabled)
     }
 
     fun saveFaultJournal(ledgerDir: Path, journal: FaultJournal) {
@@ -494,25 +470,32 @@ object LedgerStore {
         if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
             return UserNotesLedger()
         }
-        val (ledger, rejected) = UserNotesLedger.decodeWithRejected(
-            Files.readString(file, Charsets.UTF_8),
-        )
-        if (rejected.isNotEmpty()) {
-            appendCorruptSidecar(ledgerDir, LedgerConstants.USER_NOTES_FILE, rejected)
-        }
-        return ledger
+        return UserNotesLedger.decode(Files.readString(file, Charsets.UTF_8))
     }
 
     fun saveUserNotes(ledgerDir: Path, ledger: UserNotesLedger) {
+        require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
+        val existing = ledgerDir.resolve(LedgerConstants.USER_NOTES_FILE)
+        require(!Files.isSymbolicLink(existing)) { "${LedgerConstants.USER_NOTES_FILE} must not be a symlink" }
+        if (Files.isRegularFile(existing)) {
+            val rejected = UserNotesLedger.decodeWithRejected(Files.readString(existing, Charsets.UTF_8)).second
+            if (rejected.isNotEmpty()) {
+                appendCorruptSidecar(ledgerDir, LedgerConstants.USER_NOTES_FILE, rejected)
+            }
+        }
         writeAtomic(ledgerDir, LedgerConstants.USER_NOTES_FILE, ledger.encode())
     }
 
-    private fun appendCorruptSidecar(ledgerDir: Path, fileName: String, lines: List<String>) {
+    internal fun appendCorruptSidecar(ledgerDir: Path, fileName: String, lines: List<String>) {
         require(!Files.isSymbolicLink(ledgerDir)) { "ledgerDir must not be a symlink" }
         val sidecar = ledgerDir.resolve("$fileName.corrupt")
         require(!Files.isSymbolicLink(sidecar)) { "$fileName.corrupt must not be a symlink" }
+        val currentSize = if (Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) Files.size(sidecar) else 0L
+        val remaining = (LedgerConstants.MAX_BYTES.toLong() - currentSize).coerceAtLeast(0L)
+        if (remaining == 0L) return
         val bytes = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
-        Files.write(sidecar, bytes, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        val toWrite = if (bytes.size.toLong() <= remaining) bytes else bytes.copyOf(remaining.toInt())
+        Files.write(sidecar, toWrite, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
     }
 
     internal fun writeAtomic(

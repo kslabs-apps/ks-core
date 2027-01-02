@@ -18,8 +18,8 @@
 //!      until explicitly marked `Harvested` via [`UserNotesJournal::harvest_ack`].
 
 use std::fmt::Write as _;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::atomic::write_atomic;
@@ -599,12 +599,69 @@ impl UserNotesJournal {
         }
     }
 
-    /// Atomically writes `<dir>/user-notes.jsonl`.
+    /// Atomically writes `<dir>/user-notes.jsonl`, first preserving any unreadable non-empty lines
+    /// from the existing file into a symlink-checked, `MAX_BYTES`-capped `user-notes.jsonl.corrupt`.
     pub fn save(&self, dir: &Path) -> io::Result<()> {
+        if let Ok(meta) = fs::symlink_metadata(dir)
+            && meta.file_type().is_symlink()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ledgerDir must not be a symlink",
+            ));
+        }
         fs::create_dir_all(dir)?;
         let path = dir.join(USER_NOTES_FILE);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "user-notes.jsonl must not be a symlink",
+                ));
+            }
+            Ok(meta) if meta.file_type().is_file() => {
+                let raw = fs::read_to_string(&path)?;
+                let rejected: Vec<&str> = raw
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && UserNote::decode_line(l).is_none())
+                    .collect();
+                if !rejected.is_empty() {
+                    append_corrupt_sidecar(dir, USER_NOTES_FILE, &rejected)?;
+                }
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
         write_atomic(&path, self.encode_jsonl().as_bytes())
     }
+}
+
+fn append_corrupt_sidecar(dir: &Path, file_name: &str, lines: &[&str]) -> io::Result<()> {
+    let sidecar = dir.join(format!("{file_name}.corrupt"));
+    let current_size = match fs::symlink_metadata(&sidecar) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "corrupt sidecar must not be a symlink",
+            ));
+        }
+        Ok(meta) => usize::try_from(meta.len()).unwrap_or(usize::MAX),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+        Err(err) => return Err(err),
+    };
+    let remaining = MAX_BYTES.saturating_sub(current_size);
+    if remaining == 0 {
+        return Ok(());
+    }
+    let mut payload = lines.join("\n");
+    payload.push('\n');
+    let bytes = payload.as_bytes();
+    let to_write = &bytes[..bytes.len().min(remaining)];
+    let mut file = OpenOptions::new().create(true).append(true).open(&sidecar)?;
+    file.write_all(to_write)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,5 +1104,51 @@ mod tests {
         let loaded = FaultJournal::load(&ledger, now).unwrap();
         assert_eq!(loaded, j);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_is_read_only_and_save_preserves_user_note_corrupt_lines_once_with_cap() {
+        let dir = temp_dir("corrupt-sidecar");
+        let now = 2_000_000_000i64;
+
+        // Fault journal is D113 telemetry: malformed lines never create a .corrupt sidecar.
+        let valid_fault = format!("{{\"ts\":{now},\"code\":\"DB_LOCK_RETRY\",\"count\":2}}");
+        let fault_path = dir.join(FAULT_JOURNAL_FILE);
+        fs::write(&fault_path, format!("{valid_fault}\nnot-json-fault\n")).unwrap();
+        let fj = FaultJournal::load(&dir, now).unwrap();
+        assert_eq!(fj.entries.len(), 1);
+        fj.save(&dir).unwrap();
+        assert!(!dir.join(format!("{FAULT_JOURNAL_FILE}.corrupt")).exists());
+
+        // User notes: repeated loads never create .corrupt; first save writes it once; second save does not duplicate.
+        let valid_note = format!(
+            "{{\"id\":\"n-ok\",\"ts\":{now},\"kind\":\"idea\",\"status\":\"open\",\"app\":\"agni-forge\",\"version\":\"1.0\",\"platform\":\"macos\",\"screen_id\":\"settings\",\"text\":\"Valid\"}}"
+        );
+        let corrupt_note = "not-json-note";
+        let notes_path = dir.join(USER_NOTES_FILE);
+        fs::write(&notes_path, format!("{valid_note}\n{corrupt_note}\n")).unwrap();
+        let sidecar = dir.join(format!("{USER_NOTES_FILE}.corrupt"));
+
+        let mut notes = UserNotesJournal::load(&dir).unwrap();
+        for _ in 0..5 {
+            notes = UserNotesJournal::load(&dir).unwrap();
+            assert_eq!(notes.entries.len(), 1);
+            assert!(!sidecar.exists(), "load must be read-only");
+        }
+
+        notes.save(&dir).unwrap();
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), format!("{corrupt_note}\n"));
+        notes.save(&dir).unwrap();
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), format!("{corrupt_note}\n"));
+
+        // Enforce MAX_BYTES cap.
+        let cap_dir = temp_dir("corrupt-cap");
+        let cap_sidecar = cap_dir.join(format!("{USER_NOTES_FILE}.corrupt"));
+        fs::write(&cap_sidecar, vec![b'x'; MAX_BYTES - 4]).unwrap();
+        append_corrupt_sidecar(&cap_dir, USER_NOTES_FILE, &["0123456789"]).unwrap();
+        assert_eq!(fs::metadata(&cap_sidecar).unwrap().len() as usize, MAX_BYTES);
+
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&cap_dir).unwrap();
     }
 }
