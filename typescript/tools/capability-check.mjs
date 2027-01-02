@@ -44,6 +44,7 @@ export const MODULE_POLICY = {
   "utility-crypto": { ks: [], pure: true },
   "utility-voice": { ks: [], pure: true },
   "utility-voice-android": { ks: ["utility-voice"], pure: false },
+  "utility-journal": { ks: ["utility-json"], pure: true },
   "playback-engine": { ks: ["media-core"], pure: false },
   "playback-ui": { ks: ["playback-engine"], pure: false },
 };
